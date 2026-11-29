@@ -154,12 +154,10 @@
     </div>
 
 
-    <div class="card" style="padding:12px 14px;margin-bottom:10px">
-      <div class="label" style="margin-bottom:10px" lang="en" dir="ltr">Controls</div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <button id="voiceToggleBtn" type="button" aria-pressed="false" data-page-action="toggleVoice" style="background:rgba(37,99,235,.1);border:1px solid rgba(37,99,235,.35);color:#60a5fa;padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:800;white-space:nowrap" lang="en" dir="ltr">🔇 Voice OFF</button>
-        <span style="font-size:11px;color:#94a3b8" lang="en" dir="ltr">Safety alerts cannot be snoozed while monitoring.</span>
-      </div>
+    <div class="card">
+      <div class="label" lang="en" dir="ltr">Controls</div>
+      <button class="btn" id="voiceToggleBtn" type="button" aria-pressed="false" data-page-action="toggleVoice" lang="en" dir="ltr">🔇 Voice OFF</button>
+      <p class="small" lang="en" dir="ltr">Safety alerts cannot be snoozed while monitoring.</p>
     </div>
 
     <div class="night-row"><label for="nightOpacity"><span id="nightBrightnessLabel" lang="en" dir="ltr">&#127761; Night Alert Brightness</span><span id="nightOpacityHelp" style="font-size:10px;color:var(--text3);margin-left:6px;font-weight:400;font-style:italic" lang="en" dir="ltr">Alert screen opacity</span></label><div class="night-slider"><input type="range" id="nightOpacity" min="30" max="95" value="72" step="1"><span class="night-val" id="nightVal" lang="en" dir="ltr">72%</span></div></div>
