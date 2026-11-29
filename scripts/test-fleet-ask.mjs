@@ -80,7 +80,7 @@ function setup(t, { companyName = 'Private Transit', roster = [{ id: driverId, n
     assert.deepEqual(body, { p_days: days, p_actor_id: ownerId, p_fleet_id: fleetId });
     if (path === 'rpc/fleet_time_of_day_report') return { version: 1, days, ...reportWindow(days, timeOfDayEnd), timezone: 'America/Los_Angeles', blocks };
     assert.equal(path, 'rpc/fleet_period_report');
-    return { version: 1, days, ...reportWindow(days), ...counts, complete_period: true, monitored_hours: 2, alerts_per_monitored_hour: 1.5, average_safety_score: null,
+    return { version: 1, days, ...reportWindow(days), ...counts, complete_period: true, monitored_hours: 7 / 3, alerts_per_monitored_hour: 1.5, average_safety_score: null,
       interruption_reasons_available: false, unrecorded_sessions_detectable: false,
       detector_pipelines: { web_mediapipe_ear: 4, ios_mlkit_eye_probability: 0, android_mlkit_eye_probability: 0, unknown: 0 },
       private_future_field: { driverId, company: 'Private Transit' } };
@@ -346,7 +346,9 @@ for (const days of [7, 30]) test('allowlisted request and answer for ' + days + 
   assert.match(outbound.system, /under 600 characters/);
   assert.match(outbound.system, /emergency services now/);
   assert.match(outbound.system, /exact total is unavailable/i);
-  const period = n => ({ days: n, ...reportWindow(n), ...counts, alerts_per_day: n === 7 ? 1 : 0.2333, alerts_per_session: 1.75, share_reviewed: 0.25 });
+  // Monitored exposure reaches the model rounded, so quoted hours stay readable.
+  const period = n => ({ days: n, ...reportWindow(n), ...counts, monitored_hours: 2.33, alerts_per_monitored_hour: 1.5,
+    alerts_per_day: n === 7 ? 1 : 0.2333, alerts_per_session: 1.75, share_reviewed: 0.25 });
   assert.deepEqual(JSON.parse(outbound.messages[0].content), { days, question, week: period(7), month: period(30),
     time_of_day: { days, ...reportWindow(days, timeOfDayEnd), timezone: 'America/Los_Angeles', blocks } });
   assert.doesNotMatch(options.body, /Private Transit|María|Van-K4|private_future_field|private-fixture-credential/);
