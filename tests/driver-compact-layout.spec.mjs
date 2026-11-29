@@ -314,3 +314,21 @@ test('parked voice control beside sensitivity restores the saved opt-in', async 
   await expect(voice).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => localStorage.getItem('occulert-voice'))).toBe('false');
 });
+
+test('parked metrics are collapsed initially and preserve the compact monitoring layout', async ({ page }) => {
+  await ready(page, { width: 360, height: 800 });
+  const details = page.locator('#detailedMetrics');
+  for (const id of ['driveState', 'sessionTimer', 'fatigue', 'confidence', 'alerts']) {
+    await expect(page.locator('#' + id)).toBeVisible();
+  }
+  await expect(details.locator('#ear')).toBeHidden();
+  await expect(details.locator('#overviewSessions')).toBeHidden();
+  await details.locator('summary').click();
+  for (const id of ['ear', 'perclos', 'marEl', 'risk', 'escalation', 'location', 'alertnessChart', 'overviewSessions']) {
+    await expect(details.locator('#' + id)).toBeVisible();
+  }
+  await page.locator('#startBtn').click();
+  await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING');
+  await expect(details).toBeHidden();
+  await expect(page.locator('#stateCard')).toBeVisible();
+});
