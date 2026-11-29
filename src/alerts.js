@@ -481,7 +481,9 @@ export function toggleVoice() {
     voiceUi();
 }
 export function voiceUi() {
-    uiText(document.getElementById('voiceToggleBtn'), 'voice.' + (_voiceEnabled === true ? 'on' : 'off'), _voiceEnabled === true ? '🔊 Voice ON' : '🔇 Voice OFF');
+    const button = document.getElementById('voiceToggleBtn');
+    button?.setAttribute('aria-pressed', String(_voiceEnabled === true));
+    uiText(button, 'voice.' + (_voiceEnabled === true ? 'on' : 'off'), _voiceEnabled === true ? '🔊 Voice ON' : '🔇 Voice OFF');
 }
 export let _alertsSinceBreak = 0, _yawnsSinceBreak = 0;
 /** @param {'alert'|'yawn'} [kind] */

@@ -1,7 +1,7 @@
 /* global MutationObserver, location */
 
 (() => {
-  const corePath = '/driver-app.v135.js';
+  const corePath = '/driver-app.v150.js';
   let state = 'loading';
   const byId = id => document.getElementById(id);
   const setText = (id, value) => { const element = byId(id); if (element) element.textContent = value; };
@@ -28,7 +28,7 @@
     setText('calibration', 'NOT STARTED');
     setText('risk', '--'); setText('riskDetail', '--');
     setText('status', ready ? 'OFFLINE' : failed ? 'APP UNAVAILABLE' : 'LOADING');
-    const card = byId('stateCard'); if (card) card.className = 'card state-card';
+    const card = byId('stateCard'); if (card) card.className = 'card state-card idle';
     const status = byId('status'); if (status) status.className = 'status off';
     if (failed) {
       setText('overlayTitle', 'Monitoring unavailable');

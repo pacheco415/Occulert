@@ -265,3 +265,70 @@ test('keyboard users can scroll full status and secondary details while Stop sta
   await page.locator('#startBtn').click();
   await expect(page.locator('#parkedControls')).toBeVisible();
 });
+
+for (const width of [360, 390, 430]) {
+  test(`parked setup keeps four steps on one row at ${width}px`, async ({ page }) => {
+    await ready(page, { width, height: 844 });
+    const guide = page.locator('#phoneGuide');
+    await page.evaluate(() => setOverlay('Setup', '', '', false));
+    await expect(guide).toBeHidden();
+    await page.evaluate(() => setOverlay('Setup', '', '', true));
+    const steps = guide.locator('.guide-step');
+    await expect(steps).toHaveCount(4);
+    await expect(steps.last()).toBeVisible();
+    await expect(guide.locator('.guide-arrow:visible')).toHaveCount(0);
+    const tops = await steps.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  });
+}
+
+test('idle status uses secondary text and drops the idle color during monitoring', async ({ page }) => {
+  await ready(page, { width: 390, height: 844 });
+  const card = page.locator('#stateCard');
+  await expect(card).toHaveClass(/\bidle\b/);
+  const secondary = await card.evaluate(el => {
+    const sample = document.createElement('span');
+    sample.style.color = 'var(--text2)';
+    el.append(sample);
+    const color = getComputedStyle(sample).color;
+    sample.remove();
+    return color;
+  });
+  await expect(page.locator('#driveState')).toHaveCSS('color', secondary);
+  await page.locator('#startBtn').click();
+  await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING');
+  await expect(card).not.toHaveClass(/\bidle\b/);
+  await page.locator('#startBtn').click();
+  await expect(card).toHaveClass(/\bidle\b/);
+});
+
+test('parked voice control beside sensitivity restores the saved opt-in', async ({ page }) => {
+  await ready(page, { width: 390, height: 844 });
+  const voice = page.locator('#sensitivityRow + .card #voiceToggleBtn');
+  await expect(voice).toHaveAttribute('aria-pressed', 'false');
+  await voice.click();
+  await expect(voice).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(voice).toHaveAttribute('aria-pressed', 'true');
+  await voice.click();
+  await expect(voice).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('occulert-voice'))).toBe('false');
+});
+
+test('parked metrics are collapsed initially and preserve the compact monitoring layout', async ({ page }) => {
+  await ready(page, { width: 360, height: 800 });
+  const details = page.locator('#detailedMetrics');
+  for (const id of ['driveState', 'sessionTimer', 'fatigue', 'confidence', 'alerts']) {
+    await expect(page.locator('#' + id)).toBeVisible();
+  }
+  await expect(details.locator('#ear')).toBeHidden();
+  await expect(details.locator('#overviewSessions')).toBeHidden();
+  await details.locator('summary').click();
+  for (const id of ['ear', 'perclos', 'marEl', 'risk', 'escalation', 'location', 'alertnessChart', 'overviewSessions']) {
+    await expect(details.locator('#' + id)).toBeVisible();
+  }
+  await page.locator('#startBtn').click();
+  await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING');
+  await expect(details).toBeHidden();
+  await expect(page.locator('#stateCard')).toBeVisible();
+});
