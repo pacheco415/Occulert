@@ -180,11 +180,11 @@ Built by **Richard Pacheco** — an automotive technology student and fleet driv
 
 ## 📬 Contact
 
-- General: [hello@occulert.com](mailto:hello@occulert.com)
-- Fleet & Enterprise: [fleet@occulert.com](mailto:fleet@occulert.com)
+- General questions and support — [hello@occulert.com](mailto:hello@occulert.com)
+- Fleet trials, pilots and pricing — [fleet@occulert.com](mailto:fleet@occulert.com)
+- Founder contact — [About Occulert](https://www.occulert.com/about.html)
 - Instagram: [@occulert](https://instagram.com/occulert)
 - X / Twitter: [@occulert](https://x.com/occulert)
-- TikTok: [@occulert](https://tiktok.com/@occulert)
 
 ---
 

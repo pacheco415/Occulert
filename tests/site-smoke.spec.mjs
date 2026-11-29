@@ -1309,3 +1309,21 @@ test("protected fleet history shows scoped events and exports formula-safe rows 
   expect(csv).toContain("'=WEBSERVICE");
   expect(csv).not.toMatch(/latitude|longitude|37\.7749|-122\.4194/i);
 });
+
+test('phone hero keeps two main actions and one row of secondary links', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/');
+  const hero = page.locator('.hero');
+  await expect(hero.locator('.btns a')).toHaveText(['Launch Driver App', 'See How It Works']);
+  const links = hero.locator('.availability-links a');
+  await expect(links).toHaveCount(3);
+  const centers = await links.evaluateAll(items => items.map(item => {
+    const box = item.getBoundingClientRect();
+    return box.y + box.height / 2;
+  }));
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+  for (const link of await links.all()) {
+    await expect(link).toHaveCSS('text-decoration-line', 'underline');
+    expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+});
