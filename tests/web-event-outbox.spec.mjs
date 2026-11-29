@@ -257,11 +257,28 @@ test('two opted-in tabs use a single persistent owner and never concurrently sen
 });
 
 test.describe('unscored browser sessions', () => {
-  test.skip(({ browserName }) => browserName !== 'chromium', 'Uses Chromium’s synthetic camera device');
-  test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Uses a canvas-backed synthetic camera in Chromium');
 
   test('a no-face camera produces an unassessed report and retries null scores', async ({ page }) => {
     test.setTimeout(90_000);
+    await page.addInitScript(() => {
+      const media = new EventTarget();
+      media.enumerateDevices = async () => [];
+      media.getUserMedia = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const graphics = canvas.getContext('2d');
+        const stream = canvas.captureStream(12);
+        const frames = setInterval(() => {
+          if (!stream.active) return clearInterval(frames);
+          graphics.fillStyle = '#ddd';
+          graphics.fillRect(0, 0, canvas.width, canvas.height);
+        }, 80);
+        return stream;
+      };
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: media });
+    });
     await setup(page, { flag: false });
     let acceptSummary = false;
     const attempts = [];
