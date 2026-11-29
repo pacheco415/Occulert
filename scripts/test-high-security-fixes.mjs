@@ -196,6 +196,41 @@ test('web copy and runtime disclose and enforce foreground-only monitoring', asy
   assert.deepEqual(overlays,[['Monitoring Paused','Monitoring did not start because Occulert left the foreground.','Return to Occulert and press Start Monitoring again only when safely parked.',false]]);
 });
 
+test('the left-foreground notice follows an actual stop and stays until Start', () => {
+  const app = readFileSync(new URL(`../${assetByStem('driver-app.js')}`, import.meta.url), 'utf8');
+  const guard = parse(app, { ecmaVersion: 2022, sourceType: 'script' }).body.find(node =>
+    node.type === 'ExpressionStatement' && node.expression.type === 'CallExpression' &&
+    node.expression.callee.type === 'FunctionExpression' && node.expression.callee.id?.name === 'initVisibilityGuard');
+  assert.ok(guard, 'the foreground notice must remain directly testable');
+  let clock = 1_000;
+  const listeners = {}, clicks = [], banner = { style: { display: 'none' } };
+  const context = {
+    hiddenAt: 0,
+    Date: { now: () => clock },
+    document: { hidden: false, getElementById: id => (id === 'screenWarning' ? banner : null),
+      addEventListener: (type, listener) => { listeners[type] = listener; } },
+    window: { addEventListener: type => assert.fail('a ' + type + ' event must not change the foreground notice') },
+    startBtn: { addEventListener: (type, listener) => { assert.equal(type, 'click'); clicks.push(listener); } },
+  };
+  context.set_hiddenAt = value => { context.hiddenAt = value; return value; };
+  runInNewContext(app.slice(guard.start, guard.end), context);
+  const visibility = hidden => { context.document.hidden = hidden; listeners.visibilitychange(); };
+
+  // Not monitoring: handleVisibilityChange records nothing, so no stop notice.
+  visibility(true); clock += 10_000; visibility(false);
+  assert.equal(banner.style.display, 'none');
+  // Monitoring: handleVisibilityChange records hiddenAt first, even for a brief exit.
+  context.hiddenAt = clock; visibility(true); clock += 500; visibility(false);
+  assert.equal(banner.style.display, 'block');
+  assert.equal(context.hiddenAt, 0);
+  // A later exit that stopped nothing keeps the notice until the driver chooses Start.
+  visibility(true); visibility(false);
+  assert.equal(banner.style.display, 'block');
+  assert.equal(clicks.length, 1);
+  clicks[0]();
+  assert.equal(banner.style.display, 'none');
+});
+
 test('native monitoring requires a fresh one-time pre-drive safety confirmation', () => {
   clearPreDriveSafetyConfirmation();
   assert.equal(consumePreDriveSafety(1_000), false);

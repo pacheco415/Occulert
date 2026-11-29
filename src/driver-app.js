@@ -211,36 +211,21 @@ initCloud();
     });
 })();
 (function initVisibilityGuard() {
+    // handleVisibilityChange owns hiddenAt and sets it only when leaving the
+    // foreground stopped or cancelled monitoring. Keep the notice until the
+    // driver chooses Start again instead of clearing it on the next focus.
     const banner = document.getElementById('screenWarning');
-    let hiddenWarningShown = false;
-    function showWarning() {
+    function setWarning(visible) {
         if (banner)
-            banner.style.display = 'block';
-        hiddenWarningShown = true;
-    }
-    function hideWarning() {
-        if (banner)
-            banner.style.display = 'none';
-        hiddenWarningShown = false;
+            banner.style.display = visible ? 'block' : 'none';
     }
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-            // Page hidden - record time
-            set_hiddenAt(Date.now());
-        }
-        else {
-            // Page visible again
-            if (hiddenAt && (Date.now() - hiddenAt) > 3000) {
-                showWarning();
-            }
-            else {
-                hideWarning();
-            }
-            set_hiddenAt(0);
-        }
+        if (document.hidden || !hiddenAt)
+            return;
+        setWarning(true);
+        set_hiddenAt(0);
     });
-    window.addEventListener('focus', hideWarning);
-    window.addEventListener('blur', () => { });
+    startBtn.addEventListener('click', () => setWarning(false));
 })();
 voiceUi();
 chartUi();
