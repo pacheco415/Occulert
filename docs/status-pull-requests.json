@@ -1,40 +1,20 @@
 {
-  "observedAt": "2026-11-28T06:36:18Z",
+  "observedAt": "2026-11-29T16:19:59.490Z",
   "complete": true,
   "pullRequests": [
     {
-      "number": 527,
-      "headRefName": "codex/fleet-pilot-grants",
+      "number": 543,
+      "headRefName": "codex/status-nov30",
       "isDraft": false
     },
     {
-      "number": 526,
-      "headRefName": "codex/fleet-period-comparison",
-      "isDraft": false
-    },
-    {
-      "number": 524,
-      "headRefName": "codex/fleet-monitored-hours",
-      "isDraft": false
-    },
-    {
-      "number": 518,
-      "headRefName": "codex/branch-review-nov24",
-      "isDraft": false
+      "number": 538,
+      "headRefName": "codex/hero-claim",
+      "isDraft": true
     },
     {
       "number": 517,
       "headRefName": "codex/asset-build-proposal",
-      "isDraft": false
-    },
-    {
-      "number": 516,
-      "headRefName": "codex/testflight-candidate-nov24",
-      "isDraft": false
-    },
-    {
-      "number": 515,
-      "headRefName": "codex/status-nov24",
       "isDraft": false
     }
   ]
