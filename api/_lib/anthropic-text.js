@@ -39,22 +39,22 @@ async function requestText({ feature, model, apiKey, systemPrompt, input, maxLen
       chunks.push(chunk);
     }
     const message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (message.stop_reason === 'max_tokens') {
-      console.warn('fleet_ai_output_rejected', { feature, reason: 'max_tokens' });
-      throw new Error('insights_unavailable');
-    }
-    if (message.stop_reason !== 'end_turn' || !Array.isArray(message.content) ||
+    const truncated = message.stop_reason === 'max_tokens';
+    if (truncated) console.warn('fleet_ai_output_rejected', { feature, reason: 'max_tokens' });
+    if ((message.stop_reason !== 'end_turn' && !truncated) || !Array.isArray(message.content) ||
         !message.content.every(block => block?.type === 'text' && typeof block.text === 'string')) {
       throw new Error('insights_unavailable');
     }
     const text = message.content.map(block => block.text).join('\n').trim();
     if (!text || text.includes(apiKey)) throw new Error('insights_unavailable');
-    if (text.length > maxLength) {
-      console.warn('fleet_ai_output_rejected', { feature, reason: 'character_limit' });
+    if (truncated || text.length > maxLength) {
+      if (!truncated) console.warn('fleet_ai_output_rejected', { feature, reason: 'character_limit' });
       let end = 0;
       for (const match of text.matchAll(/[.!?。！？]+[”’"')\]]*(?=\s|$)/gu)) {
         const boundary = match.index + match[0].length;
-        if (boundary > maxLength) break;
+        // A cut-off reply can end mid-number ("3." of "3.5"), so its final
+        // boundary is never a sentence end. Keep only the sentences before it.
+        if (boundary > maxLength || (truncated && boundary === text.length)) break;
         end = boundary;
       }
       if (end >= maxLength * 0.4) return text.slice(0, end);
