@@ -301,3 +301,16 @@ test('idle status uses secondary text and drops the idle color during monitoring
   await page.locator('#startBtn').click();
   await expect(card).toHaveClass(/\bidle\b/);
 });
+
+test('parked voice control beside sensitivity restores the saved opt-in', async ({ page }) => {
+  await ready(page, { width: 390, height: 844 });
+  const voice = page.locator('#sensitivityRow + .card #voiceToggleBtn');
+  await expect(voice).toHaveAttribute('aria-pressed', 'false');
+  await voice.click();
+  await expect(voice).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(voice).toHaveAttribute('aria-pressed', 'true');
+  await voice.click();
+  await expect(voice).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('occulert-voice'))).toBe('false');
+});
