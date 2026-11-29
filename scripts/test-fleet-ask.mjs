@@ -209,6 +209,20 @@ test('slightly long answers keep complete sentences and the counter', async t =>
   }
 });
 
+test('answers cut off at the token limit keep only their complete sentences', async t => {
+  const app = setup(t);
+  const warn = t.mock.method(console, 'warn', () => {});
+  const complete = Array(8).fill('The fleet logged 3.5 alerts per monitored hour.').join(' ');
+  const cut = text => Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text }] });
+  app.send.mock.mockImplementationOnce(async () => cut(complete + ' The fleet logged 3.'));
+  assert.equal((await app.invoke()).body.answer, complete);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['fleet_ai_output_rejected', { feature: 'fleet_ask', reason: 'max_tokens' }]]);
+  for (const rejected of [complete + ' ' + secret, 'One short sentence. Then the reply was cut']) {
+    app.send.mock.mockImplementationOnce(async () => cut(rejected));
+    assert.equal((await app.invoke()).body.attempt_released, true, rejected);
+  }
+});
+
 test('size rejections identify the feature and reason without logging content', async t => {
   const app = setup(t);
   const warn = t.mock.method(console, 'warn', () => {});
