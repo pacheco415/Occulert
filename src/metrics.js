@@ -225,7 +225,24 @@ export function riskText() {
         return ['WATCH', 'warn'];
     return ['SAFE', 'safe'];
 }
-export function fleetPayload() { let avg = fatigueSampleCount ? Math.round(fatigueSampleSum / fatigueSampleCount) : 0, score = Math.max(0, 100 - Math.round(maxFatigue * .65) - alerts * 8 - headNods * 3 - microsleeps * 5 - Math.round(totalDistractionMs / 20000)), r = riskText()[0], experiment = experimentFlags.any ? (experimentSessionSummary || experimentController?.summary()) : null, perclos = experimentFlags.timePerclos ? (experiment?.timePerclos?.perclos ?? null) : Number(perclosEl.textContent.replace('%', '')) || 0; return { ...(experimentFlags.any ? { detectorVersion: WEB_APP_VERSION + ':parked:' + experimentFlags.names.join('+'), experiment } : {}), driverId, name: 'Local Driver', status: r, fatigue: Math.round(fatigue), confidence: Math.round(confidence), alerts, headNods, microsleeps, perclos, distractionSeconds: Math.round((totalDistractionMs + (turnedSince ? Date.now() - turnedSince : 0)) / 1000), escalationLevel, maxFatigue: Math.round(maxFatigue), avgFatigue: avg, safetyScore: score, lastUpdate: new Date().toISOString(), location: gpsConsent.checked ? lastPosition : null, route: gpsConsent.checked ? routePoints : [], distanceMiles: gpsConsent.checked ? Number(miles(distanceMeters)) : 0, speedMph: lastPosition && gpsConsent.checked ? lastPosition.speed : 0, gpsEnabled: gpsConsent.checked && !!lastPosition, cloudConsent: cloudConsent.checked }; }
+export function fleetPayload() {
+    const scored = fatigueSampleCount > 0;
+    const experiment = experimentFlags.any ? (experimentSessionSummary || experimentController?.summary()) : null;
+    const gps = gpsConsent.checked;
+    return {
+        ...(experimentFlags.any ? { detectorVersion: WEB_APP_VERSION + ':parked:' + experimentFlags.names.join('+'), experiment } : {}),
+        driverId, name: 'Local Driver', status: scored ? riskText()[0] : 'NO DATA',
+        fatigue: Math.round(fatigue), confidence: Math.round(confidence), alerts, headNods, microsleeps,
+        perclos: experimentFlags.timePerclos ? (experiment?.timePerclos?.perclos ?? null) : Number(perclosEl.textContent.replace('%', '')) || 0,
+        distractionSeconds: Math.round((totalDistractionMs + (turnedSince ? Date.now() - turnedSince : 0)) / 1000),
+        escalationLevel, maxFatigue: scored ? Math.round(maxFatigue) : null,
+        avgFatigue: scored ? Math.round(fatigueSampleSum / fatigueSampleCount) : null,
+        safetyScore: scored ? Math.max(0, 100 - Math.round(maxFatigue * .65) - alerts * 8 - headNods * 3 - microsleeps * 5 - Math.round(totalDistractionMs / 20000)) : null,
+        lastUpdate: new Date().toISOString(), location: gps ? lastPosition : null, route: gps ? routePoints : [],
+        distanceMiles: gps ? Number(miles(distanceMeters)) : 0,
+        speedMph: lastPosition && gps ? lastPosition.speed : 0, gpsEnabled: gps && !!lastPosition, cloudConsent: cloudConsent.checked,
+    };
+}
 export function onResults(res) {
     signalDetectionResult();
     if (!running)
