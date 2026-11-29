@@ -8,7 +8,7 @@ import { beginBackendSession, detachBackendSession, finishBackendSession, pushFl
 export const start = startMonitoring;
 export const stop = stopMonitoring;
 // Generated from the final driver asset mapping by the release tool.
-export const WEB_APP_VERSION = 'web-v147';
+export const WEB_APP_VERSION = 'web-v148';
 export const EXPERIMENT_HELPER_INTEGRITY = "sha256-b2ncxP9RC7owjZh2gK8N9ZC8i6JGs5Bqy3zsRVEKjCk=";
 /** @type {Readonly<DriverExperimentFlags>} */
 export const experimentFlags = (() => {
@@ -150,7 +150,7 @@ export function setOverlay(title, text, hint, showGuide) {
     overlayText.innerHTML = text;
     overlayHint.innerHTML = hint || '';
     if (phoneGuide)
-        phoneGuide.style.display = showGuide === false ? 'none' : 'flex';
+        phoneGuide.style.display = showGuide === false ? 'none' : '';
     overlay.classList.remove('hide');
 }
 /** @param {HTMLElement|null} el @param {string|null|undefined} k @param {string} en @param {object} [p] */

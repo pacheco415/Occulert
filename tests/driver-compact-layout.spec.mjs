@@ -265,3 +265,19 @@ test('keyboard users can scroll full status and secondary details while Stop sta
   await page.locator('#startBtn').click();
   await expect(page.locator('#parkedControls')).toBeVisible();
 });
+
+for (const width of [360, 390, 430]) {
+  test(`parked setup keeps four steps on one row at ${width}px`, async ({ page }) => {
+    await ready(page, { width, height: 844 });
+    const guide = page.locator('#phoneGuide');
+    await page.evaluate(() => setOverlay('Setup', '', '', false));
+    await expect(guide).toBeHidden();
+    await page.evaluate(() => setOverlay('Setup', '', '', true));
+    const steps = guide.locator('.guide-step');
+    await expect(steps).toHaveCount(4);
+    await expect(steps.last()).toBeVisible();
+    await expect(guide.locator('.guide-arrow:visible')).toHaveCount(0);
+    const tops = await steps.evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  });
+}
