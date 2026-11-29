@@ -2,8 +2,8 @@
 
 These are dated snapshots. Source, deployment, build availability and device tests are separate.
 
-- Inspected source (origin/main): `82e97affcbedf69756d4e68e9d8ebfb93571c2a7`.
-- Source commit date: 2026-11-27T22:35:48-08:00.
+- Inspected source (origin/main): `2d0229fd744fa42147c61b072976e4ff07fa93f8`.
+- Source commit date: 2026-11-29T08:19:47-08:00.
 
 - Production website: Deployment receipts are kept private; no current receipt is published here.
 
@@ -20,7 +20,7 @@ These are dated snapshots. Source, deployment, build availability and device tes
   - native-app/components/history/HistorySessionCard.tsx
   - 49 more; inspect the source comparison before preparing a binary.
 
-- Open PRs (2026-11-28T06:36:18Z): 7 total; 7 Codex, 0 Dependabot, 0 other; 0 draft.
+- Open PRs (2026-11-29T16:19:59.490Z): 3 total; 3 Codex, 0 Dependabot, 0 other; 1 draft.
 - Production migrations: Operational receipts are kept private; no ledger or access-control details are published here.
 
 Next steps:

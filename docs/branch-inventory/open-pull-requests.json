@@ -1,63 +1,36 @@
 {
   "schemaVersion": 1,
   "repository": "pacheco415/Occulert",
-  "capturedAt": "2026-11-24T00:23:25.412Z",
+  "capturedAt": "2026-11-29T16:19:59.490Z",
   "source": "GitHub REST open pull requests, complete pagination",
   "complete": true,
   "pullRequests": [
     {
-      "number": 484,
-      "title": "Match the browser test container to Playwright 1.65.1",
+      "number": 543,
+      "title": "Refresh the Occulert development status and remote branch inventory",
       "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/484",
-      "headRefName": "codex/playwright-1-65-1",
+      "url": "https://github.com/pacheco415/Occulert/pull/543",
+      "headRefName": "codex/status-nov30",
       "headRepository": "pacheco415/Occulert",
-      "headSha": "8243824a08f982dca9de06e18f3fbd0d90e7b9e1"
+      "headSha": "c0279e5b6a55542063803b8c441da387e05cd448"
     },
     {
-      "number": 483,
-      "title": "Retire six superseded driver assets before the November 29 deadline",
+      "number": 538,
+      "title": "Review three alternatives to the homepage safety claims",
       "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/483",
-      "headRefName": "codex/retire-assets-2026-11-23",
+      "url": "https://github.com/pacheco415/Occulert/pull/538",
+      "headRefName": "codex/hero-claim",
       "headRepository": "pacheco415/Occulert",
-      "headSha": "0e2d419d1544da96d065501a528afb3afa64782a"
+      "headSha": "91e7b0e1db06e3a5743ff9e77ee378d698d37638"
     },
     {
-      "number": 481,
-      "title": "Document fleet summary setup, daily limits and privacy disclosure",
+      "number": 517,
+      "title": "Propose deploy-time content-hashed assets with installed PWA retention",
       "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/481",
-      "headRefName": "codex/fleet-ai-summary-docs",
+      "url": "https://github.com/pacheco415/Occulert/pull/517",
+      "headRefName": "codex/asset-build-proposal",
       "headRepository": "pacheco415/Occulert",
-      "headSha": "d43a7b15a96471aa74cea477965c95495cc36dc4"
-    },
-    {
-      "number": 480,
-      "title": "Report fleet drowsiness alerts per monitored hour by Pacific time block",
-      "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/480",
-      "headRefName": "codex/fleet-time-of-day",
-      "headRepository": "pacheco415/Occulert",
-      "headSha": "c28e113d39e9cda74bde94d6b0ccf22125f53ceb"
-    },
-    {
-      "number": 479,
-      "title": "Bump @playwright/test from 1.65.0 to 1.65.1",
-      "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/479",
-      "headRefName": "dependabot/npm_and_yarn/playwright/test-1.65.1",
-      "headRepository": "pacheco415/Occulert",
-      "headSha": "812987733c5315e12f94150c5a361c85a1dd88de"
-    },
-    {
-      "number": 471,
-      "title": "Add owner-controlled weekly fleet digest preferences",
-      "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/471",
-      "headRefName": "codex/fleet-digest-preferences",
-      "headRepository": "pacheco415/Occulert",
-      "headSha": "601af54ea6a847aaeae87b4b1f01a7b3e2c5ee14"
+      "headSha": "6816edca70c8a7c6dfab12a6dd6bbfd7b01b5414"
     }
   ]
 }
