@@ -600,6 +600,26 @@ test('owner questions and privacy reasons against a fleet with word-like surname
   assert.equal(app.send.mock.callCount(), allowed.length);
 });
 
+test('everyday words shared with driver names are allowed until used as a name', async t => {
+  const names = ['Rose Martinez', 'Max Chen', 'Dana Little', 'Ken Short', 'August Kim', 'Dawn Patel', 'Summer Lee',
+    'Joe Rush', 'Tony Drew', 'Sue Ford', 'Bo Last', 'Al Major', 'Pam Read', 'Ray Low', 'Will Rich'];
+  const roster = names.map((name, i) => ({ name, id: driverId.slice(0, -3) + String(i).padStart(3, '0'), vehicle_id: null }));
+  const app = setup(t, { roster });
+  const allowed = ['Alerts rose this week, why?', 'What was the max alerts in one day?', 'Are alerts a little higher this week?',
+    'How many short sessions were there?', 'Were alerts higher in August?', 'Are dawn alerts higher?', 'Do alerts go up in summer?',
+    'Do alerts spike during rush hour?', 'Which drivers drew the most alerts?', 'Do Ford vans get more alerts?',
+    'How did last week compare?', 'Any major changes?', 'How should I read this report?', 'Is our alert rate low?',
+    'Show morning alerts', 'Review last week', 'Check high alert days'];
+  const blocked = ['How did Rose do?', "What were Max's alerts?", 'Show Will', 'What about Rose?', 'Check Summer.',
+    'Review Drew', 'Compare Rose Martinez and Max Chen', 'How many alerts did Max have?', 'Did Ford drive today?', 'Show me Dawn?'];
+  for (const question of allowed) assert.equal((await app.invoke({ body: { days: 7, question } })).status, 200, question);
+  for (const question of blocked) {
+    const result = await app.invoke({ body: { days: 7, question } });
+    assert.deepEqual(result.body, { ok: false, error: 'question_has_personal_details', reason: 'driver_or_vehicle' }, question);
+  }
+  assert.equal(app.send.mock.callCount(), allowed.length);
+});
+
 test('company mentions are replaced before transmission and remaining driver references still block', async t => {
   const app = setup(t, { companyName: 'Acme Logistics' });
   const ask = question => app.invoke({ body: { days: 7, question } });

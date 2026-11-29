@@ -57,7 +57,10 @@ function refersToDriver(question, word) {
   // an individual in a subject or possessive phrase, including short names.
   const possessive = "(?<![\\p{L}\\p{M}\\p{N}])" + word + "[’']s\\b";
   const subject = '\\b(?:did|does)\\s+' + word + '\\s+(?:have|drive|report|log|do|perform|start|end|finish|stop|record|receive|trigger|complete|work|take|rest)\\b';
-  return new RegExp(possessive + '|' + subject, 'iu').test(question);
+  // A name that ends the question after a review verb or "about" names one
+  // person ("Show Will", "What about Rose?"); "Show morning alerts" does not.
+  const alone = '(?:^|[\\s,;:])(?:show|check|review|compare|flag|find|about)\\s+(?:me\\s+)?' + word + '\\s*[?.!]*\\s*$';
+  return new RegExp(possessive + '|' + subject + '|' + alone, 'iu').test(question);
 }
 
 async function mentionsRoster(question, fleetId) {
