@@ -281,3 +281,23 @@ for (const width of [360, 390, 430]) {
     expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
   });
 }
+
+test('idle status uses secondary text and drops the idle color during monitoring', async ({ page }) => {
+  await ready(page, { width: 390, height: 844 });
+  const card = page.locator('#stateCard');
+  await expect(card).toHaveClass(/\bidle\b/);
+  const secondary = await card.evaluate(el => {
+    const sample = document.createElement('span');
+    sample.style.color = 'var(--text2)';
+    el.append(sample);
+    const color = getComputedStyle(sample).color;
+    sample.remove();
+    return color;
+  });
+  await expect(page.locator('#driveState')).toHaveCSS('color', secondary);
+  await page.locator('#startBtn').click();
+  await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING');
+  await expect(card).not.toHaveClass(/\bidle\b/);
+  await page.locator('#startBtn').click();
+  await expect(card).toHaveClass(/\bidle\b/);
+});
