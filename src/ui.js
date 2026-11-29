@@ -8,7 +8,7 @@ import { beginBackendSession, detachBackendSession, finishBackendSession, pushFl
 export const start = startMonitoring;
 export const stop = stopMonitoring;
 // Generated from the final driver asset mapping by the release tool.
-export const WEB_APP_VERSION = 'web-v150';
+export const WEB_APP_VERSION = 'web-v151';
 export const EXPERIMENT_HELPER_INTEGRITY = "sha256-b2ncxP9RC7owjZh2gK8N9ZC8i6JGs5Bqy3zsRVEKjCk=";
 /** @type {Readonly<DriverExperimentFlags>} */
 export const experimentFlags = (() => {
@@ -502,7 +502,35 @@ export function createLocalLifecycleOperations() {
         const feedbackCard = document.getElementById('feedbackCard');
         if (feedbackCard)
             feedbackCard.hidden = !p.savedAt;
-        reportEl.textContent = 'OCCULERT SESSION REPORT\n\nStatus: ' + p.status + '\nDuration: ' + mins + ' min\nSafety Score: ' + p.safetyScore + '/100\n\nCalibration: ' + (calibrated ? 'Personalized' : 'Default') + '\nOpen-eye EAR: ' + baselineEAR.toFixed(3) + '\nClosed-eye threshold: ' + eyeClosedThreshold.toFixed(3) + '\n\nAlerts Triggered: ' + alerts + '\nEscalation Level: ' + escalationLevel + '\nHead Nods Detected: ' + headNods + '\nMicrosleeps Detected: ' + microsleeps + '\nPERCLOS: ' + (p.perclos === null ? 'Unavailable' : p.perclos + '%') + '\nDistraction Time: ' + p.distractionSeconds + 's\nAverage Fatigue: ' + p.avgFatigue + '/100\nMax Fatigue: ' + p.maxFatigue + '/100\n\nGPS Enabled: ' + (p.gpsEnabled ? 'Yes' : 'No') + '\nDistance: ' + p.distanceMiles + ' mi\nLast Location: ' + (p.location ? p.location.lat + ', ' + p.location.lng : 'Not available') + '\n\nSync Mode: ' + (cloudConsent.checked && cloudReady ? 'Cloud + Local' : 'Local only') + '\nLocal history: ' + (p.savedAt ? 'Saved' : 'Not saved — copy this report before leaving') + '\nReport generated: ' + new Date().toLocaleString() + '\n\nSafety and liability: Occulert is a supplemental prototype only. It may miss drowsiness, may trigger false alerts, and is not a certified safety, medical, emergency, legal, employment, fleet compliance, or transportation compliance device. Do not interact with the app while driving. If tired or unsafe, pull over and rest.';
+        const formatFatigue = value => value === null ? 'No data' : value + '/100';
+        reportEl.textContent = `OCCULERT SESSION REPORT
+
+Status: ${p.status}
+Duration: ${mins} min
+Safety Score: ${p.safetyScore === null ? 'Not assessed because eyes were not tracked.' : p.safetyScore + '/100'}
+
+Calibration: ${calibrated ? 'Personalized' : 'Default'}
+Open-eye EAR: ${baselineEAR.toFixed(3)}
+Closed-eye threshold: ${eyeClosedThreshold.toFixed(3)}
+
+Alerts Triggered: ${alerts}
+Escalation Level: ${escalationLevel}
+Head Nods Detected: ${headNods}
+Microsleeps Detected: ${microsleeps}
+PERCLOS: ${p.perclos === null ? 'Unavailable' : p.perclos + '%'}
+Distraction Time: ${p.distractionSeconds}s
+Average Fatigue: ${formatFatigue(p.avgFatigue)}
+Max Fatigue: ${formatFatigue(p.maxFatigue)}
+
+GPS Enabled: ${p.gpsEnabled ? 'Yes' : 'No'}
+Distance: ${p.distanceMiles} mi
+Last Location: ${p.location ? p.location.lat + ', ' + p.location.lng : 'Not available'}
+
+Sync Mode: ${cloudConsent.checked && cloudReady ? 'Cloud + Local' : 'Local only'}
+Local history: ${p.savedAt ? 'Saved' : 'Not saved — copy this report before leaving'}
+Report generated: ${new Date().toLocaleString()}
+
+Safety and liability: Occulert is a supplemental prototype only. It may miss drowsiness, may trigger false alerts, and is not a certified safety, medical, emergency, legal, employment, fleet compliance, or transportation compliance device. Do not interact with the app while driving. If tired or unsafe, pull over and rest.`;
         appendEyeCoverageSummary(eyeCoverage);
         log('Session ended');
         if (experimentalClose)

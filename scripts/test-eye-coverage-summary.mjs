@@ -183,3 +183,22 @@ test('all eight actual catalog entries format numeric and unknown eye-coverage l
     assert.equal(text(locale, 'report.eyeCoverage', { percent: NaN }, 'Unknown'), 'Unknown');
   }
 });
+
+test('a session without scored eyes retains null metrics through stop and history', async () => {
+  const f = await mounted(), { h } = f;
+  h.run('onResults({ multiFaceLandmarks: [] })');
+  const metrics = row => [row.status, row.safetyScore, row.avgFatigue, row.maxFatigue];
+  assert.deepEqual(metrics(h.run('fleetPayload()')), ['NO DATA', null, null, null]);
+  await h.run('stop()');
+  assert.deepEqual(metrics(f.rows()[0]), ['NO DATA', null, null, null]);
+  assert.match(h.el('report').textContent, /Safety Score: Not assessed because eyes were not tracked/);
+  assert.match(h.el('report').textContent, /Average Fatigue: No data\nMax Fatigue: No data/);
+  assert.doesNotMatch(h.el('report').textContent, /null\/100|Status: SAFE/);
+});
+
+test('a scored zero-fatigue session still uses the original scoring formula', async () => {
+  const { h } = await mounted();
+  h.run('set_fatigueSampleCount(1); set_fatigueSampleSum(0); set_maxFatigue(0)');
+  const row = h.run('fleetPayload()');
+  assert.deepEqual([row.safetyScore, row.avgFatigue, row.maxFatigue], [100, 0, 0]);
+});
