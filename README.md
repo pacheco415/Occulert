@@ -184,7 +184,6 @@ Built by **Richard Pacheco** — an automotive technology student and fleet driv
 - Fleet & Enterprise: [fleet@occulert.com](mailto:fleet@occulert.com)
 - Instagram: [@occulert](https://instagram.com/occulert)
 - X / Twitter: [@occulert](https://x.com/occulert)
-- TikTok: [@occulert](https://tiktok.com/@occulert)
 
 ---
 
