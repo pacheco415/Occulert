@@ -404,3 +404,12 @@ test('a warned eye-loss recovery uses the current catalog once while safety spee
     ]);
   }
 });
+
+test('idle status matches the card before a driver starts monitoring', async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('occulert_lang','es'));
+  await page.goto('/app.html');
+  await expect(page.locator('#startBtn')).toBeEnabled();
+  await expect(page.locator('#status')).toHaveText('NOT MONITORING');
+  await expect(page.locator('#status')).toHaveAttribute('lang','en');
+  await expect(page.locator('#driveState')).toHaveText('NOT MONITORING');
+});

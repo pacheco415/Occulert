@@ -258,6 +258,9 @@ test('healthy handshake unlocks once, clears the deadline, and starts no work', 
   assert.equal(app.api.isReady(), true);
   assert.equal(start.disabled, false);
   assert.equal(start.disabledWrites.filter(value => value === false).length, 1);
+  assert.equal(app.el('status').textContent, 'NOT MONITORING');
+  assert.equal(app.el('driveState').textContent, app.el('status').textContent);
+  assert.deepEqual(JSON.parse(app.el('status').dataset.driverText), ['state.notMonitoring']);
   assert.equal(app.calls.length, 0);
   assert.equal(app.timers.size, 0);
   assert.equal(app.observers.every(observer => !observer.connected), true);

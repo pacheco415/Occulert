@@ -1,12 +1,11 @@
 /* global MutationObserver, location */
 
 (() => {
-  const corePath = '/driver-app.v151.js';
+  const corePath = '/driver-app.v152.js';
   let state = 'loading';
   const byId = id => document.getElementById(id);
   const setText = (id, value) => { const element = byId(id); if (element) element.textContent = value; };
-  // HTML may still be streaming when the deadline expires. Paint once all
-  // recovery controls exist, even if a later dependency still blocks parsing.
+  // Paint failure controls even if the HTML is still streaming.
   const failureNodes = ['startupNotice', 'startupReload', 'driverControls', 'startBtn', 'driveState', 'calibration', 'risk', 'riskDetail', 'status', 'overlay'];
   const observer = new MutationObserver(() => {
     if (state === 'failed' && failureNodes.every(id => byId(id))) { observer.disconnect(); refresh(); }
@@ -27,9 +26,13 @@
     setText('driveHint', ready ? 'Press Start Monitoring only when safely parked.' : 'Monitoring has not started.');
     setText('calibration', 'NOT STARTED');
     setText('risk', '--'); setText('riskDetail', '--');
-    setText('status', ready ? 'OFFLINE' : failed ? 'APP UNAVAILABLE' : 'LOADING');
     const card = byId('stateCard'); if (card) card.className = 'card state-card idle';
-    const status = byId('status'); if (status) status.className = 'status off';
+    const status = byId('status');
+    if (status) {
+      status.className = 'status off';
+      status.textContent = ready ? 'NOT MONITORING' : failed ? 'APP UNAVAILABLE' : 'LOADING';
+      if (ready) status.dataset.driverText = '["state.notMonitoring"]';
+    }
     if (failed) {
       setText('overlayTitle', 'Monitoring unavailable');
       setText('overlayText', 'The app did not finish loading. No camera monitoring is active.');
@@ -73,8 +76,7 @@
       state = 'ready'; clearTimeout(deadline); observer.disconnect(); refresh(); return true;
     }
   });
-  // Accept a previously completed core too, without starting any monitoring.
-  // Expired startup remains terminal even when the guard itself arrives late.
+  // A late guard must honor the original deadline.
   if (navigationElapsedMs >= 8000) fail();
   else if (window.OcculertDriverCore) window.OcculertStartup.ready(window.OcculertDriverCore);
 })();
