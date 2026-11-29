@@ -9,6 +9,9 @@ create function public.fleet_period_window(
 language plpgsql stable security invoker set search_path = '' as $$
 declare
   v_start timestamptz;
+  -- The window groups sessions by start time. Their recorded ends can fall
+  -- after that window and are judged as of the shared report snapshot.
+  v_reported_at timestamptz := now();
   v_report jsonb;
 begin
   if p_days is null or p_days not in (7, 30) then
@@ -38,12 +41,12 @@ begin
   ), metrics as (
     select count(*)::integer as sessions,
       count(distinct driver_id) filter (where driver_active)::integer as reporting_active_drivers,
-      count(*) filter (where ended_at is not null and ended_at >= started_at and ended_at <= v_as_of)::integer as completed,
+      count(*) filter (where ended_at is not null and ended_at >= started_at and ended_at <= v_reported_at)::integer as completed,
       coalesce(sum(least(extract(epoch from ended_at - started_at), 57600))
-        filter (where ended_at > started_at and ended_at <= v_as_of), 0) as monitored_seconds,
-      coalesce(sum(alert_count) filter (where ended_at > started_at and ended_at <= v_as_of and alert_count >= 0), 0) as monitored_alerts,
+        filter (where ended_at > started_at and ended_at <= v_reported_at), 0) as monitored_seconds,
+      coalesce(sum(alert_count) filter (where ended_at > started_at and ended_at <= v_reported_at and alert_count >= 0), 0) as monitored_alerts,
       count(*) filter (where ended_at is null)::integer as no_recorded_end,
-      count(*) filter (where ended_at is not null and (ended_at < started_at or ended_at > v_as_of))::integer as invalid_recorded_end,
+      count(*) filter (where ended_at is not null and (ended_at < started_at or ended_at > v_reported_at))::integer as invalid_recorded_end,
       count(*) filter (where safety_score between 0 and 100)::integer as scored,
       round(avg(safety_score) filter (where safety_score between 0 and 100))::integer as average_safety_score,
       count(*) filter (where alert_count is not null and alert_count >= 0)::integer as valid_alert_records,

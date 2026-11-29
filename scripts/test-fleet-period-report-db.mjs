@@ -72,10 +72,14 @@ test('database aggregate counts 150 records without exposing rows across owners'
     assert.equal(capped.alerts_per_monitored_hour, 0.5);
     await db.exec('begin');
     await db.query(`insert into public.sessions(id, driver_id, fleet_id, started_at, ended_at, alert_count)
-      values (gen_random_uuid(), $2, $1, now() - interval '8 days', now() - interval '8 days' + interval '1 hour', 3),
+      values (gen_random_uuid(), $2, $1, now() - interval '7 days 30 minutes', now() - interval '7 days' + interval '30 minutes', 3),
              (gen_random_uuid(), $2, $1, now() - interval '7 days', now() - interval '7 days' + interval '1 hour', 1)`, [FLEET, DRIVER]);
     const compared = await exposure();
     assert.equal(compared.previous_period.sessions, 1);
+    assert.equal(compared.previous_period.completed, 1);
+    assert.equal(compared.previous_period.invalid_recorded_end, 0);
+    assert.equal(compared.previous_period.monitored_hours, 1);
+    assert.equal(compared.previous_period.alerts_per_monitored_hour, 3);
     assert.equal(compared.previous_period.alerts, 3);
     assert.equal(compared.sessions, 3);
     assert.equal(compared.period_deltas.sessions, 2);
