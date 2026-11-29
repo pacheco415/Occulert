@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v265';
+const CACHE = 'occulert-v266';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -73,7 +73,7 @@ const STATIC_ASSETS = [
   '/app.html',
   '/manifest.json',
   '/favicon.ico',
-  '/homepage.v51.css',
+  '/homepage.v52.css',
   '/liquid-glass.v49.css',
   '/accessibility.v52.css',
   '/portal.v49.css',
