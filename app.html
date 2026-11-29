@@ -10,11 +10,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Occulert" />
 
-<script id="driver-startup-guard" src="/driver-startup-guard.v68.js" integrity="sha256-k6vEYwRhugz1A41TvIzYueMZAivxeplnoWQCCbrog8E=" crossorigin="anonymous" defer></script>
+<script id="driver-startup-guard" src="/driver-startup-guard.v71.js" integrity="sha256-CJhebBOxex9BF4qe/z8Sc0LKqNJCXFSHK3AohlbaalQ=" crossorigin="anonymous" defer></script>
 <link rel="manifest" href="/manifest.json" />
 <link rel="apple-touch-icon" href="/occulert-logo-main-192.png" /><link rel="canonical" href="https://www.occulert.com/app.html" />
 
-<link rel="stylesheet" href="/driver-app.v69.css" />
+<link rel="stylesheet" href="/driver-app.v71.css" />
 <link rel="stylesheet" href="/driver-overview.v1.css" />
 <link rel="stylesheet" href="/liquid-glass.v49.css" />
 <link rel="stylesheet" href="/accessibility.v52.css" />
@@ -95,7 +95,7 @@
     <div class="screen-warning" id="screenWarning" lang="en" dir="ltr" style="display:none">
       ⚠️ <strong lang="en" dir="ltr">Monitoring stopped after screen lock or leaving this tab.</strong> Return to Occulert and restart only while safely parked.
     </div>
-    <div class="card state-card" id="stateCard" tabindex="-1" role="status" aria-live="polite" aria-atomic="true"><div class="label" lang="en" dir="ltr">Monitoring Status</div><div class="state-value" id="driveState" lang="en" dir="ltr">NOT MONITORING</div><p class="metric-note" id="driveHint" lang="en" dir="ltr">Monitoring has not started.</p></div>
+    <div class="card state-card idle" id="stateCard" tabindex="-1" role="status" aria-live="polite" aria-atomic="true"><div class="label" lang="en" dir="ltr">Monitoring Status</div><div class="state-value" id="driveState" lang="en" dir="ltr">NOT MONITORING</div><p class="metric-note" id="driveHint" lang="en" dir="ltr">Monitoring has not started.</p></div>
     <p class="card notice-card small" id="viewportWarning" lang="en" dir="ltr" role="status" aria-live="polite" hidden></p>
     </div>
     </div>
@@ -117,10 +117,8 @@
     <section class="card" id="driverOverview" aria-labelledby="driverOverviewTitle">
       <div class="overview-heading"><h2 id="driverOverviewTitle" lang="en" dir="ltr">Your recent sessions</h2><button id="overviewRefresh" type="button" lang="en" dir="ltr">Refresh</button></div>
       <p class="small" id="overviewLastSession" data-driver-text='["overview.loading"]' lang="en" dir="ltr">Loading saved sessions…</p>
-      <dl class="overview-metrics"><div><dt lang="en" dir="ltr">Saved sessions</dt><dd id="overviewSessions" lang="en" dir="ltr">—</dd></div><div><dt lang="en" dir="ltr">Recorded minutes</dt><dd id="overviewMinutes" lang="en" dir="ltr">—</dd></div><div><dt lang="en" dir="ltr">Recorded alerts</dt><dd id="overviewAlerts" lang="en" dir="ltr">—</dd></div></dl>
       <p class="small" id="overviewNextStep" lang="en" dir="ltr">Complete setup and review sessions only while parked.</p>
       <div class="overview-actions"><a class="btn" href="/session-history.html" lang="en" dir="ltr">Review History</a><button class="btn" id="overviewAlertCheck" type="button" lang="en" dir="ltr">Check sound &amp; vibration</button></div>
-      <p class="small" id="overviewCoverage" lang="en" dir="ltr">Last 7 days · saved on this browser. Local records do not confirm cloud delivery.</p>
     </section>
     <div class="camera-source-row" id="cameraSourceRow" hidden>
       <label for="cameraSourceSelect" lang="en" dir="ltr">Camera</label>
@@ -154,30 +152,54 @@
     </div>
 
 
+    <div class="card">
+      <div class="label" lang="en" dir="ltr">Controls</div>
+      <button class="btn" id="voiceToggleBtn" type="button" aria-pressed="false" data-page-action="toggleVoice" lang="en" dir="ltr">🔇 Voice OFF</button>
+      <p class="small" lang="en" dir="ltr">Safety alerts cannot be snoozed while monitoring.</p>
+    </div>
+
     <div class="night-row"><label for="nightOpacity"><span id="nightBrightnessLabel" lang="en" dir="ltr">&#127761; Night Alert Brightness</span><span id="nightOpacityHelp" style="font-size:10px;color:var(--text3);margin-left:6px;font-weight:400;font-style:italic" lang="en" dir="ltr">Alert screen opacity</span></label><div class="night-slider"><input type="range" id="nightOpacity" min="30" max="95" value="72" step="1"><span class="night-val" id="nightVal" lang="en" dir="ltr">72%</span></div></div>
     <div class="card privacy-card" lang="en" dir="ltr"><div class="label" lang="en" dir="ltr">Privacy Controls</div><label class="toggle"><input id="gpsConsent" type="checkbox"><span><b lang="en" dir="ltr">Enable GPS for this session</b><br><span class="small" lang="en" dir="ltr">Shares approximate location with the local report and optional fleet dashboard.</span></span></label><label class="toggle"><input id="cloudConsent" type="checkbox"><span><b lang="en" dir="ltr">Enable cloud session sync</b><br><span class="small" lang="en" dir="ltr">Requires sign-in and saves session totals plus alerts and parked-check answers you choose to share. Camera images are never uploaded. Otherwise data stays local.</span></span></label><p id="cloudEventStatus" class="small" role="status" aria-live="polite" hidden></p></div>
-    <div class="card"><div class="label" lang="en" dir="ltr">Calibration</div><div class="value" id="calibration" lang="en" dir="ltr">NOT STARTED</div><div class="cal-bar-wrap"><div class="cal-bar-fill" id="calibrationFill"></div></div><p class="metric-note" id="calHint" lang="en" dir="ltr">Keep your face centered and eyes open during calibration.</p></div>
     <div class="grid">
       <div class="card"><div class="label" lang="en" dir="ltr">Fatigue</div><div dir="ltr" class="value" id="fatigue" lang="en">0</div><div class="bar"><div class="fill" id="fatigueFill"></div></div></div>
       <div class="card"><div class="label" lang="en" dir="ltr">Confidence</div><div dir="ltr" class="value" id="confidence" lang="en">0%</div><div class="bar"><div class="fill" id="confidenceFill"></div></div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Face</div><div dir="ltr" class="value" id="faceState" lang="en">--</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">EAR</div><div dir="ltr" class="value" id="ear" lang="en">--</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">PERCLOS</div><div dir="ltr" class="value" id="perclos" lang="en">0%</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Risk</div><div dir="ltr" class="value" id="risk" lang="en">--</div></div>
-    </div>
-    <div class="grid">
-      <div class="card"><div class="label" lang="en" dir="ltr">Microsleeps</div><div dir="ltr" class="value" id="microsleeps" lang="en">0</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Head Nods</div><div dir="ltr" class="value" id="nods" lang="en">0</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Distraction</div><div dir="ltr" class="value" id="distraction" lang="en">0s</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">GPS</div><div dir="ltr" class="value gps" id="gps" lang="en">OFF</div></div>
-    </div>
-    <div class="card"><div class="label" lang="en" dir="ltr">Risk State</div><div dir="ltr" class="value" id="riskDetail" lang="en">--</div><p class="metric-note" lang="en" dir="ltr">Weighted score combines PERCLOS, microsleeps, eye closure, head movement, distraction time, confidence, and repeated alerts. GPS is optional.</p></div>
-    <div class="grid">
       <div class="card"><div class="label" lang="en" dir="ltr">Alerts</div><div dir="ltr" class="value" id="alerts" lang="en">0</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Escalation</div><div dir="ltr" class="value" id="escalation" lang="en">0</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Cloud Sync</div><div dir="ltr" class="value" id="sync" lang="en">LOCAL</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">Location</div><div dir="ltr" class="value" id="location" lang="en">--</div></div>
     </div>
+    <details class="card" id="detailedMetrics" lang="en" dir="ltr">
+      <summary lang="en" dir="ltr">Detailed metrics</summary>
+      <dl class="overview-metrics" aria-labelledby="driverOverviewTitle" aria-describedby="overviewCoverage"><div><dt>Saved sessions</dt><dd id="overviewSessions" lang="en" dir="ltr">—</dd></div><div><dt>Recorded minutes</dt><dd id="overviewMinutes" lang="en" dir="ltr">—</dd></div><div><dt>Recorded alerts</dt><dd id="overviewAlerts" lang="en" dir="ltr">—</dd></div></dl>
+      <p class="small" id="overviewCoverage" lang="en" dir="ltr">Last 7 days · saved on this browser. Local records do not confirm cloud delivery.</p>
+      <div class="card"><div class="label">Calibration</div><div class="value" id="calibration" lang="en" dir="ltr">NOT STARTED</div><div class="cal-bar-wrap"><div class="cal-bar-fill" id="calibrationFill"></div></div><p class="metric-note" id="calHint" lang="en" dir="ltr">Keep your face centered and eyes open during calibration.</p></div>
+      <div class="grid">
+        <div class="card"><div class="label">Face</div><div dir="ltr" class="value" id="faceState" lang="en">--</div></div>
+        <div class="card"><div class="label">EAR</div><div dir="ltr" class="value" id="ear" lang="en">--</div></div>
+        <div class="card"><div class="label">PERCLOS</div><div dir="ltr" class="value" id="perclos" lang="en">0%</div></div>
+        <div class="card"><div class="label">Risk</div><div dir="ltr" class="value" id="risk" lang="en">--</div></div>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="label">Microsleeps</div><div dir="ltr" class="value" id="microsleeps" lang="en">0</div></div>
+        <div class="card"><div class="label">Head Nods</div><div dir="ltr" class="value" id="nods" lang="en">0</div></div>
+        <div class="card"><div class="label">Distraction</div><div dir="ltr" class="value" id="distraction" lang="en">0s</div></div>
+        <div class="card"><div class="label">GPS</div><div dir="ltr" class="value gps" id="gps" lang="en">OFF</div></div>
+      </div>
+      <div class="card"><div class="label">Risk State</div><div dir="ltr" class="value" id="riskDetail" lang="en">--</div><p class="metric-note" lang="en" dir="ltr">Weighted score combines PERCLOS, microsleeps, eye closure, head movement, distraction time, confidence, and repeated alerts. GPS is optional.</p></div>
+      <div class="grid">
+        <div class="card"><div class="label">Escalation</div><div dir="ltr" class="value" id="escalation" lang="en">0</div></div>
+        <div class="card"><div class="label">Cloud Sync</div><div dir="ltr" class="value" id="sync" lang="en">LOCAL</div></div>
+        <div class="card"><div class="label">Location</div><div dir="ltr" class="value" id="location" lang="en">--</div></div>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="label">Yawns</div><div dir="ltr" class="value" id="yawnCountEl" lang="en">0</div></div>
+        <div class="card"><div class="label">MAR Signal</div><div dir="ltr" class="value" style="font-size:12px;color:var(--text2)" id="marEl" lang="en">--</div></div>
+      </div>
+
+
+      <div class="card">
+        <div class="label">Alertness Over Time</div>
+        <canvas id="alertnessChart" style="width:100%;height:60px;display:block;border-radius:6px;background:rgba(0,0,0,.3)"></canvas>
+      </div>
+      <div class="card"><div class="label">Event Log</div><div id="log" lang="en" dir="ltr"></div></div>
+    </details>
     <details class="dev-tools"><summary lang="en" dir="ltr">Parked diagnostics</summary><p class="small" lang="en" dir="ltr">Run the alert check while parked. It does not add an alert or change a saved session.</p><button class="btn demo" id="demoBtn" type="button" lang="en" dir="ltr">Test sound and vibration</button><p class="small" id="alertCheckResult" lang="en" dir="ltr" role="status" aria-live="polite"></p><div id="parkedCheckConfirmation" lang="en" dir="ltr" role="group" aria-labelledby="parkedCheckQuestion" hidden><p id="parkedCheckQuestion"><strong>Did you hear or feel it?</strong></p><p class="small">Choose Yes or No to share this answer with your fleet. This check does not establish fitness to drive.</p><button class="btn" id="parkedCheckYes" type="button">Yes</button><button class="btn" id="parkedCheckNo" type="button">No</button><p class="small" id="parkedCheckStatus" role="status" aria-live="polite"></p></div><button class="btn" id="resetBtn" type="button" style="background:rgba(100,116,139,.1);border-color:#475569;color:#94a3b8;margin-top:8px;margin-bottom:0;font-size:12px;padding:10px" lang="en" dir="ltr">Clear on-screen diagnostics</button></details>
     <div class="card"><div class="label" lang="en" dir="ltr">Session Report</div><p id="experimentStatus" lang="en" dir="ltr" role="status" hidden></p><button id="exportDetectionTrace" type="button" class="btn" hidden lang="en" dir="ltr">Export parked detection comparison</button><div class="report" id="report" lang="en" dir="ltr"></div></div>
     <div class="card" id="feedbackCard" hidden>
@@ -198,30 +220,15 @@
       </form>
       <p id="feedbackStatus" lang="en" dir="ltr" class="small" role="status" aria-live="polite"></p>
     </div>
-    <div class="card"><div class="label" lang="en" dir="ltr">Event Log</div><div id="log" lang="en" dir="ltr"></div></div>
 
 
 
 
-    <div class="grid" style="margin-bottom:10px">
-      <div class="card"><div class="label" lang="en" dir="ltr">Yawns</div><div dir="ltr" class="value" id="yawnCountEl" lang="en">0</div></div>
-      <div class="card"><div class="label" lang="en" dir="ltr">MAR Signal</div><div dir="ltr" class="value" style="font-size:12px;color:var(--text2)" id="marEl" lang="en">--</div></div>
-    </div>
 
 
-    <div class="card" style="padding:10px 12px;margin-bottom:10px">
-      <div class="label" style="margin-bottom:6px" lang="en" dir="ltr">Alertness Over Time</div>
-      <canvas id="alertnessChart" style="width:100%;height:60px;display:block;border-radius:6px;background:rgba(0,0,0,.3)"></canvas>
-    </div>
 
 
-    <div class="card" style="padding:12px 14px;margin-bottom:10px">
-      <div class="label" style="margin-bottom:10px" lang="en" dir="ltr">Controls</div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <button id="voiceToggleBtn" data-page-action="toggleVoice" style="background:rgba(37,99,235,.1);border:1px solid rgba(37,99,235,.35);color:#60a5fa;padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:800;white-space:nowrap" lang="en" dir="ltr">🔇 Voice OFF</button>
-        <span style="font-size:11px;color:#94a3b8" lang="en" dir="ltr">Safety alerts cannot be snoozed while monitoring.</span>
-      </div>
-    </div>
+
 
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -236,9 +243,9 @@
 <script src="/occulert-backend.v93.js" defer></script>
 <script src="/security-utils.v47.js" defer></script>
 <script src="/local-history.v2.js" defer></script>
-<script src="/driver-app.v147.js" defer></script>
+<script src="/driver-app.v150.js" defer></script>
 <script src="/driver-overview.v2.js" defer></script>
-<template id="driverCatalog"><script src="/driver-i18n.v6.js" defer integrity="sha256-CpeTTp610DTgM2g9jBixtXbuPCO2uam8LAmoqayN4iU=" crossorigin="anonymous"></script></template>
+<template id="driverCatalog"><script src="/driver-i18n.v7.js" defer integrity="sha256-mNUlEbvuFO2gKURlWP27MAY+Va9fe3J0dYH83zopbLo=" crossorigin="anonymous"></script></template>
 <script src="/lang.v48.js" defer></script>
 
 

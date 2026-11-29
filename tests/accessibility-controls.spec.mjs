@@ -124,3 +124,17 @@ for (const preference of ['dark', 'light']) {
     });
   });
 }
+
+test('Detailed metrics opens and closes from the keyboard', async ({ page }) => {
+  await page.goto('/app.html');
+  await expect(page.locator('#startBtn')).toBeEnabled();
+  const summary = page.locator('#detailedMetrics summary');
+  await expect(summary).toHaveAccessibleName('Detailed metrics');
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#ear')).toBeVisible();
+  await expect(summary).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#ear')).toBeHidden();
+  await expect(summary).toBeFocused();
+});
