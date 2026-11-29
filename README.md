@@ -185,7 +185,6 @@ Built by **Richard Pacheco** — an automotive technology student and fleet driv
 - Founder contact — [About Occulert](https://www.occulert.com/about.html)
 - Instagram: [@occulert](https://instagram.com/occulert)
 - X / Twitter: [@occulert](https://x.com/occulert)
-- TikTok: [@occulert](https://tiktok.com/@occulert)
 
 ---
 
