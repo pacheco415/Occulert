@@ -161,6 +161,7 @@ test('Arabic display retains ASCII telemetry, report and feedback data',async({p
   await ready(page,'ar');await expect(page.locator('#driverPanelTitle')).toHaveText(t('ar','panel.title'));
   const result=await page.evaluate(()=>{
     perclosEl.textContent='12.5%';confidence=52;fatigue=37;
+    fatigueSampleCount=1;fatigueSampleSum=37;maxFatigue=37;
     document.getElementById('feedbackNote').value='raw user note العربية 12.5%';
     return {payload:fleetPayload(),perclos:perclosEl.textContent,note:document.getElementById('feedbackNote').value,values:[...document.querySelectorAll('[name="alertReview"]')].map(node=>node.value)};
   });
@@ -317,7 +318,8 @@ test('Arabic stopped report stays frozen English and real feedback outcomes repl
     running=true;sessionStart=Date.now()-65000;localSessionId='i18n-stopped-record';perclosEl.textContent='12.5%';
     await localLifecycle.stopLocalSession();
   });
-  await expect(page.locator('#report')).toContainText('OCCULERT SESSION REPORT\n\nStatus: SAFE');
+  await expect(page.locator('#report')).toContainText('OCCULERT SESSION REPORT\n\nStatus: NO DATA');
+  await expect(page.locator('#report')).toContainText('Not assessed because eyes were not tracked');
   await expect(page.locator('#report')).toContainText('PERCLOS: 12.5%');
   await expect(page.locator('#report')).toContainText('Safety and liability: Occulert is a supplemental prototype only.');
   await expect(page.locator('#overlayText')).toContainText('Keep your attention on the road');

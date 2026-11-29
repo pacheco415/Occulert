@@ -284,8 +284,11 @@ test.describe('unscored browser sessions', () => {
     const attempts = [];
     await page.route('**/api/sessions', async route => {
       if (route.request().method() !== 'PATCH') return route.fallback();
-      attempts.push(route.request().postDataJSON());
-      await route.fulfill({ status: acceptSummary ? 200 : 503, json: { ok: acceptSummary } });
+      const body = route.request().postDataJSON();
+      attempts.push(body);
+      await route.fulfill(acceptSummary
+        ? { json: { ok: true, session: { id: session, ended_at: body.ended_at } } }
+        : { status: 503, json: { ok: false } });
     });
     await page.locator('#startBtn').click();
     await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING', { timeout: 60_000 });
