@@ -1,18 +1,72 @@
 {
   "schemaVersion": 1,
   "repository": "pacheco415/Occulert",
-  "capturedAt": "2026-11-29T16:19:59.490Z",
+  "capturedAt": "2026-11-30T03:43:52.961Z",
   "source": "GitHub REST open pull requests, complete pagination",
   "complete": true,
   "pullRequests": [
     {
-      "number": 543,
-      "title": "Refresh the Occulert development status and remote branch inventory",
+      "number": 565,
+      "title": "Fix singular verbs in the fleet dashboard demo action queue",
       "state": "open",
-      "url": "https://github.com/pacheco415/Occulert/pull/543",
-      "headRefName": "codex/status-nov30",
+      "url": "https://github.com/pacheco415/Occulert/pull/565",
+      "headRefName": "codex/dashboard-demo-grammar",
       "headRepository": "pacheco415/Occulert",
-      "headSha": "c0279e5b6a55542063803b8c441da387e05cd448"
+      "headSha": "49d7645384d077369fe75970d8901a5df707d202"
+    },
+    {
+      "number": 564,
+      "title": "Keep the driver CSV download URL alive while Safari starts the download",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/564",
+      "headRefName": "codex/csv-export-download",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "cc417ad913470e50b9d7a2dc24a9d42d4ab41737"
+    },
+    {
+      "number": 562,
+      "title": "Offer the language choice in the phone menu on public pages",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/562",
+      "headRefName": "codex/mobile-language-picker",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "2a1fc0030ec6268d66f9e695305ffa53b5d9ffdf"
+    },
+    {
+      "number": 554,
+      "title": "Remove the unused numeric session report template",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/554",
+      "headRefName": "codex/report-body-string",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "01eb5588928df53a7d523f0c85a490fa6972e613"
+    },
+    {
+      "number": 553,
+      "title": "Label detector provenance on fleet safety-score averages",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/553",
+      "headRefName": "codex/score-formula-provenance",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "6ee4bd3a84ae3e406b75575b8b7c40ba2af0a34c"
+    },
+    {
+      "number": 551,
+      "title": "Migrate native interaction tests to Test Renderer for React 19.3",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/551",
+      "headRefName": "codex/native-test-renderer",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "c43297bbb5853052df4323e2c59baaeca2a7cffd"
+    },
+    {
+      "number": 550,
+      "title": "List 120 already-landed branch tips for owner review",
+      "state": "open",
+      "url": "https://github.com/pacheco415/Occulert/pull/550",
+      "headRefName": "codex/branch-cleanup-list",
+      "headRepository": "pacheco415/Occulert",
+      "headSha": "b68d47b7ada090d1346ff8d975ecac8550a9be09"
     },
     {
       "number": 538,
@@ -21,7 +75,7 @@
       "url": "https://github.com/pacheco415/Occulert/pull/538",
       "headRefName": "codex/hero-claim",
       "headRepository": "pacheco415/Occulert",
-      "headSha": "91e7b0e1db06e3a5743ff9e77ee378d698d37638"
+      "headSha": "255a18ccd3bd21cba5859a344f756ffe80fcbd7d"
     },
     {
       "number": 517,

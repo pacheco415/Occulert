@@ -1,10 +1,10 @@
 # Remote branch inventory
 
-Observed: 2026-11-29T16:20:01.227Z. Base: `2d0229fd744fa42147c61b072976e4ff07fa93f8` (fetched origin/main).
+Observed: 2026-11-30T03:43:56.654Z. Base: `e9483810edf0d4c6d4d055b8aa438741b666a6c8` (fetched origin/main).
 
-Remote branches other than main: **150**. Commented merged-branch review proposals: **9**. Abandoned review flags: **131**.
+Remote branches other than main: **157**. Commented merged-branch review proposals: **10**. Abandoned review flags: **131**.
 
-Open PR snapshot: 2026-11-29T16:19:59.490Z; 3 open PRs, complete pagination. See [snapshot](open-pull-requests.json).
+Open PR snapshot: 2026-11-30T03:43:52.961Z; 9 open PRs, complete pagination. See [snapshot](open-pull-requests.json).
 
 `merged ancestry` means every branch commit is reachable from captured main, even if main later edited its files. `matching change snapshot` means the branch's net changed paths equal main (including modes and deletions); unique history may remain, so it gets no deletion proposal. `not proven` includes divergent files, ambiguous ancestry and Git errors.
 
@@ -209,12 +209,15 @@ Net branch changes compare the unique merge base of captured main and head with 
 | codex/billing-webhook-permanent-errors | [74c429561e0d](https://github.com/pacheco415/Occulert/commit/74c429561e0d6ef08166f101a0c2e178548675eb) | 2026-09-29T20:56:12-07:00 | merged ancestry | none | review merged branch |
 | codex/bounded-fatigue-summary | [64c30a764625](https://github.com/pacheco415/Occulert/commit/64c30a7646255939e4d0dec60c69b86b34221bf8) | 2026-10-03T11:32:58-07:00 | not proven | none | inspect: abandoned |
 | codex/bounded-pinned-ci | [40b113711fdb](https://github.com/pacheco415/Occulert/commit/40b113711fdb6bb630723070994718eb0f30edf4) | 2026-10-03T09:38:48-07:00 | not proven | none | inspect: abandoned |
+| codex/branch-cleanup-list | [b68d47b7ada0](https://github.com/pacheco415/Occulert/commit/b68d47b7ada090d1346ff8d975ecac8550a9be09) | 2026-11-29T08:36:51-08:00 | not proven | [#550](https://github.com/pacheco415/Occulert/pull/550) | keep: open PR |
 | codex/browser-summary-values | [f480d891af45](https://github.com/pacheco415/Occulert/commit/f480d891af4519074c3a34eb65361db8c23e2aeb) | 2026-10-03T15:06:55-07:00 | not proven | none | inspect: abandoned |
 | codex/build-30-performance-20260830 | [9ac85d1a7530](https://github.com/pacheco415/Occulert/commit/9ac85d1a7530bd2ac492a23d435033b7b37b9519) | 2026-08-30T15:26:06-07:00 | not proven | none | inspect: abandoned |
 | codex/complete-ci-skip-guard | [bae5efa30615](https://github.com/pacheco415/Occulert/commit/bae5efa30615901a212fc3ee4ca47b8c3a22b111) | 2026-10-03T12:55:44-07:00 | not proven | none | inspect: abandoned |
 | codex/controlled-startup-evidence | [a9c92b421795](https://github.com/pacheco415/Occulert/commit/a9c92b421795c17378fd68d9780191b86f00fdbc) | 2026-10-03T16:20:34-07:00 | not proven | none | inspect: abandoned |
+| codex/csv-export-download | [cc417ad91347](https://github.com/pacheco415/Occulert/commit/cc417ad913470e50b9d7a2dc24a9d42d4ab41737) | 2026-11-29T19:17:10-08:00 | not proven | [#564](https://github.com/pacheco415/Occulert/pull/564) | keep: open PR |
 | codex/current-development-docs | [f7451a75a998](https://github.com/pacheco415/Occulert/commit/f7451a75a9982da54539b896e4140bb034c48c5f) | 2026-10-03T13:57:57-07:00 | not proven | none | inspect: abandoned |
 | codex/current-source-race-tests | [07e9577d8efb](https://github.com/pacheco415/Occulert/commit/07e9577d8efb4f75780a2540116d51903d02f400) | 2026-09-29T21:17:20-07:00 | merged ancestry | none | review merged branch |
+| codex/dashboard-demo-grammar | [49d7645384d0](https://github.com/pacheco415/Occulert/commit/49d7645384d077369fe75970d8901a5df707d202) | 2026-11-29T19:15:58-08:00 | not proven | [#565](https://github.com/pacheco415/Occulert/pull/565) | keep: open PR |
 | codex/dependency-audit-reports | [977114d76e9d](https://github.com/pacheco415/Occulert/commit/977114d76e9ddd66c0cc6272c107a259e94ebd6f) | 2026-10-03T15:48:16-07:00 | not proven | none | inspect: abandoned |
 | codex/dependency-monitoring | [4dc033df3fad](https://github.com/pacheco415/Occulert/commit/4dc033df3fadb7d153f4d5f500e2d6af3b10e3fa) | 2026-10-03T12:24:36-07:00 | not proven | none | inspect: abandoned |
 | codex/durable-native-session-summary | [97b5ad99d1dd](https://github.com/pacheco415/Occulert/commit/97b5ad99d1dd3272ce169b38a3831a2800edac6a) | 2026-10-03T11:49:32-07:00 | not proven | none | inspect: abandoned |
@@ -228,19 +231,22 @@ Net branch changes compare the unique merge base of captured main and head with 
 | codex/fix-watch-transfer-crash-20260901 | [6d156099d3e5](https://github.com/pacheco415/Occulert/commit/6d156099d3e5649ca23f484bf033c0b56b0cc022) | 2026-09-01T21:31:29-07:00 | not proven | none | inspect: abandoned |
 | codex/fleet-ask-client-timeout | [5f6b4e2e482d](https://github.com/pacheco415/Occulert/commit/5f6b4e2e482d2b37dd767756c5e791bddf304b93) | 2026-11-23T21:49:00-08:00 | not proven | none | keep / inspect |
 | codex/fleet-dashboard-commercial-value-20260828 | [beeeda78413b](https://github.com/pacheco415/Occulert/commit/beeeda78413ba6eef0cc4df307002f8a07c904ee) | 2026-08-28T20:57:09-07:00 | not proven | none | inspect: abandoned |
+| codex/fleet-header-brand | [c74aa8a7ad24](https://github.com/pacheco415/Occulert/commit/c74aa8a7ad24c9fe9f7af1bb001f6a61ceac1da4) | 2026-11-29T19:32:29-08:00 | merged ancestry | none | review merged branch |
 | codex/fleet-offboarding | [cabb047e3de9](https://github.com/pacheco415/Occulert/commit/cabb047e3de9db23c1ce6ecd6182a49e989f5021) | 2026-10-29T22:03:53-07:00 | not proven | none | keep / inspect |
 | codex/full-bug-fix-20260830 | [3b56c85cf67e](https://github.com/pacheco415/Occulert/commit/3b56c85cf67ec118b2374ad74142851f0b179264) | 2026-08-30T09:46:59-07:00 | not proven | none | inspect: abandoned |
 | codex/full-migration-replay | [343f07800b89](https://github.com/pacheco415/Occulert/commit/343f07800b89836b304c0baa35a486bf5ebeec8d) | 2026-10-03T14:23:52-07:00 | not proven | none | inspect: abandoned |
-| codex/hero-claim | [91e7b0e1db06](https://github.com/pacheco415/Occulert/commit/91e7b0e1db06e3a5743ff9e77ee378d698d37638) | 2026-11-28T21:28:18-08:00 | not proven | [#538](https://github.com/pacheco415/Occulert/pull/538) | keep: open PR |
+| codex/hero-claim | [255a18ccd3bd](https://github.com/pacheco415/Occulert/commit/255a18ccd3bd21cba5859a344f756ffe80fcbd7d) | 2026-11-29T18:15:47-08:00 | not proven | [#538](https://github.com/pacheco415/Occulert/pull/538) | keep: open PR |
 | codex/history-record-identity | [a48f44c627ab](https://github.com/pacheco415/Occulert/commit/a48f44c627abc20e3cf823856e6fb29de76bc9df) | 2026-10-03T11:39:13-07:00 | not proven | none | inspect: abandoned |
 | codex/immutable-site-assets | [32bc010822e8](https://github.com/pacheco415/Occulert/commit/32bc010822e83ff2ba667fd7937932e21fa7f3d2) | 2026-09-14T17:13:50-07:00 | not proven | none | inspect: abandoned |
 | codex/isolate-browser-server | [f5b0dc17981b](https://github.com/pacheco415/Occulert/commit/f5b0dc17981b6bedeeb204247aae664b8a52bf14) | 2026-10-03T13:33:44-07:00 | matching change snapshot | none | inspect: abandoned |
 | codex/isolated-release-fixtures | [042536d48eb2](https://github.com/pacheco415/Occulert/commit/042536d48eb28bd1fc73df3d31580342c6f5f3a4) | 2026-10-03T12:44:48-07:00 | not proven | none | inspect: abandoned |
 | codex/migration-readiness-report | [84e0342b217f](https://github.com/pacheco415/Occulert/commit/84e0342b217f51bdf29b292c977662b5dd22e02f) | 2026-10-03T15:55:42-07:00 | not proven | none | inspect: abandoned |
+| codex/mobile-language-picker | [2a1fc0030ec6](https://github.com/pacheco415/Occulert/commit/2a1fc0030ec6268d66f9e695305ffa53b5d9ffdf) | 2026-11-29T19:16:40-08:00 | not proven | [#562](https://github.com/pacheco415/Occulert/pull/562) | keep: open PR |
 | codex/monitor-runtime-performance-20260828 | [c6b91b576576](https://github.com/pacheco415/Occulert/commit/c6b91b576576813f84aa1f233a64f9c8fe1e4ddb) | 2026-08-28T19:44:57-07:00 | not proven | none | inspect: abandoned |
 | codex/native-parked-baseline | [746df43e52ae](https://github.com/pacheco415/Occulert/commit/746df43e52aeb7c373d9e6556deb37a047a00adb) | 2026-10-03T14:05:46-07:00 | not proven | none | inspect: abandoned |
 | codex/native-session-completion | [912663e1d08a](https://github.com/pacheco415/Occulert/commit/912663e1d08a13a1ff7a3b9b56dfb736a1c56075) | 2026-10-03T15:06:18-07:00 | not proven | none | inspect: abandoned |
 | codex/native-setup-reliability-upgrade-20260901 | [6f7995e18a6f](https://github.com/pacheco415/Occulert/commit/6f7995e18a6fbb825d6284a9855a5715db3f738f) | 2026-09-01T16:08:55-07:00 | not proven | none | inspect: abandoned |
+| codex/native-test-renderer | [c43297bbb585](https://github.com/pacheco415/Occulert/commit/c43297bbb5853052df4323e2c59baaeca2a7cffd) | 2026-11-29T17:24:27-08:00 | not proven | [#551](https://github.com/pacheco415/Occulert/pull/551) | keep: open PR |
 | codex/passkey-profile-signup | [7e1557f17d63](https://github.com/pacheco415/Occulert/commit/7e1557f17d63155e0be1306c19a1a8ba66da5aa8) | 2026-09-14T22:03:11-07:00 | not proven | none | inspect: abandoned |
 | codex/performance-upgrades-20260829 | [096762bef6ab](https://github.com/pacheco415/Occulert/commit/096762bef6ab1737afdb2e40f6d7fbafd2bac36c) | 2026-08-30T15:09:32-07:00 | not proven | none | inspect: abandoned |
 | codex/pixel-ear-experiment | [c5ae3d254047](https://github.com/pacheco415/Occulert/commit/c5ae3d2540471c0640e40188b13f65abb95d2c62) | 2026-10-03T13:19:28-07:00 | not proven | none | inspect: abandoned |
@@ -250,11 +256,13 @@ Net branch changes compare the unique merge base of captured main and head with 
 | codex/reliable-sync-reporting-20260912 | [81e9f5ef2e63](https://github.com/pacheco415/Occulert/commit/81e9f5ef2e6345b9e74f2b9e947b0de58320306a) | 2026-09-13T23:48:13-07:00 | not proven | none | inspect: abandoned |
 | codex/remove-obsolete-xss-header | [5d1902fec21d](https://github.com/pacheco415/Occulert/commit/5d1902fec21d8dabc7614c342db5b6e654682c91) | 2026-10-03T13:29:30-07:00 | not proven | none | inspect: abandoned |
 | codex/remove-occulert-sync | [8828f5348688](https://github.com/pacheco415/Occulert/commit/8828f5348688293f36c49f5ac6f386cafbc51aa4) | 2026-11-13T06:55:56Z | not proven | none | keep / inspect |
+| codex/report-body-string | [01eb5588928d](https://github.com/pacheco415/Occulert/commit/01eb5588928df53a7d523f0c85a490fa6972e613) | 2026-11-29T17:23:08-08:00 | not proven | [#554](https://github.com/pacheco415/Occulert/pull/554) | keep: open PR |
 | codex/reserve-asset-history | [4db2aad17952](https://github.com/pacheco415/Occulert/commit/4db2aad17952e32514b2c8a4ad4401537fd83783) | 2026-10-03T13:40:51-07:00 | not proven | none | inspect: abandoned |
 | codex/retire-assets-2026-10-10 | [fe047bebf503](https://github.com/pacheco415/Occulert/commit/fe047bebf503fea12d6bd430cd71353ef1c847e8) | 2026-10-10T14:08:29-07:00 | not proven | none | inspect: abandoned |
 | codex/retire-stale-assets-2026-09-29 | [d3063c1ce87a](https://github.com/pacheco415/Occulert/commit/d3063c1ce87af1aa022c5a5c823def3199f7bc64) | 2026-09-29T20:48:22-07:00 | merged ancestry | none | review merged branch |
 | codex/review-and-bug-templates | [cc89cf5703fd](https://github.com/pacheco415/Occulert/commit/cc89cf5703fd7a349f192a085a764695e0e962ac) | 2026-10-03T15:34:45-07:00 | matching change snapshot | none | inspect: abandoned |
 | codex/safety-alert-improvements-20260901 | [6ecdf875c4e1](https://github.com/pacheco415/Occulert/commit/6ecdf875c4e10ff80318c6b476e14ad7856f20c4) | 2026-09-01T19:15:40-07:00 | not proven | none | inspect: abandoned |
+| codex/score-formula-provenance | [6ee4bd3a84ae](https://github.com/pacheco415/Occulert/commit/6ee4bd3a84ae3e406b75575b8b7c40ba2af0a34c) | 2026-11-29T18:19:22-08:00 | not proven | [#553](https://github.com/pacheco415/Occulert/pull/553) | keep: open PR |
 | codex/security-reporting-guidance | [ff97a110d24b](https://github.com/pacheco415/Occulert/commit/ff97a110d24bbdb1c9669aef78d8df172d36fc9e) | 2026-10-03T14:32:09-07:00 | matching change snapshot | none | inspect: abandoned |
 | codex/self-host-mediapipe | [a5849d6203a8](https://github.com/pacheco415/Occulert/commit/a5849d6203a882a311bf652191b08828a1121879) | 2026-09-14T17:34:33-07:00 | not proven | none | inspect: abandoned |
 | codex/session-cloud-outcomes | [c1c86f91ac19](https://github.com/pacheco415/Occulert/commit/c1c86f91ac19d1a9fdbe7ef6307beaf340705db1) | 2026-10-03T15:15:05-07:00 | not proven | none | inspect: abandoned |
@@ -263,7 +271,6 @@ Net branch changes compare the unique merge base of captured main and head with 
 | codex/stable-local-session-ids | [18b47f217d4c](https://github.com/pacheco415/Occulert/commit/18b47f217d4ca94a8d7a99d89605127deb430bfa) | 2026-10-03T13:50:20-07:00 | not proven | none | inspect: abandoned |
 | codex/stale-branch-inventory | [9945eb231d04](https://github.com/pacheco415/Occulert/commit/9945eb231d04c8a6ec92ae3320e23041c60bea46) | 2026-10-03T14:15:25-07:00 | not proven | none | inspect: abandoned |
 | codex/static-asset-size-budgets | [aeef38671bdf](https://github.com/pacheco415/Occulert/commit/aeef38671bdfa0e684aeddaaeb87e3eae6b0e180) | 2026-10-03T15:41:25-07:00 | not proven | none | inspect: abandoned |
-| codex/status-nov30 | [c0279e5b6a55](https://github.com/pacheco415/Occulert/commit/c0279e5b6a55542063803b8c441da387e05cd448) | 2026-11-28T21:34:41-08:00 | not proven | [#543](https://github.com/pacheco415/Occulert/pull/543) | keep: open PR |
 | codex/sw-exact-origin | [6ac31a19d35e](https://github.com/pacheco415/Occulert/commit/6ac31a19d35e7e305bc6be35d1ad454a0adfd1d5) | 2026-10-25T10:24:15-07:00 | not proven | none | keep / inspect |
 | codex/sw-same-origin-cache | [fb426f4dc392](https://github.com/pacheco415/Occulert/commit/fb426f4dc392ed9263c30f0145cd6abca3b7c49e) | 2026-10-25T10:21:39-07:00 | not proven | none | keep / inspect |
 | codex/tasks-blink-replay-prepared | [9ebf99413506](https://github.com/pacheco415/Occulert/commit/9ebf994135062dd3d507049e250d3b2fc164ea49) | 2026-11-17T15:03:14-08:00 | merged ancestry | none | review merged branch |
