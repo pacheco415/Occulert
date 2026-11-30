@@ -262,12 +262,12 @@ function attachDriverLifecycle(h) {
   h.document.getElementById = id => id === 'alertCheckResult' ? output : null;
   h.document.createElement = () => ({ style: {}, dataset: {} });
   Object.assign(h.context, {
-    startupAllowsMonitoring: () => true, starting: false, running: false,
+    startupAllowsMonitoring: () => true, $: id => h.document.getElementById(id), starting: false, running: false,
     detectorFailureStopping: false, cameraFailureStopping: false, startCancelled: false,
     startBtn: { dataset: {} }, setMonitoringUi() {}, setCameraControlsDisabled() {}, setOverlay() {},
     initModel: async () => { throw Error('Model not ready'); },
     cameraRecoveryGuidance: () => ({ title: 'Unavailable', text: 'Try again', hint: 'Park first' }),
-    stream: null, video: {}, render() {}, forceRender() {}, log() {},
+    stream: null, video: {}, calibrationSamples: [], render() {}, forceRender() {}, log() {},
     stopTimer() {}, clearCameraTrackGuards() {}, wakeLock: null, raf: null, stopGPS() {},
     ctx: { clearRect() {} }, canvas: { width: 1, height: 1 }, refreshCameraChoices: async () => [],
     fleetPayload: () => ({ status: 'WATCH', safetyScore: 0, perclos: 0, distractionSeconds: 0, avgFatigue: 0, maxFatigue: 0, gpsEnabled: false, distanceMiles: 0 }),

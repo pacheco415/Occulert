@@ -5,7 +5,7 @@ import { scoringSmooth, scoringNodHistory, scoringNodDetected, scoringResetConti
 import { alerts, escalationLevel, tone, trigger, speak, triggerBreakCheck, playRestoredCue, clearRestoredCue } from "./alerts.js";
 import "./storage-history.js";
 import { queueBackendEvent } from "./cloud-sync.js";
-import { uiText, set_eyeLoss } from "./ui.js";
+import { uiText, set_eyeLoss, calibrationMinimumSamples, calibrationUntil } from "./ui.js";
 import { WEB_APP_VERSION, experimentFlags, experimentController, experimentSessionSummary, video, canvas, ctx, faceStateEl, nodsEl, gpsEl, locationEl, perclosEl, microsleepsEl, distractionEl, gpsConsent, cloudConsent, running, fatigue, confidence, earHistory, maxFatigue, fatigueSampleSum, fatigueSampleCount, noseYHistory, headNods, lastNod, driverId, gpsWatch, lastPosition, routePoints, distanceMeters, perclosWindow, eyesClosedSince, microsleeps, lastMicro, turnedSince, totalDistractionMs, calibrating, calibrated, eyeClosedThreshold, eyeWatchThreshold, noFaceSince, lastFaceSeen, LEFT, RIGHT, log, render, drawEyes, yawnCount, lastYawn, _marHist, _mouthOpenSince, MAR_YAWN_THRESH, YAWN_HOLD_MS, YAWN_COOLDOWN_MS, _lastLightCheck, _trackLostSince, _lastTrackingWarning, TRACKING_WARNING_DELAY_MS, TRACKING_WARNING_COOLDOWN_MS, set_fatigue, set_confidence, set_earHistory, set_maxFatigue, set_fatigueSampleSum, set_fatigueSampleCount, set_noseYHistory, set_headNods, set_lastNod, set_gpsWatch, set_lastPosition, set_routePoints, set_distanceMeters, set_perclosWindow, set_eyesClosedSince, set_microsleeps, set_lastMicro, set_turnedSince, set_totalDistractionMs, set_noFaceSince, set_lastFaceSeen, set_yawnCount, set_lastYawn, set__marHist, set__mouthOpenSince, set__lastLightCheck, set__trackLostSince, set__lastTrackingWarning } from "./ui.js";
 // Local elapsed-time accounting, independent of scoring and delayed badge text.
 // A detected sample expires at the detector's existing result timeout.
@@ -195,6 +195,8 @@ export function updateScore(ear, turned, nod, hasFace, rawEar = ear, noseY = nul
     const now = scoringReadWallClock('score');
     experimentController?.recordScoringInput?.({ ear, rawEar, turned, nod, hasFace, noseY, wall: now, faceMissing: !hasFace });
     if (!hasFace) {
+        if (calibrating && calibrationMinimumSamples === 12 && calibrationUntil && now >= calibrationUntil)
+            updateCalibration(null, now);
         resetContinuousObservations();
         scoringApplyMetricState(scoringNoFace(scoringMetricState(), now));
         faceStateEl.textContent = 'NO';
@@ -276,9 +278,10 @@ export function onResults(res) {
     }
     drawEyes(lm, fatigue >= 60 ? '#ff3344' : fatigue >= 35 ? '#ffaa00' : '#00ff88');
     render(ear);
-    if (scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince }) === 'Fatigue')
+    const candidate = scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince });
+    if (candidate === 'Fatigue')
         trigger('Fatigue');
-    else if (scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince }) === 'Distraction'
+    else if (candidate === 'Distraction'
         && scoringDistractionMatured({ turnedSince }, scoringReadWallClock('eligibility')))
         trigger('Distraction');
     experimentController?.recordResults(res, raw, ear, turned);
@@ -328,38 +331,35 @@ export function detectYawn(lm) {
     if (mEl)
         mEl.textContent = mar.toFixed(2);
 }
+let lightContext;
 export function checkLightLevel(videoEl) {
     const now = Date.now();
     if (now - _lastLightCheck < 5000)
         return;
     set__lastLightCheck(now);
     try {
-        const tc = document.createElement('canvas');
-        tc.width = 64;
-        tc.height = 48;
-        const tx = tc.getContext('2d');
-        tx.drawImage(videoEl, 0, 0, 64, 48);
-        const d = tx.getImageData(0, 0, 64, 48).data;
+        if (typeof lightContext === 'undefined') {
+            const sample = document.createElement('canvas');
+            sample.width = 64;
+            sample.height = 48;
+            lightContext = sample.getContext('2d', { willReadFrequently: true });
+        }
+        if (!lightContext) return;
+        lightContext.drawImage(videoEl, 0, 0, 64, 48);
+        const d = lightContext.getImageData(0, 0, 64, 48).data;
         let lum = 0;
         for (let i = 0; i < d.length; i += 16)
             lum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
         lum /= (d.length / 16);
         const b = document.getElementById('lightBadge');
-        if (b) {
-            if (lum < 18) {
-                b.textContent = '🌑 Too Dark to Track';
-                b.style.color = '#ff4444';
-                b.style.display = 'inline-flex';
-            }
-            else if (lum < 28) {
-                b.textContent = '⚠️ Low Light';
-                b.style.color = '#ffaa00';
-                b.style.display = 'inline-flex';
-            }
-            else {
-                b.style.display = 'none';
-            }
+        if (!b) return;
+        if (lum < 28) {
+            const dark = lum < 18;
+            b.textContent = dark ? '🌑 Too Dark to Track' : '⚠️ Low Light';
+            b.style.color = dark ? '#ff4444' : '#ffaa00';
+            b.style.display = 'inline-flex';
         }
+        else b.style.display = 'none';
     }
     catch (e) { }
 }

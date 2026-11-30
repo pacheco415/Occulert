@@ -78,3 +78,16 @@ test('calibration-only flag is non-primary, identified and blocks actual cloud e
         return {id,minimum:calibrationMinimumSamples,primary:experimentFlags.primary,names:experimentFlags.names,cloudReady,version:fleetPayload().detectorVersion};});
     expect(result).toEqual({id:null,minimum:12,primary:false,names:['calibrationMin'],cloudReady:false,version:appVersion+':parked:calibrationMin'});expect(calls).toEqual([]);
 });
+
+test('session report identifies the frame count used for personalized calibration', async ({page}) => {
+    await page.goto('/app.html');
+    await expect(page.locator('#startBtn')).toBeEnabled();
+    for (const [samples, expected] of [[[], 'Default'], [[.17], 'Personalized from 1 frame'], [Array(12).fill(.30), 'Personalized from 12 frames']]) {
+        await page.evaluate(async samples => {
+            running = true; sessionStart = Date.now() - 10000;
+            calibrated = samples.length > 0; calibrationSamples = samples;
+            await localLifecycle.stopLocalSession();
+        }, samples);
+        await expect(page.locator('#report')).toContainText('Calibration: ' + expected);
+    }
+});

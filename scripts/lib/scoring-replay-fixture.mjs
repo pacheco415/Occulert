@@ -14,6 +14,7 @@ export function recordScoringFixture({ fps = 7, clockStepMs = 0, frames = synthe
     const sandbox = { module:{exports:{}},URLSearchParams };
     vm.runInNewContext(readFileSync(new URL('../../src/detection-experiments.js',import.meta.url),'utf8'),sandbox);
     const models = sandbox.module.exports, flags = models.parseFlags(query);
+    if (minimumSamples === 12 && state.calibrating && !state.calibrationSamples.length) state = { ...state, calibrationUntil: 0 };
     const original = createReleasedScoringOracle({ source:compiled.code,state,clockStepMs,sensitivity,minimumSamples });
     const context = original.context, fields = Object.keys(state), recorded = [], decisions = [];
     let time = 0, current = null;
@@ -49,7 +50,7 @@ export function recordScoringFixture({ fps = 7, clockStepMs = 0, frames = synthe
         if (frame.recalibrate) {
             original.setClock(time);
             Object.assign(context,{baselineEAR:.28,baseClosedThreshold:.18,baseWatchThreshold:.22,eyeClosedThreshold:.18,eyeWatchThreshold:.22,
-                calibrating:true,calibrated:false,calibrationSamples:[],calibrationUntil:SCORING_EPOCH+time+3200,earHistory:[]});
+                calibrating:true,calibrated:false,calibrationSamples:[],calibrationUntil:minimumSamples === 12 ? 0 : SCORING_EPOCH+time+3200,earHistory:[]});
             context.applySensitivity(sensitivity);if(flags.any)controller.recalibrate();
         }
         controller.capture({currentTime:time/1000});
