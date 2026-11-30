@@ -57,6 +57,17 @@ test('complete report uses database aggregates beyond 50 and omits identities', 
   assert.doesNotMatch(printed, /private-session|private-driver/);
 });
 
+test('print shows possible score mixing, without inferring scored provenance from all records', () => {
+  const average = changes => api.reportRows(api.summarize(input(), state({ report: report(changes) }), now))
+    .find(row => row[0] === 'Average client-reported score')[1];
+  const counts = (web, ios, unknown) => ({ web_mediapipe_ear: web, ios_mlkit_eye_probability: ios,
+    android_mlkit_eye_probability: 0, unknown });
+  assert.match(average({ detector_pipelines: counts(140, 10, 0) }), /may mix pipelines/);
+  assert.match(average({ detector_pipelines: counts(140, 0, 10) }), /source incompletely recorded/);
+  assert.equal(average({ detector_pipelines: counts(150, 0, 0) }), '78/100 across 120 scored records');
+  assert.equal(average({ average_safety_score: null }), 'Not recorded');
+});
+
 test('report is withheld on account change, stale source, failed refresh, or privacy mismatch', () => {
   for (const overrides of [
     { fleetMode: false }, { userId: '' }, { currentUserId: 'other' }, { fleetId: '' },
