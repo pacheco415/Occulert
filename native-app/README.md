@@ -26,6 +26,10 @@ existing project, bundle and App Store identities; the next number is pending
 remote assignment. Source changes and automated checks do not accept a binary
 on physical devices.
 
+## Fleet owner access
+
+Sign in under Settings with the email and password for the account that owns the fleet. The native dashboard shows a read-only recent summary and opens the full website in the browser. Home offers the shortcut after the server confirms ownership. See [fleet scope and TestFlight device checks](../docs/NATIVE_FLEET_DASHBOARD.md).
+
 ## Why Native?
 
 The PWA at occulert.com is the top-of-funnel entry point, but it has critical limitations:
