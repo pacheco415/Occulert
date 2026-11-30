@@ -159,5 +159,7 @@
   "occulert-backend.v94.js": "fc8ffd99ed9237df2439fa4a68bbf6d061a04164701a6c1679e9a085fc5a857e",
   "driver-app.v151.js": "6df54c5e8386ba7f3761744e0b095ef2f446995dad6c917faecfcfbe86439bf8",
   "driver-overview.v3.js": "e434db82ff9a413a43892e40893fda51256a5d02b538f88838407a9ce34f8b0e",
-  "driver-startup-guard.v72.js": "fe26d27ae0e074c36b4a4e4295fcfb57f8a7e3be5de7361cba34184682159dc9"
+  "driver-startup-guard.v72.js": "fe26d27ae0e074c36b4a4e4295fcfb57f8a7e3be5de7361cba34184682159dc9",
+  "fleet-dashboard.v16.js": "cdd8d07c74984bee1def5c2834f742c831b70f153382ed1b0f50a9497509daf3",
+  "fleet-pilot-report.v88.js": "f236babe9a68f81c3611953dc89538fec67d57a8a906cccbed2eb36c76658779"
 }

@@ -88,6 +88,16 @@
     return 'Compared with the previous ' + report.days + ' days: sessions ' + signed(changes.sessions) +
       ' (previously ' + previous.sessions + '), alerts ' + signed(changes.alerts) + ' (previously ' + previous.alerts + ').';
   }
+  function scoreProvenance(summary) {
+    if (summary.average === null) return '';
+    var counts = summary.detectorPipelines;
+    var known = [counts.web_mediapipe_ear, counts.ios_mlkit_eye_probability, counts.android_mlkit_eye_probability]
+      .filter(function (count) { return count > 0; });
+    // The period API counts every record by pipeline, not just scored records.
+    // A score's source cannot be assumed from the all-record breakdown.
+    if (known.length > 1) return counts.unknown ? ' (may mix pipelines; some sources unknown)' : ' (may mix pipelines)';
+    return counts.unknown ? ' (detector source incompletely recorded)' : '';
+  }
   function reportRows(summary) {
     return [
       ['Monitored hours (up to 16 per completed session)', summary.monitoredHours.toLocaleString(undefined, { maximumFractionDigits: 2 })],
@@ -102,7 +112,7 @@
       ['Saved Reviewed manager follow-ups', summary.review.reviewed === null ? 'Unavailable' : String(summary.review.reviewed)],
       ['Sessions without a saved Reviewed follow-up', summary.review.missing === null ? 'Unavailable' : String(summary.review.missing)],
       ['Active roster drivers represented in window', summary.reportingDrivers + ' of ' + summary.activeDrivers + (summary.coverage === null ? ' (no active roster)' : ' (' + summary.coverage + '%)')],
-      ['Average client-reported score (mixed detectors)', summary.average === null ? 'Not recorded' : summary.average + '/100 across ' + summary.scored + ' scored records'],
+      ['Average client-reported score', summary.average === null ? 'Not recorded' : summary.average + '/100 across ' + summary.scored + ' scored records' + scoreProvenance(summary)],
       ['Detector pipelines (web / iPhone / Android / unknown)', [summary.detectorPipelines.web_mediapipe_ear,
         summary.detectorPipelines.ios_mlkit_eye_probability, summary.detectorPipelines.android_mlkit_eye_probability,
         summary.detectorPipelines.unknown].join(' / ')],
@@ -120,7 +130,7 @@
       summary.review.message,
       'Completed means a valid end time was recorded. Completion quality and interruption reasons are unknown. No end time does not prove an active or interrupted session.',
       'Client-reported and unverified telemetry. Counts, scores, and saved manager markers do not establish physical readiness, fitness to drive, safety, accuracy, or safety effectiveness. Do not use as sole evidence for discipline, compliance, or emergency decisions.',
-      'Web, iPhone, and Android detector scores use different measurements and are not directly comparable. The mixed-detector average is descriptive only.',
+      'Web and native scores use different formulas, and scores from different detector pipelines are not directly comparable. The detector counts include unscored records; a combined average is descriptive only.',
       'Tester alert ratings, test conditions, device impact, and interruption reasons are not provided by this protected summary. Missing or withheld values are not treated as zero.',
       'Privacy: aggregate report only. Driver and session identifiers, individual session dates, GPS, personal media, audio, and raw motion are excluded. No new telemetry is collected.',
     ];
