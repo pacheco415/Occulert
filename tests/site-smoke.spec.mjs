@@ -1123,7 +1123,7 @@ test("fleet dashboard does not turn missing or inactive telemetry into active sa
   await expect(page.locator("#kpiDrivers")).toHaveText("2");
   await expect(page.locator("#kpiDriversSub")).toHaveText("recorded profiles; availability unknown");
   await expect(page.locator("#kpiScore")).toHaveText("64");
-  await expect(page.locator("#kpiScoreSub")).toHaveText("1 below 70");
+  await expect(page.locator("#kpiScoreSub")).toHaveText("1 below 70 · Detector source incompletely recorded");
   await expect(page.locator("#valueCoverage")).toHaveText("50%");
   await expect(page.locator("#valueCoverageSub")).toHaveText("1 of 2 active drivers reporting");
 

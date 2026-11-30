@@ -90,6 +90,19 @@ test('missing scores, counts and end times stay unknown instead of becoming zero
   assert.deepEqual(zero.slice(1, 4), ['Duration 45 min', 'Score 0/100', 'Alerts 0'], 'a recorded zero is shown as zero');
 });
 
+test('mixed and unknown scored pipelines are visible beside the driver average', async () => {
+  const b = boot({ reply: page([
+    session(4, { detector_pipeline: 'ios_mlkit_eye_probability', safety_score: null }),
+    session(3, { detector_pipeline: null, safety_score: 80 }),
+    session(2, { detector_pipeline: 'android_mlkit_eye_probability', safety_score: 40 }),
+    session(1, { safety_score: 60 }),
+  ]) });
+  await b.open();
+  assert.match(b.text('driverDetailSummary'), /60\/100 across 3 scored \(Mixed detector pipelines; some sources unknown\)/);
+  assert.equal(b.run("scoreSourceNote([{detectorPipeline:'web_mediapipe_ear'}, {}])"), 'Detector source incompletely recorded');
+  assert.equal(b.run("scoreSourceNote([])"), '');
+});
+
 test('an empty history and a truncated history are described without implying completeness', async () => {
   const empty = boot({ reply: page([]) });
   await empty.open();

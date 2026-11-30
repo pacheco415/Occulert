@@ -8,7 +8,7 @@ import { beginBackendSession, detachBackendSession, finishBackendSession, pushFl
 export const start = startMonitoring;
 export const stop = stopMonitoring;
 // Generated from the final driver asset mapping by the release tool.
-export const WEB_APP_VERSION = 'web-v157';
+export const WEB_APP_VERSION = 'web-v156';
 export const EXPERIMENT_HELPER_INTEGRITY = "sha256-ebQdgtjnNYbflnc+K4yuZ8VPWZMByZjze4y37uag3/o=";
 /** @type {Readonly<DriverExperimentFlags>} */
 export const experimentFlags = (() => {

@@ -364,6 +364,7 @@ for (const days of [7, 30]) test('allowlisted request and answer for ' + days + 
   assert.match(outbound.system, /under 600 characters/);
   assert.match(outbound.system, /emergency services now/);
   assert.match(outbound.system, /exact total is unavailable/i);
+  assert.match(outbound.system, /Average safety scores are not supplied.*do not estimate/);
   // Monitored exposure reaches the model rounded, so quoted hours stay readable.
   const period = n => ({ days: n, ...reportWindow(n), ...counts, monitored_hours: 2.33, alerts_per_monitored_hour: 1.5,
     alerts_per_day: n === 7 ? 1 : 0.2333, alerts_per_session: 1.75, share_reviewed: 0.25 });
