@@ -12,6 +12,12 @@ opt-in flows; optional permission alone does not exempt a data type. Its feedbac
 exemption has multiple conditions that this app's Mail flow has not demonstrated.
 [Apple App Privacy details](https://developer.apple.com/app-store/app-privacy-details/)
 
+## Native fleet dashboard review
+
+The read-only iPhone dashboard displays data the server already stores for the signed-in fleet owner, including driver names, vehicle identifiers, session times, counts and scores. The app requests the summary with events excluded and holds the response in memory. It supplies the existing bearer token and introduces no new collection of roster or session data. Viewing a fleet also works with driver sharing off.
+
+**Rich’s review before the next submission.** Compare the current App Store Connect answers for names, identifiers and linked usage data with the flows in the exact archive, including existing uploads and provider behavior. Record whether the answers already cover them or which selections need updating. See the [device checklist](NATIVE_FLEET_DASHBOARD.md).
+
 ## Source data flows
 
 | Feature | Actual data behavior | User choice and destination |
@@ -58,7 +64,7 @@ taxonomy. They are not confirmed console answers.
 | Head | Aggregate head-movement observations in manually sent feedback | Category inference to review; not automatic cloud sync; sender may link |
 | Performance Data / Other Diagnostic Data | Vendor-described ML Kit latency/errors/configuration; feedback heat/battery/build information | SDK diagnostic/analytics and support uses; exact SDK linkage unresolved |
 | Device ID | Vendor-described installation identifier | Confirm exact SDK/manifest interpretation and linkage; do not assume anonymization because it is not email or a hardware ID |
-| Name | No native name-entry submission. Server may return a previously stored profile name; support users can supply one | Include if actually collected through an app/support path; do not invent a native name form |
+| Name | No native name-entry submission. Server can return previously stored profile and fleet roster names; support users can supply one | Include if actually collected through an app/support path; do not invent a native name form |
 
 Review whether collected eye/fatigue metrics need any additional biometric
 classification. Detection is not identity authentication. Do not label all derived
