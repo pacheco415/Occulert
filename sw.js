@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v287';
+const CACHE = 'occulert-v285';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -81,7 +81,7 @@ const STATIC_ASSETS = [
   '/public-guidance.v67.css',
   '/driver-app.v71.css',
   '/driver-app.v156.js',
-  '/lang.v48.js',
+  '/lang.v49.js',
   '/security-utils.v47.js',
   '/static-page.v60.js'
 ];

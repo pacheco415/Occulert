@@ -119,3 +119,37 @@ test('Settings exposes the native route only to the owner and explains fleet sig
   const out = await mount(async () => ({ status: 'signed_out' }), { page: 'settings', signedIn: false }); t.after(out.close);
   assert.ok(out.text().includes(copy.ownerSignIn)); assert.ok(!out.text().includes(copy.open));
 });
+test('plan, long durations, score sources and an expired login use readable labels', async t => {
+  const session = (id, extra) => ({ id, driver_id: 'a', started_at: '2026-11-02T10:00:00Z', ended_at: '2026-11-02T14:05:00Z',
+    max_fatigue: 10, safety_score: 90, alert_count: 0, detector_pipeline: null, ...extra });
+  const summary = (plan, sessions) => ({ status: 'owner', data: { fleet: { company_name: 'Fleet One', plan }, monthly_activity: null,
+    drivers: [{ id: 'a', name: 'Alex', active: true }], sessions } });
+  let result = summary('trial', [session('web', { detector_pipeline: 'web_mediapipe_ear' }),
+    session('ios', { detector_pipeline: 'ios_mlkit_eye_probability', started_at: '2026-11-01T10:00:00Z', ended_at: '2026-11-01T10:59:40Z' })]);
+  const f = await mount(async () => result); t.after(f.close);
+  const metric = (lines, label, n = 0) => lines.filter((_, i) => lines[i - 1] === label)[n];
+  let lines = f.text();
+  assert.equal(metric(lines, copy.plan), copy.planTrial);
+  assert.equal(metric(lines, copy.duration, 0), formatString(copy.hoursMinutes, { hours: 4, minutes: 5 }));
+  // 59 min 40 s rounds to an hour, which reads as hours rather than "60 min".
+  assert.equal(metric(lines, copy.duration, 1), formatString(copy.hoursMinutes, { hours: 1, minutes: 0 }));
+  assert.equal(metric(lines, copy.source, 0), copy.sourceWeb); assert.equal(metric(lines, copy.source, 1), copy.sourceIos);
+  assert.ok(lines.includes(copy.mixedSources)); assert.ok(!lines.some(line => line.includes(copy.unknownSource)));
+
+  result = summary('pilot_plus', [session('one', { detector_pipeline: 'android_mlkit_eye_probability' }),
+    session('two', { detector_pipeline: 'android_mlkit_eye_probability' }), session('unscored', { safety_score: null })]);
+  await f.refresh(); lines = f.text();
+  assert.equal(metric(lines, copy.plan), 'pilot plus');
+  assert.equal(metric(lines, copy.source, 0), copy.sourceAndroid); assert.equal(metric(lines, copy.source, 2), copy.missing);
+  assert.ok(!lines.includes(copy.mixedSources) && !lines.includes(copy.unknownSource), 'one known source and an unscored session need no note');
+
+  result = summary('growth', [session('web', { detector_pipeline: 'web_mediapipe_ear' }), session('old', {}),
+    session('ios', { detector_pipeline: 'ios_mlkit_eye_probability' })]);
+  await f.refresh(); lines = f.text();
+  assert.equal(metric(lines, copy.plan), copy.planGrowth);
+  assert.ok(lines.includes(copy.mixedSources + ' ' + copy.unknownSource));
+
+  result = { status: 'expired' }; await f.refresh();
+  assert.ok(f.text().includes(copy.expired)); assert.ok(!f.text().includes(copy.signedOut));
+  await f.press(strings.home.settingsLink.label); assert.deepEqual(f.routes, ['/settings']);
+});

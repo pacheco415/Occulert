@@ -518,6 +518,8 @@ btn.classList.toggle('active', btn.dataset.lang === lang);
 // Update selector display
 const sel = document.querySelector('.lang-selected-label');
 if (sel) sel.textContent = LANG_NAMES[lang] || lang.toUpperCase();
+const picker = document.getElementById('mobileLangSelect');
+if (picker) picker.value = lang;
 }
 
 function injectLangUI() {
@@ -526,19 +528,21 @@ if (!document.getElementById('lang-style')) {
 const style = document.createElement('style');
 style.id = 'lang-style';
 style.textContent = `
-                      .lang-switcher{position:relative;display:flex;align-items:center}
-                              .lang-btn{background:none;border:1px solid var(--border,#25344f);border-radius:8px;color:var(--text,#e2e8f0);padding:5px 10px;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:5px;transition:border-color .2s,background .2s}
-                                      .lang-btn:hover{background:var(--surface,#121c2e);border-color:var(--border2,#344d72)}
-                                              .lang-btn svg{flex-shrink:0}
-                                                      .lang-dropdown{display:none;position:absolute;top:calc(100% + 6px);right:0;background:var(--surface,#121c2e);border:1px solid var(--border,#25344f);border-radius:10px;padding:6px;min-width:130px;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-                                                              .lang-dropdown.open{display:block}
-                                                                      .lang-option{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text,#e2e8f0);padding:7px 10px;font-size:13px;cursor:pointer;border-radius:6px;transition:background .15s}
-                                                                              .lang-option:hover{background:rgba(255,255,255,.07)}
-                                                                                      .lang-option.active{color:#3b82f6;font-weight:600}
-                                                                                              [dir=rtl] .lang-dropdown{right:auto;left:0}
-                                                                                                      [dir=rtl] .lang-option{text-align:right}
-                                                                                                              @media(max-width:720px){.lang-switcher{display:none}}
-                                                                                                                    `;
+.lang-switcher{position:relative;display:flex;align-items:center}
+.lang-btn{background:none;border:1px solid var(--border,#25344f);border-radius:8px;color:var(--text,#e2e8f0);padding:5px 10px;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:5px;transition:border-color .2s,background .2s}
+.lang-btn:hover{background:var(--surface,#121c2e);border-color:var(--border2,#344d72)}
+.lang-btn svg{flex-shrink:0}
+.lang-dropdown{display:none;position:absolute;top:calc(100% + 6px);right:0;background:var(--surface,#121c2e);border:1px solid var(--border,#25344f);border-radius:10px;padding:6px;min-width:130px;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.lang-dropdown.open{display:block}
+.lang-option{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text,#e2e8f0);padding:7px 10px;font-size:13px;cursor:pointer;border-radius:6px;transition:background .15s}
+.lang-option:hover{background:rgba(255,255,255,.07)}
+.lang-option.active{color:#3b82f6;font-weight:600}
+[dir=rtl] .lang-dropdown{right:auto;left:0}
+[dir=rtl] .lang-option{text-align:right}
+@media(max-width:720px){.lang-switcher{display:none}}
+.lang-mobile-row label{font-size:12px;color:var(--text3);font-weight:600}
+#mobileLangSelect{background:var(--theme-toggle-bg);border:1px solid var(--theme-toggle-border);color:var(--text2);border-radius:9px;padding:7px 10px;font-size:16px;font-weight:700}
+`;
 document.head.appendChild(style);
 }
 
@@ -549,19 +553,22 @@ const optionsHTML = Object.entries(LANG_NAMES).map(([code, name]) =>
 
 const switcher = document.createElement('div');
 switcher.className = 'lang-switcher';
-switcher.innerHTML = `
-               <button class="lang-btn" id="langToggle" aria-label="Select language" aria-haspopup="true" aria-expanded="false">
-                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                               <span class="lang-selected-label">English</span>
-                                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-                                             </button>
-                                                   <div class="lang-dropdown" id="langDropdown">${optionsHTML}</div>
-                                                       `;
+switcher.innerHTML = `<button class="lang-btn" id="langToggle" aria-label="Select language" aria-haspopup="true" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="lang-selected-label">English</span><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button><div class="lang-dropdown" id="langDropdown">${optionsHTML}</div>`;
 
 // Insert before theme toggle in nav-right
 const navRight = document.querySelector('.nav-right');
 if (navRight) {
 navRight.insertBefore(switcher, navRight.firstChild);
+}
+
+// Phones hide the header switcher, so the menu offers the same choice.
+const menu = document.getElementById('mobileMenu');
+if (menu && !document.getElementById('mobileLangSelect')) {
+const row = document.createElement('div');
+row.className = 'mobile-menu-footer lang-mobile-row';
+row.innerHTML = '<label for="mobileLangSelect" data-i18n="lang_label">Language</label><select id="mobileLangSelect">' + Object.entries(LANG_NAMES).map(([code, name]) => `<option value="${code}" lang="${code}">${name}</option>`).join('') + '</select>';
+row.lastChild.addEventListener('change', event => setLang(event.target.value));
+menu.insertBefore(row, menu.querySelector('.mobile-menu-footer'));
 }
 
 // Toggle dropdown
