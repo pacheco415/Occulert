@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v275';
+const CACHE = 'occulert-v276';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -39,7 +39,7 @@ const RUNTIME_ASSETS = [
   }
 ];
 const ALERT_AUDIO_ASSETS = [{ url: '/audio/alert.v1.wav', integrity: 'sha256-3fLbb34F09Mw3TsC1oy1Hkyg6pFnE5K5IbqP3YtPPCI=' }];
-const STARTUP_GUARD_ASSETS = [{"url":"/driver-startup-guard.v74.js","integrity":"sha256-SZGbTR7WyzERijX6Jc/fPWeZjhzIw6fbl0aI8fAsSho="}];
+const STARTUP_GUARD_ASSETS = [{"url":"/driver-startup-guard.v75.js","integrity":"sha256-kFilUlvgBM8AAg8lYeiwsKcA16i6rGwp7NEQsA4uSOo="}];
 const EXPERIMENT_HELPER_ASSETS = [{"url":"/detection-experiments.v25.js","integrity":"sha256-ebQdgtjnNYbflnc+K4yuZ8VPWZMByZjze4y37uag3/o="}];
 const TASKS_RUNTIME_ASSETS = [{"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/vision_bundle.js", "integrity": "sha256-pCfCa2tALe6263Th9sdo0m7AzBWWlYyenj1RibfL9ao="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.js", "integrity": "sha256-4XDuZ91OFsGm/NiECiBmh+WlmyLCDkqQK8RFsJVFTXM="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.wasm", "integrity": "sha256-jaJ3pzOSbqzQR0uHBLNnQtbsMjHFeoYMW4id/48d+IY="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.js", "integrity": "sha256-6B1xWj1CzDNzYC6y96/3ldFkk022gOMklrZdq1N/llg="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.wasm", "integrity": "sha256-ooSDzULnToVb9evba0DZtmpbSeNelQILyXZp5oIqMZI="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/face_landmarker.task", "integrity": "sha256-ZBhOIpsmMQe8K4BMZiXbE0H/K7cxh0sLzC/mVE4Lyf8="}];
 const DRIVER_I18N_ASSETS = [{url:'/driver-i18n.v8.js',integrity:"sha256-LLUky3q8AoEROMruK62MWwF16wPnE+zvU7grhs4Mmj0="}];
@@ -80,7 +80,7 @@ const STATIC_ASSETS = [
   '/homepage.v67.js',
   '/public-guidance.v67.css',
   '/driver-app.v71.css',
-  '/driver-app.v153.js',
+  '/driver-app.v154.js',
   '/lang.v48.js',
   '/security-utils.v47.js',
   '/static-page.v60.js'
@@ -136,9 +136,9 @@ const NETWORK_ONLY_ASSETS = new Set([
   '/occulert-backend.v93.js',
 ]);
 const NETWORK_FIRST_ASSETS = new Set([
-  '/driver-startup-guard.v74.js',
+  '/driver-startup-guard.v75.js',
   '/driver-app.v60.js',
-  '/driver-app.v153.js',
+  '/driver-app.v154.js',
 ]);
 const CRITICAL_OFFLINE_ASSETS = [
   ...STARTUP_GUARD_ASSETS.map(asset => asset.url),
@@ -150,7 +150,7 @@ const CRITICAL_OFFLINE_ASSETS = [
   '/base.v47.css',
   '/app.html',
   '/driver-app.v71.css',
-  '/driver-app.v153.js',
+  '/driver-app.v154.js',
 ];
 const QUERY_INDEPENDENT_ASSETS = new Set([...STATIC_ASSETS, ...RUNTIME_INTEGRITY.keys()]);
 const NETWORK_FIRST_TIMEOUT_MS = 2500;

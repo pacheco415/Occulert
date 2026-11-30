@@ -166,5 +166,7 @@
   "driver-app.v153.js": "c86e9c4b639f667fa46ebfa7072b52dbdc6464bab423e227f2db96cb4c7271bd",
   "detection-experiments.v25.js": "79b41d82d8e73586df96773e2b8cae67c54f599301c998f37b8cb7eee6a0dffa",
   "driver-startup-guard.v74.js": "49919b4d1ed6cb31118a35fa25cfdf3d67998e1cc8c3a7db974688f1f02c4a1a",
-  "homepage.v54.css": "27d9830c0f77e9148582aedc90753048d63e4ae54c379cac5072e6b30a51f9d6"
+  "homepage.v54.css": "27d9830c0f77e9148582aedc90753048d63e4ae54c379cac5072e6b30a51f9d6",
+  "driver-app.v154.js": "f7fca706d5c759f3ba0ab576edfb88c12c7a033041924ebcf0056d7ad77e5fbc",
+  "driver-startup-guard.v75.js": "9058a5525be004cf00020f2561e8b0b0a700d7a8baac6c29ecd110b00e2e48ea"
 }
