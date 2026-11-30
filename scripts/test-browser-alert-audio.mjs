@@ -262,7 +262,7 @@ function attachDriverLifecycle(h) {
   h.document.getElementById = id => id === 'alertCheckResult' ? output : null;
   h.document.createElement = () => ({ style: {}, dataset: {} });
   Object.assign(h.context, {
-    startupAllowsMonitoring: () => true, starting: false, running: false,
+    startupAllowsMonitoring: () => true, $: id => h.document.getElementById(id), starting: false, running: false,
     detectorFailureStopping: false, cameraFailureStopping: false, startCancelled: false,
     startBtn: { dataset: {} }, setMonitoringUi() {}, setCameraControlsDisabled() {}, setOverlay() {},
     initModel: async () => { throw Error('Model not ready'); },

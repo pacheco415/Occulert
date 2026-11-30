@@ -8,7 +8,7 @@ import { beginBackendSession, detachBackendSession, finishBackendSession, pushFl
 export const start = startMonitoring;
 export const stop = stopMonitoring;
 // Generated from the final driver asset mapping by the release tool.
-export const WEB_APP_VERSION = 'web-v154';
+export const WEB_APP_VERSION = 'web-v155';
 export const EXPERIMENT_HELPER_INTEGRITY = "sha256-ebQdgtjnNYbflnc+K4yuZ8VPWZMByZjze4y37uag3/o=";
 /** @type {Readonly<DriverExperimentFlags>} */
 export const experimentFlags = (() => {
@@ -390,13 +390,11 @@ export function createLocalLifecycleOperations() {
             calibrationEl.textContent = '0%';
             calibrationFill.style.width = '0%';
             reportEl.style.display = 'none';
-            const feedbackCard = document.getElementById('feedbackCard');
+            const feedbackCard = $('feedbackCard');
             if (feedbackCard)
                 feedbackCard.hidden = true;
-            const feedbackForm = document.getElementById('feedbackForm');
-            if (feedbackForm)
-                feedbackForm.reset();
-            const feedbackStatus = document.getElementById('feedbackStatus');
+            $('feedbackForm')?.reset();
+            const feedbackStatus = $('feedbackStatus');
             if (feedbackStatus)
                 feedbackStatus.textContent = '';
             overlay.classList.add('hide');
@@ -471,14 +469,12 @@ export function createLocalLifecycleOperations() {
         stopTimer();
         clearCameraTrackGuards();
         endCameraViewportObservation();
-        const rb3 = document.getElementById('recalBtn');
+        const rb3 = $('recalBtn');
         if (rb3)
             rb3.style.display = 'none';
-        if (wakeLock) {
-            const heldWakeLock = wakeLock;
-            wakeLock = null;
-            Promise.resolve().then(() => heldWakeLock.release()).catch(() => { });
-        }
+        const held = wakeLock;
+        wakeLock = null;
+        if (held) Promise.resolve().then(() => held.release()).catch(() => { });
         if (raf)
             cancelAnimationFrame(raf);
         if (stream)
@@ -500,7 +496,7 @@ export function createLocalLifecycleOperations() {
         const { eyeCoverage, ...sharedReport } = p;
         pushFleet(true, sharedReport);
         reportEl.style.display = 'block';
-        const feedbackCard = document.getElementById('feedbackCard');
+        const feedbackCard = $('feedbackCard');
         if (feedbackCard)
             feedbackCard.hidden = !p.savedAt;
         const calibrationFrames = p.experiment?.calibration?.samples ?? calibrationSamples.length;
