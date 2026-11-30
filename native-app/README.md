@@ -4,12 +4,12 @@ This directory contains the React Native (Expo) iPhone and Apple Watch source.
 A saved private Android preview exists; no public Android release or physical
 Android acceptance is recorded.
 
-Latest saved distribution receipt is private TestFlight **1.0.0 (56)** from
-`0d11ad22b66baab61ea9db6456bfaed837871537`. EAS build and submission finished
-October 3, 2026; the saved Apple observation is VALID / IN_BETA_TESTING.
-This is a dated receipt, not a fresh availability or quota check. Build 56 has
-no recorded physical acceptance. The next release is being prepared; no build
-or submission has started. See [release intent and device checklist](../docs/RELEASE_2026-10-04.md).
+The latest recorded internal TestFlight delivery is **1.0.0 (62)** from
+`bf7abe0bce2db34947b2f59f4989c3f1457266e8`. Apple showed Testing in the assigned group on November 14, 2026. This build predates the native fleet dashboard. See the [distribution record](../docs/STATUS.md) for the dated evidence and physical acceptance status.
+
+The earlier private TestFlight **1.0.0 (56)** came from
+`0d11ad22b66baab61ea9db6456bfaed837871537`.
+Its October 3 release receipt and device checklist are [archived here](../docs/RELEASE_2026-10-04.md).
 
 Historical build-52 source remains
 `969849b0c551edb2de6f9230cbeecdce89346b6f`. On September 26, the user reported
