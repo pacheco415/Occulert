@@ -495,3 +495,25 @@ test('compact browser scoring transport preserves every landmark at every origin
     assert.equal(a[1].x,.5,'points must not alias');
     assert.equal(b[0].x,.5,'frames must not share mutable geometry');
 });
+
+test('late first face anchors the parked window and only supported samples personalize it', async () => {
+    const {lateFaceFrames} = await import('../benchmark/fixtures/calibration-late-face.mjs');
+    for (const count of [0, 1, 11, 12]) {
+        const frames = lateFaceFrames(count);
+        const releasedLive = recordScoringFixture({frames});
+        const parkedLive = recordScoringFixture({frames, query: '?observer=1&calibration-min=12', minimumSamples: 12});
+        const result = replayScoring(releasedLive.trace);
+        for (const [name, live] of [['released', releasedLive], ['calibration-min-12', parkedLive]]) {
+            const row = result.variants.find(variant => variant.name === name);
+            assert.deepEqual(row.finalState, live.finalState, name + ' at ' + count + ' samples');
+            assert.equal(live.finalState.calibrated, name === 'released' ? count > 0 : count >= 12);
+            assert.equal(live.finalState.calibrating, count === 0);
+        }
+        assert.equal(releasedLive.finalState.baseClosedThreshold, count ? .12 : .18);
+        if (count < 12) assert.equal(parkedLive.finalState.baseClosedThreshold, .18);
+        if (count) {
+            assert.equal(parkedLive.finalState.calibrationUntil, SCORING_EPOCH + 7200);
+            assert.equal(parkedLive.finalState.calibrationSamples.length, count);
+        }
+    }
+});

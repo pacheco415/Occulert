@@ -42,6 +42,11 @@ export function createReleasedScoringOracle({ path = new URL('./fixtures/driver-
     const onResults = ast.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'onResults');
     const eligible = onResults.body.body.find(node => node.type === 'IfStatement' && code.slice(node.start, node.end).includes("trigger('Fatigue')"));
     assert.ok(eligible, 'Execute the actual released caller eligibility expression');
+    // Newer bundles cache the candidate immediately before the eligibility branch.
+    const preceding = onResults.body.body[onResults.body.body.indexOf(eligible) - 1];
+    const start = preceding?.type === 'VariableDeclaration' &&
+        preceding.declarations.some(d => d.init?.callee?.name === 'scoringAlertCandidate')
+        ? preceding.start : eligible.start;
     const noop = () => {}, element = () => ({ textContent: '', style: {}, classList: { add: noop, remove: noop, toggle: noop } });
     let now = SCORING_EPOCH;
     const alerts = [], logs = [], context = { ...structuredClone(state), Date: class extends Date { static now() { const value = now; now += clockStepMs; return value; } },
@@ -59,7 +64,7 @@ export function createReleasedScoringOracle({ path = new URL('./fixtures/driver-
     for (const name of Object.keys(context)) context['set_' + name] = value => (context[name] = value);
     vm.createContext(context);
     vm.runInContext(yawnConstants.map(node => 'const ' + code.slice(node.start,node.end) + ';').join('\n') + '\n'
-        + functions.map(node => code.slice(node.start, node.end)).join('\n') + '\nfunction runCallerEligibility(){' + code.slice(eligible.start, eligible.end) + '}', context);
+        + functions.map(node => code.slice(node.start, node.end)).join('\n') + '\nfunction runCallerEligibility(){' + code.slice(start, eligible.end) + '}', context);
     const snapshot = () => Object.fromEntries(Object.keys(state).map(key => [key, structuredClone(context[key])]));
     return { alerts, logs, context, setClock(atMs) { now = SCORING_EPOCH + atMs; }, landmarks(atMs,landmarks) {
         now = SCORING_EPOCH + atMs;context.onResults({multiFaceLandmarks:landmarks?[landmarks]:[]});return snapshot();
