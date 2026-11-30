@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { runTestChild } from './lib/test-child-process.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const script = join(root, 'scripts/bump-asset.mjs');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const sri = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
-const run = (cwd, ...args) => execFileSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+const run = (cwd, ...args) => runTestChild([script, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const read = (cwd, name) => readFileSync(join(cwd, name), 'utf8');
 const json = (cwd, name) => JSON.parse(read(cwd, name));
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -65,6 +66,20 @@ function stampedDriver(cwd) {
   const hashes = json(cwd, 'asset-integrity.json'); hashes[active] = sha(source);
   write(cwd, 'asset-integrity.json', JSON.stringify(hashes)); commit(cwd);
 }
+
+test('child timeout identifies the release script and configured limit', () => {
+  const previous = process.env.OCCULERT_TEST_CHILD_TIMEOUT_MS;
+  try {
+    process.env.OCCULERT_TEST_CHILD_TIMEOUT_MS = '25';
+    assert.throws(() => runTestChild(['-e', 'setTimeout(() => {}, 10000)', 'build-driver.mjs'], {}),
+      error => error.code === 'ETIMEDOUT' && /build-driver\.mjs.*timed out after 25 ms/.test(error.message));
+    process.env.OCCULERT_TEST_CHILD_TIMEOUT_MS = '0';
+    assert.throws(() => runTestChild(['--version'], {}), /must be an integer/);
+  } finally {
+    if (previous === undefined) delete process.env.OCCULERT_TEST_CHILD_TIMEOUT_MS;
+    else process.env.OCCULERT_TEST_CHILD_TIMEOUT_MS = previous;
+  }
+});
 
 test('app stamp derives only from a valid active driver version, including nested runtime paths', () => {
   assert.equal(driverAppVersion({ 'driver-app.js': 'driver-app.v123.js' }), 'web-v123');
@@ -713,7 +728,7 @@ test('a changed real driver source produces an audited guard release without cha
     assert.ok(read(cwd, manifest['driver-app.js']).includes("'READY'"));
     assert.deepEqual(auditSourceAssets(cwd).map(({logical,mode}) => ({logical,mode})), Object.entries(json(root,'source-assets.json').assets).map(([logical,{mode}]) => ({logical,mode})));
     for (const [name, hash] of Object.entries(prior)) assert.equal(sha(readFileSync(join(cwd, name))), hash);
-    const output = execFileSync(process.execPath, ['scripts/audit-site.mjs'], { cwd, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const output = runTestChild(['scripts/audit-site.mjs'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     assert.match(output, /passed/i);
     assert.equal(existsSync(join(cwd, 'build')), false);
   } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
@@ -801,13 +816,13 @@ for (const logical of ['fleet-pilot-report.js', 'fleet-pilot-report.css', 'fleet
     assert.ok(matching.length > 0);
     assert.ok(matching.at(-1).headers.some(header => header.key.toLowerCase() === 'cache-control' && header.value.includes('immutable')));
     auditSourceAssets(cwd);
-    assert.match(execFileSync(process.execPath, ['scripts/audit-site.mjs'], { cwd, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }), /passed/i);
+    assert.match(runTestChild(['scripts/audit-site.mjs'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /passed/i);
     // Run a fresh test runner rather than inheriting this test's child context.
     const reportEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT'));
-    const reportResults = execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'scripts/test-fleet-pilot-report.mjs'], { cwd, encoding: 'utf8', timeout: 30000, env: reportEnv });
+    const reportResults = runTestChild(['--test', '--test-reporter=tap', 'scripts/test-fleet-pilot-report.mjs'], { cwd, encoding: 'utf8', env: reportEnv });
     assert.match(reportResults, /# fail 0/);
     if (logical === 'fleet-history-page.css' || logical === 'fleet-history-page.js') {
-      const historyResults = execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'scripts/test-fleet-history-page-filters.mjs'], { cwd, encoding: 'utf8', timeout: 30000, env: reportEnv });
+      const historyResults = runTestChild(['--test', '--test-reporter=tap', 'scripts/test-fleet-history-page-filters.mjs'], { cwd, encoding: 'utf8', env: reportEnv });
       assert.match(historyResults, /# fail 0/);
     }
   } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
