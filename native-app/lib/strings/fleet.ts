@@ -1,4 +1,7 @@
 export const fleetStrings = {
+  open: "Open fleet dashboard",
+  openHint: "Opens your read-only fleet summary in the app.",
+  ownerSignIn: "Fleet owners can sign in here with their fleet account to see the dashboard in the app.",
   title: "Fleet dashboard",
   loading: "Loading fleet dashboard",
   plan: "Plan",
