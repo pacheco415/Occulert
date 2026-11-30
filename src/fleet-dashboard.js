@@ -108,11 +108,11 @@ function renderOps(rows){renderMonthlyActivity();renderPlanUsage();
       if(!actions.length)actions.push({label:'No flagged records in this snapshot',value:'No review flags or data gaps found in loaded driver records.',nextStep:'Continue routine check-ins. Client-reported records do not confirm fitness to drive.'});
     }else if(!protectedRefreshFailures)actions.push({label:'Protected data not ready',value:protectedFleetLoading?'Checking fleet access and loading records.':'No protected fleet snapshot loaded.',nextStep:'Use Fleet setup if you have not created a fleet, or Refresh now to retry.'});
   }else{
-    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?'':'s'} need immediate review.`,kind:'red'});
+    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?' needs':'s need'} immediate review.`,kind:'red'});
     if(watch)actions.push({label:`Action ${actions.length+1}`,value:`${watch} driver${watch===1?' is':'s are'} in watch state.`,kind:'yellow'});
     if(stale)actions.push({label:`Action ${actions.length+1}`,value:`${stale} older session${stale===1?'':'s'}; confirm current circumstances separately.`});
     if(noGps&&activeRows.length)actions.push({label:`Action ${actions.length+1}`,value:`${noGps} active session${noGps===1?' has':'s have'} no local GPS consent.`});
-    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?'':'s'} need follow-up.`});
+    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?' needs':'s need'} follow-up.`});
     if(!drivers.length)actions.push({label:`Action ${actions.length+1}`,value:'Add driver profiles before fleet demos.'});
     if(!actions.length)actions.push({label:'No local review flags',value:'Same-browser records do not establish protected fleet status.'});
   }
