@@ -223,15 +223,6 @@
       ]
     },
     {
-      "source": "/(.*)\\.v78\\.(js|css)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    },
-    {
       "source": "/(.*)\\.v79\\.(js|css)",
       "headers": [
         {
@@ -899,6 +890,24 @@
     },
     {
       "source": "/(.*)\\.v77\\.(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.v157\\.(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.v78\\.(js|css)",
       "headers": [
         {
           "key": "Cache-Control",
