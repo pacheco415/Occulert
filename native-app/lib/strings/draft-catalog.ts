@@ -2,6 +2,7 @@ import type { StringCatalog } from '../strings.ts';
 import type { DraftLocale } from './language.ts';
 import { catalogKeyPaths, compareCatalogKeys } from './catalog-shape.ts';
 import { templatePlaceholders } from './format.ts';
+import { fleetTranslationDrafts } from './fleet-translations.ts';
 import { homeTranslationDrafts } from './home-translations.ts';
 import { monitorTranslations } from './monitor-translations.ts';
 import { historyTranslationDrafts } from './history-translations.ts';
@@ -33,7 +34,7 @@ const settingsDrafts = { ...settingsTranslations, ...settingsArabicTranslations,
 
 export function draftEntries(locale: DraftLocale): Record<string, string> {
   const result: Record<string, string> = {};
-  const groups: Record<string, string>[] = [homeTranslationDrafts[locale], monitorTranslations[locale],
+  const groups: Record<string, string>[] = [fleetTranslationDrafts[locale], homeTranslationDrafts[locale], monitorTranslations[locale],
     Object.fromEntries(Object.entries(historyTranslationDrafts[locale]).map(([path, value]) => [`history.${path}`, value])),
     settingsDrafts[locale]];
   for (const group of groups) for (const [path, value] of Object.entries(group)) {
