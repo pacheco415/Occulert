@@ -17,7 +17,7 @@ hold, accepted-yawn cooldown and the live calibration paths are unchanged.
 
 The separate opt-in correction identifies exact `calibration-min=12` as
 `calibrationMin` in both parsers and `detectorVersion`. It remains non-primary:
-the released formula still runs with a 12-sample minimum. It now uses the same
+its 3.2-second window starts with the first face frame and requires 12 accepted EAR samples. See the [late-face replay](CALIBRATION_LATE_FACE_2026-11-29.md). It now uses the same
 local-only cloud gates as the other parked experiments. Empty, duplicate and
 invalid values retain the one-sample released default. This metadata/cloud
 boundary correction changes that opt-in route; it does not promote a default.
