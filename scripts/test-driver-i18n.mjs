@@ -9,7 +9,7 @@ const {english,locales,text,eyesDetectedCue} = context.module.exports;
 const slots = value => [...value.matchAll(/\{(\w+)\}/g)].map(match=>match[1]);
 test('eight ordinary locale catalogs have exact key and placeholder parity with English',()=>{
   assert.deepEqual(Object.keys(locales),['en','es','fr','pt','de','ar','zh','ja']);
-  assert.equal(Object.keys(locales.en).length,98);assert.equal(Object.keys(english).length,309);
+  assert.equal(Object.keys(locales.en).length,98);assert.equal(Object.keys(english).length,308);
   for(const values of Object.values(locales)) {
     assert.deepEqual(Object.keys(values),Object.keys(locales.en));
     for(const [key,value] of Object.entries(values)) {
@@ -20,7 +20,7 @@ test('eight ordinary locale catalogs have exact key and placeholder parity with 
   for(const [key,value] of Object.entries(locales.en))assert.equal(english[key],value);
 });
 test('protected English source never resolves from ordinary translations',()=>{
-  assert.equal(Object.keys(english).filter(key=>!Object.hasOwn(locales.en,key)).length,211);
+  assert.equal(Object.keys(english).filter(key=>!Object.hasOwn(locales.en,key)).length,210);
   for(const locale of Object.keys(locales))for(const [key,value]of Object.entries(english)) {
     if(Object.hasOwn(locales.en,key))continue;
     const params=Object.fromEntries(slots(value).map(key=>[key,key]));
@@ -45,17 +45,17 @@ test('unsupported locales, keys, bad values and parameters retain safe source fa
     assert.equal(broken.module.exports.text('es','camera.numberedFallback',{number:2}),'Camera 2');
   }
 });
-test('chart scheduling retains both initializations and distinct pending listeners',()=>{
+test('the chart initializes once when the document is ready or after load',()=>{
   const source=read('src/driver-app.js'), ast=parse(source,{ecmaVersion:2022,sourceType:'module'});
   const declaration=ast.body.find(node=>node.type==='FunctionDeclaration'&&node.id.name==='chartUi');
   const calls=ast.body.filter(node=>node.type==='ExpressionStatement'&&node.expression.type==='CallExpression'&&node.expression.callee.name==='chartUi');
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,1);
   for(const readyState of ['loading','complete']) {
     let count=0;const callbacks=[];
     const sandbox={document:{readyState},window:{addEventListener:(name,fn)=>{assert.equal(name,'load');callbacks.push(fn);}},initChart:()=>count++};
-    vm.runInNewContext(source.slice(declaration.start,declaration.end)+';chartUi();chartUi();',sandbox);
-    if(readyState==='loading'){assert.equal(count,0);assert.equal(callbacks.length,2);assert.notEqual(callbacks[0],callbacks[1]);callbacks.forEach(fn=>fn());}
-    assert.equal(count,2);
+    vm.runInNewContext(source.slice(declaration.start,declaration.end)+';'+source.slice(calls[0].start,calls[0].end),sandbox);
+    if(readyState==='loading'){assert.equal(count,0);assert.equal(callbacks.length,1);callbacks.forEach(fn=>fn());}
+    assert.equal(count,1);
   }
 });
 test('raw telemetry, device identifiers and safety decisions remain outside catalog bindings',()=>{
