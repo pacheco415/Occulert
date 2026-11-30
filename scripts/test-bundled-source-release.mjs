@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { runTestChild } from './lib/test-child-process.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ const read = (cwd, name) => readFileSync(join(cwd, name), 'utf8');
 const json = (cwd, name) => JSON.parse(read(cwd, name));
 const hash = value => createHash('sha256').update(value).digest('hex');
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const run = (cwd, ...args) => execFileSync(process.execPath, [join(root, 'scripts/bump-asset.mjs'), ...args], { cwd, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
+const run = (cwd, ...args) => runTestChild([join(root, 'scripts/bump-asset.mjs'), ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const commit = cwd => { git(cwd, 'add', '.'); git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture source release'); };
 function snapshot(cwd) {
   const files = {};
@@ -132,7 +133,7 @@ test('actual builder rejects a linked contract in normal and override-staging mo
   const before = snapshot(cwd);
   for (const args of [['--stdout'], ['--stdout', '--overrides']]) {
     let failure;
-    try { execFileSync(process.execPath, [join(cwd, 'scripts/build-driver.mjs'), ...args], { cwd, input: '{}', encoding: 'utf8', timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { failure = error; }
+    try { runTestChild([join(cwd, 'scripts/build-driver.mjs'), ...args], { cwd, input: '{}', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { failure = error; }
     assert.ok(failure, 'actual builder must reject the contract link');
     assert.match(String(failure.stderr), /regular owned file: source-driver-contract.json/);
     assert.equal(String(failure.stdout), '');
@@ -147,7 +148,7 @@ test('actual builder rejects shared file links before normal or staged override 
     rmSync(path); symlinkSync(target, path);
     for (const args of [['--stdout'], ['--stdout', '--overrides']]) {
       let failure;
-      try { execFileSync(process.execPath, [join(cwd, 'scripts/build-driver.mjs'), ...args], { cwd, input: '{}', timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { failure = error; }
+      try { runTestChild([join(cwd, 'scripts/build-driver.mjs'), ...args], { cwd, input: '{}', stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { failure = error; }
       assert.ok(failure); assert.equal(String(failure.stdout), ''); assert.match(String(failure.stderr), /regular owned file: event-outbox.ts/);
     }
     rmSync(path); writeFileSync(path, original);
@@ -171,7 +172,7 @@ test('prebuilt Vercel deployments skip the excluded compiler while CI verifies c
 });
 
 test('normal and staged override builds compile identical real shared TypeScript bytes', () => fixture(cwd => {
-  const compile = overrides => execFileSync(process.execPath, [join(cwd, 'scripts/build-driver.mjs'), '--stdout', ...(overrides ? ['--overrides'] : [])], { cwd, input: overrides ? JSON.stringify(overrides) : undefined, timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] });
+  const compile = overrides => runTestChild([join(cwd, 'scripts/build-driver.mjs'), '--stdout', ...(overrides ? ['--overrides'] : [])], { cwd, input: overrides ? JSON.stringify(overrides) : undefined, stdio: ['pipe', 'pipe', 'pipe'] });
   const before = snapshot(cwd), initial = compile();
   assert.deepEqual(compile({}), initial);
   const sharedPath = join(cwd, 'lib/event-outbox.ts'), shared = readFileSync(sharedPath);
@@ -192,7 +193,7 @@ test('normal and staged override builds compile identical real shared TypeScript
 }));
 
 test('importer synchronization recompiles current shared input without rewriting it', () => fixture(cwd => {
-  const compile = () => execFileSync(process.execPath, [join(cwd, 'scripts/build-driver.mjs'), '--stdout'], { cwd, timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] });
+  const compile = () => runTestChild([join(cwd, 'scripts/build-driver.mjs'), '--stdout'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const manifest = json(cwd, 'asset-versions.json'), before = compile(), path = join(cwd, 'lib/event-outbox.ts');
   const shared = read(cwd, 'lib/event-outbox.ts').replace('15 * 60_000', '14 * 60_000'); writeFileSync(path, shared);
   const current = compile(), helper = manifest['detection-experiments.js'], nextHelper = helper.replace(/\.v\d+\.js$/, '.v999999.js');
@@ -208,7 +209,7 @@ test('importer synchronization recompiles current shared input without rewriting
 test('shared source must stay excluded from deployments and every offline cache path', () => fixture(cwd => {
   // Use exact compiled output for the audit so this test isolates exposure.
   const manifest = json(cwd, 'asset-versions.json'), active = manifest['driver-app.js'];
-  const compiled = execFileSync(process.execPath, [join(cwd, 'scripts/build-driver.mjs'), '--stdout'], { cwd, timeout: 30000, stdio: ['pipe', 'pipe', 'pipe'] });
+  const compiled = runTestChild([join(cwd, 'scripts/build-driver.mjs'), '--stdout'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   writeFileSync(join(cwd, active), compiled); const pins = json(cwd, 'asset-integrity.json'); pins[active] = hash(compiled); writeFileSync(join(cwd, 'asset-integrity.json'), JSON.stringify(pins));
   const exclusions = read(cwd, '.vercelignore'), worker = read(cwd, 'sw.js');
   writeFileSync(join(cwd, '.vercelignore'), exclusions.replace(/^lib\/\r?\n/m, ''));

@@ -5,7 +5,7 @@ import "./metrics.js";
 import { escalationLevel, demoAlert, VOICE_MSGS, _voiceEnabled, initializeVoicePreference, voiceUi, speak, toggleVoice, triggerBreakCheck, dismissBreak, registerAcceptedAlertHook, set_alerts, set_escalationLevel } from "./alerts.js";
 import { logEvent, exportCSV, browserHistoryStore } from "./storage-history.js";
 import { queueBackendEvent, getCloudSummaryOutbox, retryCloudSummaries, initCloud, changeWebEventConsent, initializeWebEventConsent, clearParkedAlertConfirmation, saveParkedAlertConfirmation } from "./cloud-sync.js";
-import { uiText, getPreference, experimentFlags, experimentController, startupAllowsMonitoring, demoBtn, calibrationEl, calibrationFill, alertScreen, logEl, reportEl, cloudConsent, cameraSourceSelect, cameraRefreshBtn, running, starting, fatigue, cloudConsentRevision, cloudSummaryClearPending, hiddenAt, CALIBRATION_MS, log, render, forceRender, clearSessionDisplays, _sessionLog, initChart, updateChart, _isIOS, _isStandalone, triggerPWAInstall, loadExperimentController, publishDriverReadiness, initializeLocalLifecycle, handleVisibilityChange, startBtn, localSessionId, start, stop, set_unavailableCameraDeviceId, set_fatigue, set_confidence, set_earHistory, set_maxFatigue, set_fatigueSampleSum, set_fatigueSampleCount, set_noseYHistory, set_headNods, set_cloudConsentRevision, set_cloudSummaryClearPending, set_perclosWindow, set_eyesClosedSince, set_microsleeps, set_turnedSince, set_totalDistractionMs, set_baselineEAR, set_baseClosedThreshold, set_baseWatchThreshold, set_eyeClosedThreshold, set_eyeWatchThreshold, set_calibrating, set_calibrated, set_calibrationUntil, set_calibrationSamples, set_hiddenAt, set_yawnCount } from "./ui.js";
+import { uiText, getPreference, experimentFlags, experimentController, startupAllowsMonitoring, demoBtn, calibrationEl, calibrationFill, logEl, reportEl, cloudConsent, cameraSourceSelect, cameraRefreshBtn, running, starting, fatigue, cloudConsentRevision, cloudSummaryClearPending, hiddenAt, resetCalibrationWindow, log, render, forceRender, clearSessionDisplays, _sessionLog, initChart, updateChart, _isIOS, _isStandalone, triggerPWAInstall, loadExperimentController, publishDriverReadiness, initializeLocalLifecycle, handleVisibilityChange, startBtn, localSessionId, start, stop, set_unavailableCameraDeviceId, set_fatigue, set_confidence, set_earHistory, set_maxFatigue, set_fatigueSampleSum, set_fatigueSampleCount, set_noseYHistory, set_headNods, set_cloudConsentRevision, set_cloudSummaryClearPending, set_perclosWindow, set_eyesClosedSince, set_microsleeps, set_turnedSince, set_totalDistractionMs, set_calibrating, set_calibrated, set_hiddenAt, set_yawnCount } from "./ui.js";
 initializeWebEventConsent();
 initializeLocalLifecycle();
 window.OcculertViewport = Object.freeze({ snapshot: cameraViewportSnapshot });
@@ -18,16 +18,9 @@ if (recalBtn) {
     recalBtn.onclick = () => {
         if (!startupAllowsMonitoring() || !running)
             return;
-        set_baselineEAR(.28);
-        set_baseClosedThreshold(.18);
-        set_baseWatchThreshold(.22);
-        set_eyeClosedThreshold(.18);
-        set_eyeWatchThreshold(.22);
+        resetCalibrationWindow();
         applySensitivity(sensitivityLevel);
         set_calibrating(true);
-        set_calibrated(false);
-        set_calibrationSamples([]);
-        set_calibrationUntil(Date.now() + CALIBRATION_MS);
         calibrationEl.textContent = '0%';
         calibrationFill.style.width = '0%';
         set_earHistory([]);

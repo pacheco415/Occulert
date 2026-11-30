@@ -4,7 +4,12 @@ import { scoringCalibrationSamples, scoringCalibrationThresholds, scoringSensiti
 export function scoringUpdateCalibration(state, ear, nowMs, minimumSamples, sensitivityOffset) {
     const next = { ...state, calibrationSamples: [...state.calibrationSamples] };
     if (!next.calibrating) return next;
-    next.calibrationSamples = scoringCalibrationSamples(next.calibrationSamples, ear);
+    if (minimumSamples === 12 && !next.calibrationUntil) {
+        if (ear === null) return next;
+        next.calibrationUntil = nowMs + 3200;
+    }
+    if (ear !== null && (minimumSamples !== 12 || nowMs <= next.calibrationUntil))
+        next.calibrationSamples = scoringCalibrationSamples(next.calibrationSamples, ear);
     if (Math.max(0, next.calibrationUntil - nowMs) <= 0) {
         const thresholds = scoringCalibrationThresholds(next.calibrationSamples, minimumSamples);
         if (thresholds) {
@@ -25,8 +30,11 @@ export function scoringAlertReason(state, nowMs) {
 
 export function scoringReplayFrame(state, frame, nowMs, options) {
     let next = { ...state, calibrationSamples: [...state.calibrationSamples] };
-    if (!frame.hasFace)
+    if (!frame.hasFace) {
+        if (next.calibrating && options.minimumSamples === 12 && next.calibrationUntil && nowMs >= next.calibrationUntil)
+            next = scoringUpdateCalibration(next, null, nowMs, options.minimumSamples, options.sensitivityOffset);
         return scoringNoFace(scoringResetContinuity(next), nowMs);
+    }
     next.noFaceSince = 0;
     next.lastFaceSeen = nowMs;
     if (next.calibrating) {

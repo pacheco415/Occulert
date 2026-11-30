@@ -222,7 +222,8 @@ for (const fps of [3, 7, 15]) for (const clockStepMs of [0, 1]) test(`actual com
     assert.deepEqual(current.logs, previous.logs);
 });
 
-for (const minimumSamples of [1, 12]) for (const count of [0, 1, 11, 12]) test(`calibration ${count}/${minimumSamples} samples and a deadline interrupted by face loss match v97`, () => {
+for (const count of [0, 1, 11, 12]) test(`released calibration with ${count} samples and an interrupted deadline matches v97`, () => {
+    const minimumSamples = 1;
     const samples = Array.from({ length: count }, (_, index) => [.40, .17, .31, .23][index % 4]);
     const state = initialScoringState({ calibrationUntil: SCORING_EPOCH + 3200, calibrationSamples: samples });
     const result = pureParity([

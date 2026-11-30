@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -102,6 +102,9 @@ export async function runVerification({ manifest, scripts, runStep = runNpmScrip
 // Resolve both paths so direct execution through a symlink still runs the CLI.
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
+    const history = spawnSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: projectRoot, encoding: 'utf8' });
+    if (history.stdout?.trim() === 'true')
+      console.warn('Shallow checkout detected. audit:site needs full Git history. Fetch the full history before verifying a release.');
     const manifest = JSON.parse(readFileSync(resolve(projectRoot, 'scripts/verify-steps.json'), 'utf8'));
     const { scripts } = JSON.parse(readFileSync(resolve(projectRoot, 'package.json'), 'utf8'));
     const result = await runVerification({ manifest, scripts });

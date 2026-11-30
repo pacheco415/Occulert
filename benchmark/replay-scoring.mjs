@@ -110,6 +110,10 @@ function loadModels() {
 function runVariant(initial, initialSettings, timeline, variant, models, tasksSamples) {
     let state = structuredClone(initial), mono = 0, wall = REPLAY_EPOCH_MS, sensitivity = initialSettings.sensitivity, currentRow = null;
     const flags = models.parseFlags(variant.query), alerts = [], samples = [], minimumSamples = variant.minimumSamples ?? 1;
+    if (state.calibrating && !state.calibrationSamples.length) {
+        if (minimumSamples === 12) state.calibrationUntil = 0;
+        else if (!state.calibrationUntil) state.calibrationUntil = REPLAY_EPOCH_MS + 3200;
+    }
     const blink = tasksSamples ? models.createTasksBlinkPolicy() : null;
     const noBaseline = { status: 'unavailable', reason: 'No paired bilateral Tasks baseline was captured in the parked setup window.' };
     let usableBlinkFrames = 0, setupComplete = false;
@@ -144,6 +148,8 @@ function runVariant(initial, initialSettings, timeline, variant, models, tasksSa
             if (blink) { blink.reset(); setupComplete = false; state.eyesClosedSince = 0; }
             sensitivity = row.settings.sensitivity;
             for (const key of ['calibrating','calibrated','calibrationUntil','calibrationSamples','baselineEAR','baseClosedThreshold','baseWatchThreshold']) state[key] = structuredClone(row.state[key]);
+            if (minimumSamples === 12) state.calibrationUntil = 0;
+            else if (!state.calibrationUntil) state.calibrationUntil = wall + 3200;
             state.earHistory = []; applySensitivity();
             // The live entry calls the helper only for a selected parked flag.
             if (flags.any) controller.recalibrate();
