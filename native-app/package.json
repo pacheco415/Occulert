@@ -26,7 +26,7 @@
     "test:front-camera-switch": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-front-camera-switch.mjs",
     "test:capture-load": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-capture-load.mjs",
     "test:camera-interruptions": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-camera-interruptions.mjs",
-    "test:fleet-read": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-fleet-read.mjs",
+    "test:fleet-read": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-fleet-read.mjs scripts/test-fleet-screen.mjs",
     "test:event-outbox": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-event-outbox.mjs scripts/test-event-retry-status.mjs",
     "test:packaging": "node --test scripts/test-native-packaging.mjs scripts/test-wear-os-spike.mjs",
     "test:simulator-trace": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-simulator-trace.mjs",

@@ -10,7 +10,7 @@ import { hardCodedCopy } from './lib/hard-coded-copy.mjs';
 // These existing copy owners must continue importing the catalog. The copy
 // guard also scans every app and component source, including future screens.
 const MIGRATED_FILES = [
-  'app/index.tsx', 'app/_layout.tsx', 'app/monitor.tsx', 'app/history.tsx', 'app/settings.tsx', 'app/pre-drive.tsx',
+  'app/index.tsx', 'app/fleet.tsx', 'app/_layout.tsx', 'app/monitor.tsx', 'app/history.tsx', 'app/settings.tsx', 'app/pre-drive.tsx',
   'components/SimulatorTraceBanner.tsx', 'components/AlertSystem.tsx', 'components/CameraSetupGuide.tsx',
   'components/LiveMetrics.tsx', 'components/CloudSyncCard.tsx', 'components/SensitivitySlider.tsx',
   'components/EmergencyReadinessCard.tsx', 'components/ParkedReadinessCard.tsx',

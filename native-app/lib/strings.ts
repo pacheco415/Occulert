@@ -3,6 +3,7 @@ import { deviceLanguageTag, nativeLocaleReviews, selectNativeLocale } from './st
 import { loadDraft } from './strings/load-draft.cjs';
 export { catalogKeyPaths, compareCatalogKeys } from './strings/catalog-shape.ts';
 import { monitorStrings } from './strings/monitor.ts';
+import { fleetStrings } from './strings/fleet.ts';
 import { historyStrings } from './strings/history.ts';
 import { settingsStrings, preDriveStrings } from './strings/settings.ts';
 export { formatString, templatePlaceholders } from './strings/format.ts';
@@ -12,6 +13,7 @@ export const en = {
   simulator: { title: 'SIMULATOR TRACE', detail: 'Synthetic input · Cloud disabled · Not for driving' },
   monitor: monitorStrings,
   history: historyStrings,
+  fleet: fleetStrings,
   settings: settingsStrings,
   preDrive: preDriveStrings,
   home: {

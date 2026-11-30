@@ -21,6 +21,7 @@ function properties(node) {
 // Chinese/Japanese Settings values. Replace only the affected TS literals.
 function planEdits(locale, corrections, rows) {
   const groups = [
+    ['fleet-translations.ts', 'fleetTranslationDrafts'],
     ['home-translations.ts', 'homeTranslationDrafts'],
     ['monitor-translations.ts', 'monitorTranslations'],
     ['history-translations.ts', 'historyTranslationDrafts'],
