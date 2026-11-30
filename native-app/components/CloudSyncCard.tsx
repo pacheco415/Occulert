@@ -15,9 +15,11 @@ import {
   type TextInputInstance,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFleetRead } from '../hooks/useFleetRead';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   getCloudState,
+  getManagedFleet,
   nativeCloudEventRetryStatus,
   setCloudSyncEnabled,
   signInToCloud,
@@ -34,6 +36,8 @@ const ACCOUNT_LINKS = {
 } as const;
 
 export function CloudSyncCard() {
+  const router = useRouter();
+  const { result: fleet } = useFleetRead(getManagedFleet);
   const [state, setState] = useState<CloudState | null>(null);
   const [eventRetry, setEventRetry] = useState<ReturnType<typeof nativeCloudEventRetryStatus>>(null);
   const [email, setEmail] = useState('');
@@ -272,6 +276,7 @@ export function CloudSyncCard() {
       {state && !state.signedIn && !state.signOutIncomplete && (
         <View style={s.form}>
           <Text style={s.formIntro}>{strings.settings.cloud.signIn.detail}</Text>
+          <Text style={s.statusDetail}>{strings.fleet.ownerSignIn}</Text>
           <TextInput
             accessibilityLabel={strings.settings.cloud.signIn.emailAccessibility}
             accessibilityHint={strings.settings.cloud.signIn.emailHint}
@@ -319,6 +324,12 @@ export function CloudSyncCard() {
             <Text style={s.primaryText}>{strings.settings.cloud.signIn.action}</Text>
           </TouchableOpacity>
         </View>
+      )}
+      {fleet?.status === 'owner' && (
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel={strings.fleet.open}
+          accessibilityHint={strings.fleet.openHint} onPress={() => router.push('/fleet')} style={s.linkBtn}>
+          <Text style={s.linkText}>{strings.fleet.open}</Text>
+        </TouchableOpacity>
       )}
       {state?.signedIn && (
         <>

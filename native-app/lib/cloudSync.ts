@@ -87,8 +87,22 @@ let consentRuntimeOverride: boolean | null = null;
 let consentMutationVersion = 0;
 let authCache: StoredAuth | null | undefined;
 let authLoadPromise: Promise<StoredAuth | null> | null = null;
-let authRefreshPromise: Promise<StoredAuth | null> | null = null;
+type RefreshResult = { auth: StoredAuth | null; rejected: boolean };
+let authRefreshPromise: Promise<RefreshResult> | null = null;
 let authMutationVersion = 0;
+// Token rotation advances authMutationVersion too. Only a new login or logout
+// invalidates fleet views, including a second login with the same email.
+let fleetAccountVersion = 0;
+const fleetAccountListeners = new Set<() => void>();
+export const getFleetAccountVersion = () => fleetAccountVersion;
+export function subscribeFleetAccount(listener: () => void) {
+  fleetAccountListeners.add(listener);
+  return () => { fleetAccountListeners.delete(listener); };
+}
+function fleetAccountChanged() {
+  fleetAccountVersion = authMutationVersion;
+  for (const listener of fleetAccountListeners) listener();
+}
 let signOutIncomplete = false;
 const authStorageQueue = createAsyncMutationQueue();
 const cloudSessionScopes = new Map<string, SummaryScope>();
@@ -398,6 +412,7 @@ async function saveAuth(
     if (expectedVersion !== authMutationVersion) return null;
     authMutationVersion += 1;
     authCache = auth;
+    if (!previous || previous.user.id !== auth.user.id) fleetAccountChanged();
     signOutIncomplete = false;
     authRefreshPromise = null;
     if (NATIVE_EVENT_RETRY_ENABLED && previous) {
@@ -418,6 +433,7 @@ async function clearAuth(): Promise<boolean> {
   consentMutationVersion += 1;
   authMutationVersion += 1;
   authCache = null;
+  fleetAccountChanged();
   authRefreshPromise = null;
   cloudSessionScopes.clear();
   const clearVersion = authMutationVersion;
@@ -500,17 +516,16 @@ function authMessage(result: ApiResult<AuthResponse>): string {
   return strings.settings.cloud.auth.failed;
 }
 
-async function refreshAuth(previous: StoredAuth, expectedVersion: number): Promise<StoredAuth | null> {
+async function refreshAuth(previous: StoredAuth, expectedVersion: number): Promise<RefreshResult> {
   const result = await authFetch('/token?grant_type=refresh_token', {
     refresh_token: previous.refresh_token,
   });
-  if (!authIsCurrent(previous, expectedVersion)) return null;
-  if (result.ok) return saveAuth(result.body, previous, expectedVersion);
-  if (result.status === 400 || result.status === 401) await clearAuth();
-  return null;
+  if (!authIsCurrent(previous, expectedVersion)) return { auth: null, rejected: false };
+  if (result.ok) return { auth: await saveAuth(result.body, previous, expectedVersion), rejected: false };
+  return { auth: null, rejected: result.status === 400 || result.status === 401 };
 }
 
-async function refreshIfNeeded(force = false): Promise<StoredAuth | null> {
+async function refreshIfNeeded(force = false, readOnly = false): Promise<StoredAuth | null> {
   const auth = await loadAuth();
   if (!auth) return null;
   const readVersion = authMutationVersion;
@@ -523,20 +538,23 @@ async function refreshIfNeeded(force = false): Promise<StoredAuth | null> {
     });
     authRefreshPromise = pending;
   }
-  return authRefreshPromise;
+  const result = await authRefreshPromise;
+  if (result.rejected && !readOnly && authIsCurrent(auth, readVersion)) await clearAuth();
+  if (!result.auth && !result.rejected && readOnly) throw new Error('refresh_unavailable');
+  return result.auth;
 }
 
 async function backendApi<T>(
-  method: 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
-  body: Record<string, unknown>,
+  body?: Record<string, unknown>,
   retry = true,
   syncContext?: { ownerId: string; consentVersion: number },
 ): Promise<ApiResult<T>> {
   const initialVersion = authMutationVersion;
   const initialAuth = await loadAuth();
   if (initialAuth && !authIsCurrent(initialAuth, initialVersion)) return sessionChanged<T>();
-  const auth = await refreshIfNeeded();
+  const auth = await refreshIfNeeded(false, method === 'GET');
   if (!auth) return { ok: false, status: 401, body: { error: 'sign_in_required' } as T & { error: string } };
   const requestVersion = authMutationVersion;
   if (!initialAuth || initialAuth.user.id !== auth.user.id || !authIsCurrent(auth, requestVersion)) return sessionChanged<T>();
@@ -553,13 +571,13 @@ async function backendApi<T>(
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${auth.access_token}`,
-        'Content-Type': 'application/json',
+        ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }),
       },
-      body: JSON.stringify(body),
+      ...(method === 'GET' ? { cache: 'no-store' as const } : { body: JSON.stringify(body) }),
     });
     if (!authIsCurrent(auth, requestVersion)) return sessionChanged<T>();
     if (response.status === 401 && retry) {
-      const refreshed = await refreshIfNeeded(true);
+      const refreshed = await refreshIfNeeded(true, method === 'GET');
       if (!refreshed) {
         return { ok: false, status: 401, body: { error: 'sign_in_required' } as T & { error: string } };
       }
@@ -575,6 +593,83 @@ async function backendApi<T>(
     if (!authIsCurrent(auth, requestVersion)) return sessionChanged<T>();
     return { ok: false, status: 503, body: { error: 'cloud_unavailable' } as T & { error: string } };
   }
+}
+
+export interface ManagedFleet { id: string; company_name: string; plan: string }
+interface FleetDriver { id: string; name: string | null; active: boolean; vehicle_id: string | null }
+interface FleetSession {
+  id: string; driver_id: string | null; started_at: string | null; ended_at: string | null;
+  average_fatigue: number | null; max_fatigue: number | null; safety_score: number | null; alert_count: number | null;
+}
+export interface FleetSummary {
+  fleet: ManagedFleet;
+  drivers: FleetDriver[];
+  sessions: FleetSession[];
+  monthly_activity: { version: number; definition: string; timezone: string; month: string; as_of: string; active_drivers: number } | null;
+  telemetry_trust: string | null;
+}
+export type FleetRead<T> = { status: 'owner'; data: T } | { status: 'signed_out' | 'not_owner' | 'unavailable' };
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function fleetFrom(value: unknown): ManagedFleet {
+  const { id, company_name, plan } = record(value);
+  if (typeof id !== 'string' || !id || typeof company_name !== 'string' || typeof plan !== 'string') throw Error('invalid_fleet');
+  return { id, company_name, plan };
+}
+const textOrNull = (value: unknown) => typeof value === 'string' ? value : null;
+const numberOrNull = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+function rowWithId(value: unknown) {
+  const row = record(value);
+  if (typeof row.id !== 'string' || !row.id) throw Error('invalid_fleet_row');
+  return { ...row, id: row.id } as Record<string, unknown> & { id: string };
+}
+function summaryFrom(body: Record<string, unknown>): FleetSummary {
+  if (!Array.isArray(body.drivers) || !Array.isArray(body.sessions)) throw Error('invalid_fleet_summary');
+  const { version, definition, timezone, month, as_of, active_drivers } = record(body.monthly_activity);
+  return {
+    fleet: fleetFrom(body.fleet),
+    drivers: body.drivers.map(value => {
+      const { id, name, active, vehicle_id } = rowWithId(value);
+      return { id, name: textOrNull(name), active: active === true, vehicle_id: textOrNull(vehicle_id) };
+    }),
+    sessions: body.sessions.map(value => {
+      const row = rowWithId(value);
+      return { id: row.id, driver_id: textOrNull(row.driver_id), started_at: textOrNull(row.started_at),
+        ended_at: textOrNull(row.ended_at), average_fatigue: numberOrNull(row.average_fatigue),
+        max_fatigue: numberOrNull(row.max_fatigue), safety_score: numberOrNull(row.safety_score), alert_count: numberOrNull(row.alert_count) };
+    }),
+    monthly_activity: typeof version === 'number' && typeof definition === 'string' && typeof timezone === 'string'
+      && typeof month === 'string' && typeof as_of === 'string' && typeof active_drivers === 'number'
+      ? { version, definition, timezone, month, as_of, active_drivers } : null,
+    telemetry_trust: textOrNull(body.telemetry_trust),
+  };
+}
+
+async function readFleet<T>(path: string, missingStatus: number, select: (body: Record<string, unknown>) => T): Promise<FleetRead<T>> {
+  if (SIMULATOR_TRACE) return { status: 'unavailable' };
+  const accountVersion = fleetAccountVersion;
+  const readVersion = authMutationVersion;
+  try {
+    const auth = await loadAuth();
+    if (readVersion !== authMutationVersion || authCache === undefined) return { status: 'unavailable' };
+    if (!auth) return { status: 'signed_out' };
+    const result = await backendApi<Record<string, unknown>>('GET', path);
+    if (accountVersion !== fleetAccountVersion) return { status: 'unavailable' };
+    if (result.status === 401) return { status: 'signed_out' };
+    if (result.status === missingStatus && result.body.error === 'fleet_not_found') return { status: 'not_owner' };
+    if (!result.ok) return { status: 'unavailable' };
+    return { status: 'owner', data: select(result.body) };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+export function getManagedFleet() {
+  return readFleet('/api/fleets', 404, body => fleetFrom(body.fleet));
+}
+export function getFleetSummary() {
+  return readFleet('/api/fleet-summary?include_events=0', 403, summaryFrom);
 }
 
 async function ensureDriverProfile(syncContext?: { ownerId: string; consentVersion: number }): Promise<boolean> {

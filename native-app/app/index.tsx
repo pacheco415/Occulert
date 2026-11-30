@@ -20,6 +20,8 @@ import {
   prependRecoveredSession,
   recoveredSessionFromCheckpoint,
 } from '../lib/sessionRecoveryModel';
+import { getManagedFleet } from '../lib/cloudSync';
+import { useFleetRead } from '../hooks/useFleetRead';
 import { strings } from '../lib/strings';
 
 const copy = strings.home;
@@ -29,9 +31,10 @@ interface QuickLinkProps {
   label: string;
   detail: string;
   href: Href;
+  hint?: string;
 }
 
-function QuickLink({ icon, label, detail, href }: QuickLinkProps) {
+function QuickLink({ icon, label, detail, href, hint }: QuickLinkProps) {
   const router = useRouter();
 
   return (
@@ -39,6 +42,7 @@ function QuickLink({ icon, label, detail, href }: QuickLinkProps) {
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityLabel={`${label}. ${detail}`}
+        accessibilityHint={hint}
         activeOpacity={0.78}
         onPress={() => router.push(href)}
         style={styles.linkButton}
@@ -61,6 +65,7 @@ export default function HomeScreen() {
   const [recoveryState, setRecoveryState] = useState<'checking' | 'idle' | 'recovered' | 'error'>('checking');
   const [recoveryUnreadable, setRecoveryUnreadable] = useState(false);
   const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  const { result: fleet } = useFleetRead(getManagedFleet, recoveryState !== 'checking', false);
   const recoveryBlocksStart = recoveryState === 'checking' || recoveryState === 'error';
 
   useEffect(() => {
@@ -227,6 +232,8 @@ export default function HomeScreen() {
         <View style={styles.quickLinks}>
           <QuickLink icon="time-outline" label={copy.historyLink.label} detail={copy.historyLink.detail} href="/history" />
           <QuickLink icon="options-outline" label={copy.settingsLink.label} detail={copy.settingsLink.detail} href="/settings" />
+          {fleet?.status === 'owner' && <QuickLink icon="people-outline" label={strings.fleet.title}
+            detail={fleet.data.company_name} hint={strings.fleet.openHint} href="/fleet" />}
         </View>
 
         <Text style={styles.footer}>{copy.footer}</Text>
