@@ -17,7 +17,8 @@ const helper={module:{exports:{}},URLSearchParams};
 vm.runInNewContext(readFileSync(new URL('../src/detection-experiments.js',import.meta.url),'utf8'),helper);
 function selection(query) {
     const context={window:{location:{search:query}},URLSearchParams};
-    return {flags:vm.runInNewContext(initializer('experimentFlags'),context),minimum:vm.runInNewContext(initializer('calibrationMinimumSamples'),context)};
+    const flags = vm.runInNewContext(initializer('experimentFlags'),context);
+    return {flags, minimum:vm.runInNewContext(initializer('calibrationMinimumSamples'),{experimentFlags:flags})};
 }
 test('exact calibration-min=12 is named, local-only and non-primary in both actual parsers', () => {
     const {flags,minimum}=selection('?calibration-min=12');
