@@ -1,10 +1,40 @@
 {
-  "observedAt": "2026-11-29T16:19:59.490Z",
+  "observedAt": "2026-11-30T03:43:52.961Z",
   "complete": true,
   "pullRequests": [
     {
-      "number": 543,
-      "headRefName": "codex/status-nov30",
+      "number": 565,
+      "headRefName": "codex/dashboard-demo-grammar",
+      "isDraft": false
+    },
+    {
+      "number": 564,
+      "headRefName": "codex/csv-export-download",
+      "isDraft": false
+    },
+    {
+      "number": 562,
+      "headRefName": "codex/mobile-language-picker",
+      "isDraft": false
+    },
+    {
+      "number": 554,
+      "headRefName": "codex/report-body-string",
+      "isDraft": false
+    },
+    {
+      "number": 553,
+      "headRefName": "codex/score-formula-provenance",
+      "isDraft": false
+    },
+    {
+      "number": 551,
+      "headRefName": "codex/native-test-renderer",
+      "isDraft": false
+    },
+    {
+      "number": 550,
+      "headRefName": "codex/branch-cleanup-list",
       "isDraft": false
     },
     {
