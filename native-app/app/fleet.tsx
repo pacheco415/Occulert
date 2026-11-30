@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { colors } from '../constants/theme';
-import { getFleetSummary, type FleetSummary } from '../lib/cloudSync';
+import { getFleetSummary, type FleetDetectorPipeline, type FleetSummary } from '../lib/cloudSync';
 import { formatString, strings } from '../lib/strings';
 import { useFleetRead } from '../hooks/useFleetRead';
 
@@ -33,14 +33,35 @@ function timestamp(value: string | null) {
   const result = value ? Date.parse(value) : NaN;
   return Number.isFinite(result) ? result : null;
 }
+const PLAN_LABELS: Record<string, string> = { trial: copy.planTrial, starter: copy.planStarter, growth: copy.planGrowth };
+function planLabel(plan: string) {
+  return Object.hasOwn(PLAN_LABELS, plan) ? PLAN_LABELS[plan] : plan.replace(/[_-]+/g, ' ');
+}
+const SOURCE_LABELS: Record<FleetDetectorPipeline, string> = {
+  web_mediapipe_ear: copy.sourceWeb, ios_mlkit_eye_probability: copy.sourceIos, android_mlkit_eye_probability: copy.sourceAndroid,
+};
+function durationLabel(start: number | null, end: number | null) {
+  if (start === null || end === null || end < start) return null;
+  const minutes = Math.round((end - start) / 60000);
+  return minutes < 60 ? formatString(copy.minutes, { minutes })
+    : formatString(copy.hoursMinutes, { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+}
+// Matches the website: flag scores that mix apps or omit their source.
+function scoreSourceNote(sessions: FleetSummary['sessions']) {
+  const scored = sessions.filter(row => row.safety_score !== null);
+  const known = new Set(scored.flatMap(row => row.detector_pipeline ? [row.detector_pipeline] : []));
+  const unknown = scored.some(row => !row.detector_pipeline);
+  return [known.size > 1 ? copy.mixedSources : null, unknown ? copy.unknownSource : null].filter(Boolean).join(' ');
+}
 function Summary({ data }: { data: FleetSummary }) {
   const names = new Map(data.drivers.map(driver => [driver.id, driver.name]));
   const sessions = [...data.sessions].sort((a, b) => (timestamp(b.started_at) ?? -Infinity) - (timestamp(a.started_at) ?? -Infinity)).slice(0, 50);
   const alerts = sessions.reduce<number | null>((sum, row) =>
     sum === null || row.alert_count === null ? null : sum + row.alert_count, 0);
+  const sourceNote = scoreSourceNote(sessions);
   return <>
     <Text accessibilityRole="header" style={styles.title}>{data.fleet.company_name}</Text>
-    <Metric label={copy.plan} value={data.fleet.plan} />
+    <Metric label={copy.plan} value={planLabel(data.fleet.plan)} />
     <View style={styles.card}>
       <Metric label={copy.active} value={data.drivers.filter(driver => driver.active).length} />
       <Metric label={copy.sessions} value={sessions.length} />
@@ -48,14 +69,14 @@ function Summary({ data }: { data: FleetSummary }) {
       <Metric label={copy.monthly} value={data.monthly_activity?.active_drivers ?? copy.unavailableValue} />
     </View>
     <Text style={styles.detail}>{copy.limits}</Text>
+    {!!sourceNote && <Text style={styles.detail}>{sourceNote}</Text>}
     <Action label={copy.web} hint={copy.browser} onPress={() => { void openPage(dashboard); }} />
     <Text style={styles.detail}>{copy.browser}</Text>
     <Text accessibilityRole="header" style={styles.heading}>{copy.recent}</Text>
     {!sessions.length && <Text style={styles.detail}>{copy.empty}</Text>}
     {sessions.map(row => {
-      const start = timestamp(row.started_at), end = timestamp(row.ended_at);
-      const duration = start !== null && end !== null && end >= start
-        ? formatString(copy.minutes, { minutes: Math.round((end - start) / 60000) }) : null;
+      const start = timestamp(row.started_at);
+      const duration = durationLabel(start, timestamp(row.ended_at));
       return <View key={row.id} style={styles.card}>
         <Text accessibilityRole="header" style={styles.heading}>{names.get(row.driver_id ?? '') || copy.unknown}</Text>
         <Metric label={copy.start} value={start === null ? null : new Date(start).toLocaleString()} />
@@ -63,6 +84,7 @@ function Summary({ data }: { data: FleetSummary }) {
         <Metric label={copy.sessionAlerts} value={row.alert_count} />
         <Metric label={copy.max} value={row.max_fatigue} />
         <Metric label={copy.score} value={row.safety_score} />
+        <Metric label={copy.source} value={row.detector_pipeline ? SOURCE_LABELS[row.detector_pipeline] : null} />
       </View>;
     })}
   </>;
@@ -77,6 +99,10 @@ export default function FleetScreen() {
     {result?.status === 'owner' && <Summary data={result.data} />}
     {result?.status === 'signed_out' && <>
       <Text style={styles.detail}>{copy.signedOut}</Text>
+      <Action label={strings.home.settingsLink.label} hint={copy.signInHint} onPress={() => router.push('/settings')} />
+    </>}
+    {result?.status === 'expired' && <>
+      <Text style={styles.detail}>{copy.expired}</Text>
       <Action label={strings.home.settingsLink.label} hint={copy.signInHint} onPress={() => router.push('/settings')} />
     </>}
     {result?.status === 'not_owner' && <>

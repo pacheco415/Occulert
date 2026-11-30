@@ -48,7 +48,7 @@ test('both fleet GETs send only bearer authority and project reviewed fields int
     sessions: [{ ...session, coordinates: [] }], events: [{}], billing: {}, monthly_activity: monthly, telemetry_trust: 'unverified_client_report' });
   assert.deepEqual(structuredClone(await f.api.getManagedFleet()), { status: 'owner', data: fleet });
   assert.deepEqual(structuredClone(await f.api.getFleetSummary()), { status: 'owner', data: {
-    fleet, drivers: [driver], sessions: [session], monthly_activity: monthly, telemetry_trust: 'unverified_client_report' } });
+    fleet, drivers: [driver], sessions: [{ ...session, detector_pipeline: null }], monthly_activity: monthly, telemetry_trust: 'unverified_client_report' } });
   assert.deepEqual(f.calls.map(c => c.url), ['https://www.occulert.com/api/fleets', 'https://www.occulert.com/api/fleet-summary?include_events=0']);
   for (const { init } of f.calls) {
     assert.equal(init.method, 'GET'); assert.equal(Object.hasOwn(init, 'body'), false);
@@ -72,7 +72,8 @@ test('missing fleet differs from other 403/404 errors, offline service and unrea
   }
 });
 test('401 retries once after refresh and never changes driver sharing', async () => {
-  for (const [refreshStatus, second, status] of [[200, 200, 'owner'], [200, 401, 'signed_out'], [401, 401, 'signed_out'], [503, 401, 'unavailable']]) {
+  // A rejected saved login reads as expired, not signed out: Settings still shows it until the driver signs out.
+  for (const [refreshStatus, second, status] of [[200, 200, 'owner'], [200, 401, 'expired'], [401, 401, 'expired'], [503, 401, 'unavailable']]) {
     const f = fixture({ refreshStatus }); let attempts = 0;
     f.respond = (_url, init) => {
       attempts++;
@@ -100,4 +101,17 @@ test('late fleet data is discarded after a deadline, account switch or sign-out'
     response.resolve(Response.json({ fleet }));
     assert.equal((await result).status, 'unavailable');
   }
+});
+test('session score sources keep only the three declared detector pipelines', async () => {
+  const f = fixture();
+  const base = { driver_id: null, started_at: null, ended_at: null, average_fatigue: null, max_fatigue: null, safety_score: 80, alert_count: 0 };
+  const pipelines = ['web_mediapipe_ear', 'ios_mlkit_eye_probability', 'android_mlkit_eye_probability', 'other', 7, '', undefined];
+  f.respond = () => Response.json({ fleet, drivers: [], sessions: pipelines.map((detector_pipeline, i) =>
+    ({ ...base, id: 's' + i, detector_pipeline, detector_version: 'private', app_version: 'private' })) });
+  const result = structuredClone(await f.api.getFleetSummary());
+  assert.equal(result.status, 'owner');
+  assert.deepEqual(result.data.sessions.map(row => row.detector_pipeline),
+    ['web_mediapipe_ear', 'ios_mlkit_eye_probability', 'android_mlkit_eye_probability', null, null, null, null]);
+  for (const row of result.data.sessions) assert.deepEqual(Object.keys(row).sort(),
+    ['alert_count', 'average_fatigue', 'detector_pipeline', 'driver_id', 'ended_at', 'id', 'max_fatigue', 'safety_score', 'started_at']);
 });
