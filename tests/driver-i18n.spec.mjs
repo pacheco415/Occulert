@@ -253,7 +253,7 @@ test('dynamic overview states translate without changing dates, counts or saved 
   }
 });
 
-test('stalled optional catalog starts after base load and cannot delay either chart initialization',async({page})=>{
+test('the chart initializes once while the optional catalog is stalled and stays initialized after translation',async({page})=>{
   let release;const gate=new Promise(resolve=>release=resolve);
   await page.route('**'+catalog,async route=>{await gate;await route.continue();});
   await page.addInitScript(()=>{
@@ -265,10 +265,11 @@ test('stalled optional catalog starts after base load and cannot delay either ch
     await page.goto('/app.html',{waitUntil:'load'});
     await expect(page.locator('#startBtn')).toBeEnabled();
     const state=await page.evaluate(()=>({readyState:document.readyState,count:window.__chartInitializations,loaded:Boolean(window.OcculertDriverI18n)}));
-    expect(state).toEqual({readyState:'complete',count:2,loaded:false});
+    expect(state).toEqual({readyState:'complete',count:1,loaded:false});
     await expect(page.locator('#driverPanelTitle')).toHaveText('Driver monitoring');
   } finally {release();}
   await expect(page.locator('#driverPanelTitle')).toHaveText(t('es','panel.title'));
+  expect(await page.evaluate(()=>window.__chartInitializations)).toBe(1);
 });
 
 test.describe('optional catalog worker integrity',()=>{
