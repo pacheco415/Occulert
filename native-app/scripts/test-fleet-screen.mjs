@@ -7,6 +7,8 @@ import { create } from 'react-test-renderer';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
 
+import { createSingleFlightActionRunner } from '../lib/singleFlightAction.ts';
+
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const copy = strings.fleet;
 function load(file, deps) {
@@ -17,23 +19,31 @@ function load(file, deps) {
   vm.runInNewContext(code, { exports, require: key => { assert.ok(Object.hasOwn(deps, key), key); return deps[key]; } });
   return exports;
 }
-async function mount(read) {
+async function mount(read, { page = 'fleet', recovery = async () => null, signedIn = true } = {}) {
   const urls = [], routes = [], alerts = [], listeners = new Set(), accounts = new Set();
   let version = 0;
   const app = { currentState: 'active', addEventListener(_event, cb) { listeners.add(cb); return { remove: () => listeners.delete(cb) }; } };
   const link = { canOpenURL: async () => true, openURL: async url => urls.push(url) };
   const rn = { AppState: app, Alert: { alert: (...args) => alerts.push(args) }, Linking: link, StyleSheet: { create: v => v } };
-  for (const tag of ['ActivityIndicator', 'Text', 'ScrollView', 'RefreshControl', 'TouchableOpacity', 'View']) rn[tag] = tag;
+  for (const tag of ['ActivityIndicator', 'Text', 'ScrollView', 'RefreshControl', 'TouchableOpacity', 'View', 'SafeAreaView', 'TextInput', 'Switch']) rn[tag] = tag;
   const router = { useRouter: () => ({ push: path => routes.push(path) }), useFocusEffect: fn => React.useEffect(fn, [fn]) };
-  const cloud = { getFleetSummary: read, getFleetAccountVersion: () => version,
+  const cloud = { getFleetSummary: read, getManagedFleet: read,
+    getCloudState: async () => ({ readStatus: 'confirmed', signedIn, available: true, syncEnabled: false }),
+    nativeCloudEventRetryStatus: () => null, getFleetAccountVersion: () => version,
     subscribeFleetAccount(cb) { accounts.add(cb); return () => accounts.delete(cb); } };
   const deps = { react: React, 'react-native': rn, 'expo-router': router, '../lib/cloudSync': cloud,
-    '../lib/strings': { strings, formatString }, '../constants/theme': { colors: {} } };
+    '../lib/strings': { strings, formatString }, '../lib/strings.ts': { strings, formatString },
+    '../constants/theme': { colors: {}, radii: {} }, '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '../components/GlassSurface': { AmbientBackground: 'AmbientBackground', GlassSurface: 'GlassSurface' },
+    '../lib/singleFlightAction': { createSingleFlightActionRunner }, '../lib/sessionHistory': {},
+    '../lib/sessionRecovery': { loadActiveSessionCheckpoint: recovery }, '../lib/sessionRecoveryModel': {} };
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
-  const Component = load('../app/fleet.tsx', deps).default;
+  const Component = page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
+    : load(page === 'home' ? '../app/index.tsx' : '../app/fleet.tsx', deps).default;
   let renderer;
   await act(async () => { renderer = create(React.createElement(Component)); });
   return { urls, routes, alerts, link,
+    props: label => renderer.root.findByProps({ accessibilityLabel: label }).props,
     text: () => renderer.root.findAllByType('Text').map(node => node.children.join('')),
     press: label => act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()),
     changeAccount: () => act(async () => { version++; accounts.forEach(cb => cb()); }),
@@ -77,4 +87,35 @@ test('account and foreground changes clear data, serialize loads and discard sta
   await f.state('background'); await f.state('active'); assert.equal(waits.length, 3);
   await act(async () => waits[2].resolve(owner('Before resume'))); assert.ok(!f.text().includes('Before resume')); assert.equal(waits.length, 4);
   await act(async () => waits[3].resolve({ status: 'signed_out' })); assert.ok(f.text().includes(copy.signedOut));
+});
+
+test('Home starts independently of the owner lookup and hides the shortcut on sign-out', async t => {
+  const recovery = Promise.withResolvers(), request = Promise.withResolvers();
+  let reads = 0, next = request.promise;
+  const f = await mount(() => { reads++; return next; }, { page: 'home', recovery: () => recovery.promise });
+  t.after(f.close);
+  assert.equal(reads, 0);
+  await act(async () => recovery.resolve(null));
+  const start = strings.home.start.readyAccessibilityLabel;
+  assert.equal(reads, 1); assert.equal(f.props(start).disabled, false);
+  await f.press(start); assert.deepEqual(f.routes, ['/pre-drive']);
+  await act(async () => request.resolve({ status: 'owner', data: { company_name: 'My fleet' } }));
+  await f.press(copy.title + '. My fleet'); assert.deepEqual(f.routes, ['/pre-drive', '/fleet']);
+  await f.state('background'); await f.state('active'); assert.equal(reads, 1);
+  for (const status of ['signed_out', 'not_owner', 'unavailable']) {
+    next = Promise.resolve({ status }); await f.changeAccount();
+    assert.ok(!f.text().includes(copy.title)); assert.equal(f.props(start).disabled, false);
+  }
+});
+test('Settings exposes the native route only to the owner and explains fleet sign-in to a signed-out user', async t => {
+  let result = { status: 'not_owner' };
+  const f = await mount(async () => result, { page: 'settings' }); t.after(f.close);
+  assert.ok(!f.text().includes(copy.open));
+  result = { status: 'owner', data: { company_name: 'My fleet' } }; await f.changeAccount();
+  await f.press(copy.open); assert.deepEqual(f.routes, ['/fleet']);
+  const delayed = Promise.withResolvers(); result = delayed.promise; await f.changeAccount();
+  assert.ok(!f.text().includes(copy.open));
+  await act(async () => delayed.resolve({ status: 'signed_out' }));
+  const out = await mount(async () => ({ status: 'signed_out' }), { page: 'settings', signedIn: false }); t.after(out.close);
+  assert.ok(out.text().includes(copy.ownerSignIn)); assert.ok(!out.text().includes(copy.open));
 });

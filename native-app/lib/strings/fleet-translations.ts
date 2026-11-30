@@ -1,6 +1,9 @@
 // Hidden machine-translated drafts pending fluent review.
 export const fleetTranslationDrafts = {
   es: {
+    "fleet.open": "Abrir el panel de flota",
+    "fleet.openHint": "Abre el resumen de solo lectura de tu flota en la aplicación.",
+    "fleet.ownerSignIn": "Si eres propietario de una flota, inicia sesión aquí con tu cuenta de flota para ver el panel en la aplicación.",
     "fleet.title": "Panel de flota",
     "fleet.loading": "Cargando el panel de flota",
     "fleet.plan": "Plan",
@@ -30,6 +33,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "Vuelve a cargar el resumen de la flota.",
   },
   fr: {
+    "fleet.open": "Ouvrir le tableau de bord de la flotte",
+    "fleet.openHint": "Ouvre le résumé de votre flotte en lecture seule dans l’application.",
+    "fleet.ownerSignIn": "Connectez-vous ici avec votre compte propriétaire de flotte pour voir le tableau de bord dans l’application.",
     "fleet.title": "Tableau de bord de la flotte",
     "fleet.loading": "Chargement du tableau de bord",
     "fleet.plan": "Forfait",
@@ -59,6 +65,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "Recharge le résumé de la flotte.",
   },
   pt: {
+    "fleet.open": "Abrir o painel da frota",
+    "fleet.openHint": "Abre o resumo da frota somente para leitura no aplicativo.",
+    "fleet.ownerSignIn": "Proprietários de frota podem entrar aqui com a conta da frota para ver o painel no aplicativo.",
     "fleet.title": "Painel da frota",
     "fleet.loading": "Carregando o painel da frota",
     "fleet.plan": "Plano",
@@ -88,6 +97,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "Carrega novamente o resumo da frota.",
   },
   de: {
+    "fleet.open": "Flottenübersicht öffnen",
+    "fleet.openHint": "Öffnet die schreibgeschützte Flottenübersicht in der App.",
+    "fleet.ownerSignIn": "Flotteninhaber können sich hier mit ihrem Flottenkonto anmelden, um die Übersicht in der App zu sehen.",
     "fleet.title": "Flottenübersicht",
     "fleet.loading": "Flottenübersicht wird geladen",
     "fleet.plan": "Tarif",
@@ -117,6 +129,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "Lädt die Flottenübersicht erneut.",
   },
   ar: {
+    "fleet.open": "فتح لوحة الأسطول",
+    "fleet.openHint": "يفتح ملخص أسطولك للقراءة فقط في التطبيق.",
+    "fleet.ownerSignIn": "يمكن لمالكي الأساطيل تسجيل الدخول هنا بحساب الأسطول لعرض اللوحة في التطبيق.",
     "fleet.title": "لوحة الأسطول",
     "fleet.loading": "جارٍ تحميل لوحة الأسطول",
     "fleet.plan": "الخطة",
@@ -146,6 +161,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "يعيد تحميل ملخص الأسطول.",
   },
   zh: {
+    "fleet.open": "打开车队仪表板",
+    "fleet.openHint": "在应用中打开只读车队摘要。",
+    "fleet.ownerSignIn": "车队所有者可在此登录车队账户，在应用中查看仪表板。",
     "fleet.title": "车队仪表板",
     "fleet.loading": "正在加载车队仪表板",
     "fleet.plan": "方案",
@@ -175,6 +193,9 @@ export const fleetTranslationDrafts = {
     "fleet.retryHint": "重新加载车队摘要。",
   },
   ja: {
+    "fleet.open": "フリートダッシュボードを開く",
+    "fleet.openHint": "アプリで読み取り専用のフリート概要を開きます。",
+    "fleet.ownerSignIn": "フリートの所有者はこちらでフリートアカウントにログインすると、アプリでダッシュボードを確認できます。",
     "fleet.title": "フリートダッシュボード",
     "fleet.loading": "ダッシュボードを読み込み中",
     "fleet.plan": "プラン",

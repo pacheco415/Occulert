@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { getFleetAccountVersion, subscribeFleetAccount, type FleetRead } from '../lib/cloudSync';
 
-export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = true) {
+export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = true, refreshOnForeground = true) {
   const account = useSyncExternalStore(subscribeFleetAccount, getFleetAccountVersion, getFleetAccountVersion);
   const [view, setView] = useState<{ account: number; result: FleetRead<T> } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -16,6 +16,7 @@ export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = tru
     let focused = true;
     let revision = 0;
     let queued = false;
+    let started = false;
     const load = () => {
       if (!focused || AppState.currentState !== 'active' || account !== getFleetAccountVersion()) return;
       if (inFlight.current) {
@@ -25,6 +26,7 @@ export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = tru
         }
         return;
       }
+      started = true;
       const attempt = ++revision;
       setRefreshing(true);
       const complete = (result: FleetRead<T>) => {
@@ -42,8 +44,9 @@ export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = tru
       setRefreshing(false);
     };
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') load();
-      else invalidate();
+      if (state === 'active') {
+        if (refreshOnForeground || !started) load();
+      } else if (refreshOnForeground) invalidate();
     });
     load();
     return () => {
@@ -52,7 +55,7 @@ export function useFleetRead<T>(read: () => Promise<FleetRead<T>>, enabled = tru
       subscription.remove();
       invalidate();
     };
-  }, [account, enabled, read]));
+  }, [account, enabled, read, refreshOnForeground]));
 
   return { result: enabled && view?.account === account ? view.result : null, refresh, refreshing };
 }
