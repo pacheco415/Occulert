@@ -8,8 +8,8 @@ import { beginBackendSession, detachBackendSession, finishBackendSession, pushFl
 export const start = startMonitoring;
 export const stop = stopMonitoring;
 // Generated from the final driver asset mapping by the release tool.
-export const WEB_APP_VERSION = 'web-v152';
-export const EXPERIMENT_HELPER_INTEGRITY = "sha256-b2ncxP9RC7owjZh2gK8N9ZC8i6JGs5Bqy3zsRVEKjCk=";
+export const WEB_APP_VERSION = 'web-v153';
+export const EXPERIMENT_HELPER_INTEGRITY = "sha256-ebQdgtjnNYbflnc+K4yuZ8VPWZMByZjze4y37uag3/o=";
 /** @type {Readonly<DriverExperimentFlags>} */
 export const experimentFlags = (() => {
     try {
@@ -23,12 +23,7 @@ export const experimentFlags = (() => {
     }
 })();
 // Parked legacy-calibration sample minimum; no detector/controller mode switch.
-export const calibrationMinimumSamples = (() => {
-    try {
-        const query = new URLSearchParams(window.location?.search || '');
-        return query.getAll('calibration-min').length === 1 && query.get('calibration-min') === '12' ? 12 : 1;
-    } catch (_) { return 1; }
-})();
+export const calibrationMinimumSamples = experimentFlags.calibrationMin ? 12 : 1;
 export let experimentController = /** @type {MountedExperimentController|null} */ (null), experimentGeneration = 0, experimentSessionSummary = null, experimentStopping = false;
 export function startupAllowsMonitoring() { return typeof window.OcculertStartup?.isReady === 'function' && window.OcculertStartup.isReady() === true; }
 let preferenceStorageNoticeShown = false;
@@ -371,16 +366,9 @@ export function createLocalLifecycleOperations() {
             _lastTrackingWarning = 0;
             eyeLoss = null;
             calibrating = true;
-            calibrated = false;
-            calibrationSamples = [];
-            calibrationUntil = Date.now() + CALIBRATION_MS;
+            resetCalibrationWindow();
             beginEyeCoverage();
             beginCameraViewportObservation();
-            baselineEAR = .28;
-            baseClosedThreshold = .18;
-            baseWatchThreshold = .22;
-            eyeClosedThreshold = .18;
-            eyeWatchThreshold = .22;
             // Live readings and the per-session chart also start empty instead
             // of showing the previous session until the first new sample.
             clearSessionDisplays();
@@ -502,6 +490,8 @@ export function createLocalLifecycleOperations() {
         const feedbackCard = document.getElementById('feedbackCard');
         if (feedbackCard)
             feedbackCard.hidden = !p.savedAt;
+        const calibrationFrames = p.experiment?.calibration?.samples ?? calibrationSamples.length;
+        const calibrationLabel = calibrated ? `Personalized from ${calibrationFrames} frame${calibrationFrames === 1 ? '' : 's'}` : 'Default';
         const formatFatigue = value => value === null ? 'No data' : value + '/100';
         reportEl.textContent = `OCCULERT SESSION REPORT
 
@@ -509,7 +499,7 @@ Status: ${p.status}
 Duration: ${mins} min
 Safety Score: ${p.safetyScore === null ? 'Not assessed because eyes were not tracked.' : p.safetyScore + '/100'}
 
-Calibration: ${calibrated ? 'Personalized' : 'Default'}
+Calibration: ${calibrationLabel}
 Open-eye EAR: ${baselineEAR.toFixed(3)}
 Closed-eye threshold: ${eyeClosedThreshold.toFixed(3)}
 
@@ -669,7 +659,7 @@ export function loadExperimentController() {
     }
     return new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = '/detection-experiments.v24.js';
+        script.src = '/detection-experiments.v25.js';
         script.integrity = EXPERIMENT_HELPER_INTEGRITY;
         script.crossOrigin = 'anonymous';
         const timer = setTimeout(() => { script.remove(); reject(Error('Parked helper timed out')); }, 7000);
@@ -732,6 +722,14 @@ export function set_microsleeps(value) { microsleeps = value; return value; }
 export function set_lastMicro(value) { lastMicro = value; return value; }
 export function set_turnedSince(value) { turnedSince = value; return value; }
 export function set_totalDistractionMs(value) { totalDistractionMs = value; return value; }
+export function resetCalibrationWindow() {
+    calibrated = false;
+    calibrationSamples = [];
+    calibrationUntil = calibrationMinimumSamples === 12 ? 0 : Date.now() + CALIBRATION_MS;
+    baselineEAR = .28;
+    baseClosedThreshold = eyeClosedThreshold = .18;
+    baseWatchThreshold = eyeWatchThreshold = .22;
+}
 export function set_calibrating(value) { if (running) setEyeCoverageCalibration(value); calibrating = value; return value; }
 export function set_calibrated(value) { calibrated = value; return value; }
 export function set_calibrationUntil(value) { calibrationUntil = value; return value; }

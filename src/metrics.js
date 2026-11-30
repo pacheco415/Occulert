@@ -5,7 +5,7 @@ import { scoringSmooth, scoringNodHistory, scoringNodDetected, scoringResetConti
 import { alerts, escalationLevel, tone, trigger, speak, triggerBreakCheck, playRestoredCue, clearRestoredCue } from "./alerts.js";
 import "./storage-history.js";
 import { queueBackendEvent } from "./cloud-sync.js";
-import { uiText, set_eyeLoss } from "./ui.js";
+import { uiText, set_eyeLoss, calibrationMinimumSamples, calibrationUntil } from "./ui.js";
 import { WEB_APP_VERSION, experimentFlags, experimentController, experimentSessionSummary, video, canvas, ctx, faceStateEl, nodsEl, gpsEl, locationEl, perclosEl, microsleepsEl, distractionEl, gpsConsent, cloudConsent, running, fatigue, confidence, earHistory, maxFatigue, fatigueSampleSum, fatigueSampleCount, noseYHistory, headNods, lastNod, driverId, gpsWatch, lastPosition, routePoints, distanceMeters, perclosWindow, eyesClosedSince, microsleeps, lastMicro, turnedSince, totalDistractionMs, calibrating, calibrated, eyeClosedThreshold, eyeWatchThreshold, noFaceSince, lastFaceSeen, LEFT, RIGHT, log, render, drawEyes, yawnCount, lastYawn, _marHist, _mouthOpenSince, MAR_YAWN_THRESH, YAWN_HOLD_MS, YAWN_COOLDOWN_MS, _lastLightCheck, _trackLostSince, _lastTrackingWarning, TRACKING_WARNING_DELAY_MS, TRACKING_WARNING_COOLDOWN_MS, set_fatigue, set_confidence, set_earHistory, set_maxFatigue, set_fatigueSampleSum, set_fatigueSampleCount, set_noseYHistory, set_headNods, set_lastNod, set_gpsWatch, set_lastPosition, set_routePoints, set_distanceMeters, set_perclosWindow, set_eyesClosedSince, set_microsleeps, set_lastMicro, set_turnedSince, set_totalDistractionMs, set_noFaceSince, set_lastFaceSeen, set_yawnCount, set_lastYawn, set__marHist, set__mouthOpenSince, set__lastLightCheck, set__trackLostSince, set__lastTrackingWarning } from "./ui.js";
 // Local elapsed-time accounting, independent of scoring and delayed badge text.
 // A detected sample expires at the detector's existing result timeout.
@@ -195,6 +195,8 @@ export function updateScore(ear, turned, nod, hasFace, rawEar = ear, noseY = nul
     const now = scoringReadWallClock('score');
     experimentController?.recordScoringInput?.({ ear, rawEar, turned, nod, hasFace, noseY, wall: now, faceMissing: !hasFace });
     if (!hasFace) {
+        if (calibrating && calibrationMinimumSamples === 12 && calibrationUntil && now >= calibrationUntil)
+            updateCalibration(null, now);
         resetContinuousObservations();
         scoringApplyMetricState(scoringNoFace(scoringMetricState(), now));
         faceStateEl.textContent = 'NO';

@@ -5,48 +5,40 @@ import "./alerts.js";
 import "./storage-history.js";
 import "./cloud-sync.js";
 import { scoringCalibrationSamples, scoringCalibrationThresholds, scoringSensitivityThresholds } from "./scoring-core.js";
-import { setPreference, calibrationMinimumSamples, experimentFlags, calibrationEl, calibrationFill, calHint, calibrating, calibrationUntil, calibrationSamples, baselineEAR, baseClosedThreshold, baseWatchThreshold, eyeClosedThreshold, CALIBRATION_MS, log, SENSITIVITY_PRESETS, set_calibrationSamples, set_calibrating, set_calibrated, set_baselineEAR, set_baseClosedThreshold, set_baseWatchThreshold, set_eyeClosedThreshold, set_eyeWatchThreshold } from "./ui.js";
+import { setPreference, set_calibrationUntil, calibrationMinimumSamples, experimentFlags, calibrationEl, calibrationFill, calHint, calibrating, calibrationUntil, calibrationSamples, baselineEAR, baseClosedThreshold, baseWatchThreshold, eyeClosedThreshold, CALIBRATION_MS, log, SENSITIVITY_PRESETS, set_calibrationSamples, set_calibrating, set_calibrated, set_baselineEAR, set_baseClosedThreshold, set_baseWatchThreshold, set_eyeClosedThreshold, set_eyeWatchThreshold } from "./ui.js";
 // Keep the selected setting for this page even when persistence is unavailable.
 export let sensitivityLevel = 'medium';
 export function finishCalibration() {
     const thresholds = scoringCalibrationThresholds(calibrationSamples, calibrationMinimumSamples);
-    if (!thresholds) {
-        set_calibrating(false);
-        set_calibrated(false);
-        calibrationEl.textContent = 'DEFAULT';
-        calibrationFill.style.width = '100%';
-        if (typeof applySensitivity === 'function')
-            applySensitivity(sensitivityLevel);
-        if (calHint)
-            calHint.textContent = 'Using default thresholds.';
-        log('Calibration used default thresholds');
-        const rb2 = document.getElementById('recalBtn');
-        if (rb2)
-            rb2.style.display = 'block';
-        return;
+    if (thresholds) {
+        calibrationSamples.sort((a, b) => a - b);
+        set_baselineEAR(thresholds.baselineEAR);
+        set_baseClosedThreshold(thresholds.baseClosedThreshold);
+        set_baseWatchThreshold(thresholds.baseWatchThreshold);
     }
-    calibrationSamples.sort((a, b) => a - b);
-    set_baselineEAR(thresholds.baselineEAR);
-    set_baseClosedThreshold(thresholds.baseClosedThreshold);
-    set_baseWatchThreshold(thresholds.baseWatchThreshold);
-    if (typeof applySensitivity === 'function')
-        applySensitivity(sensitivityLevel);
-    set_calibrated(true);
+    applySensitivity(sensitivityLevel);
+    set_calibrated(Boolean(thresholds));
     set_calibrating(false);
-    calibrationEl.textContent = 'DONE';
+    calibrationEl.textContent = thresholds ? 'DONE' : 'DEFAULT';
     calibrationFill.style.width = '100%';
     if (calHint)
-        calHint.textContent = 'Personalized to your eyes. EAR baseline: ' + baselineEAR.toFixed(3);
-    log('Calibration complete');
+        calHint.textContent = thresholds ? 'Personalized to your eyes. EAR baseline: ' + baselineEAR.toFixed(3) : 'Using default thresholds.';
+    log(thresholds ? 'Calibration complete' : 'Calibration used default thresholds');
     const rb = document.getElementById('recalBtn');
     if (rb)
         rb.style.display = 'block';
 }
-export function updateCalibration(ear) {
+export function updateCalibration(ear, observedAt) {
     if (!calibrating)
         return;
-    set_calibrationSamples(scoringCalibrationSamples(calibrationSamples, ear));
-    let left = Math.max(0, calibrationUntil - scoringReadWallClock('calibration')), pct = Math.min(100, Math.round((1 - left / CALIBRATION_MS) * 100));
+    const now = observedAt ?? scoringReadWallClock('calibration');
+    if (calibrationMinimumSamples === 12 && !calibrationUntil) {
+        if (ear === null) return;
+        set_calibrationUntil(now + CALIBRATION_MS);
+    }
+    if (ear !== null && (calibrationMinimumSamples !== 12 || now <= calibrationUntil))
+        set_calibrationSamples(scoringCalibrationSamples(calibrationSamples, ear));
+    let left = Math.max(0, calibrationUntil - now), pct = Math.min(100, Math.round((1 - left / CALIBRATION_MS) * 100));
     calibrationEl.textContent = pct + '%';
     calibrationFill.style.width = pct + '%';
     if (calHint)
