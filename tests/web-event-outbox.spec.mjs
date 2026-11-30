@@ -255,3 +255,62 @@ test('two opted-in tabs use a single persistent owner and never concurrently sen
     await other.close();
   }
 });
+
+test.describe('unscored browser sessions', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Uses a canvas-backed synthetic camera in Chromium');
+
+  test('a no-face camera produces an unassessed report and retries null scores', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(() => {
+      const media = new EventTarget();
+      media.enumerateDevices = async () => [];
+      media.getUserMedia = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const graphics = canvas.getContext('2d');
+        const stream = canvas.captureStream(12);
+        const frames = setInterval(() => {
+          if (!stream.active) return clearInterval(frames);
+          graphics.fillStyle = '#ddd';
+          graphics.fillRect(0, 0, canvas.width, canvas.height);
+        }, 80);
+        return stream;
+      };
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: media });
+    });
+    await setup(page, { flag: false });
+    let acceptSummary = false;
+    const attempts = [];
+    await page.route('**/api/sessions', async route => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON();
+      attempts.push(body);
+      await route.fulfill(acceptSummary
+        ? { json: { ok: true, session: { id: session, ended_at: body.ended_at } } }
+        : { status: 503, json: { ok: false } });
+    });
+    await page.locator('#startBtn').click();
+    await expect(page.locator('#startBtn')).toHaveText('STOP MONITORING', { timeout: 60_000 });
+    await expect.poll(() => page.evaluate(() => running && noFaceSince > 0)).toBe(true);
+    expect(await page.evaluate(() => fatigueSampleCount)).toBe(0);
+    await page.locator('#startBtn').click();
+    await expect(page.locator('#report')).toContainText('Status: NO DATA');
+    await expect(page.locator('#report')).toContainText('Not assessed because eyes were not tracked');
+    await expect(page.locator('#report')).toContainText('Average Fatigue: No data');
+    await expect(page.locator('#overviewNextStep')).toContainText('not assessed');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('occulert-session-history'))[0]);
+    expect(saved).toMatchObject({ safetyScore: null, avgFatigue: null, maxFatigue: null });
+    const stats = { average_fatigue: null, max_fatigue: null, safety_score: null, alert_count: 0, head_nod_count: 0 };
+    await expect.poll(() => attempts.length).toBeGreaterThan(0);
+    expect(attempts[0]).toMatchObject(stats);
+    const pending = () => page.evaluate(() => JSON.parse(localStorage.getItem('occulert-cloud-outbox') || '[]'));
+    expect(await pending()).toEqual([expect.objectContaining({ sessionId: session, stats })]);
+    acceptSummary = true;
+    await expect.poll(async () => {
+      await page.evaluate(() => retryCloudSummaries());
+      return (await pending()).length;
+    }).toBe(0);
+    expect(attempts.at(-1)).toMatchObject(stats);
+  });
+});

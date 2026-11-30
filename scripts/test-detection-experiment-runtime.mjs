@@ -27,7 +27,11 @@ test('empty query executes exactly the released default pipeline across calibrat
  assert.equal(after.get('experimentController'),null);assert.equal(after.get('experimentFlags.any'),false);
  const script=[...Array(26).fill({ear:.3}),...Array(40).fill({ear:.08}),...Array(14).fill({ear:.3,noseX:.7}),...Array(40).fill({face:false}),...Array(55).fill({ear:.3}),...Array.from({length:25},(_,i)=>({ear:.15,noseY:i%10<5?.6:.53}))];
  for(const spec of script){before.frame(spec);after.frame(spec);assert.equal(JSON.stringify(after.state()),JSON.stringify(before.state()));
-  for(const field of ['avgFatigue','maxFatigue','alerts','headNods','microsleeps','perclos','distractionSeconds','safetyScore'])assert.equal(after.run('fleetPayload().'+field),before.run('fleetPayload().'+field),field);
+  const current = after.run('fleetPayload()'), baseline = before.run('fleetPayload()');
+  for (const field of ['alerts', 'headNods', 'microsleeps', 'perclos', 'distractionSeconds'])
+    assert.equal(current[field], baseline[field], field);
+  for (const field of ['avgFatigue', 'maxFatigue', 'safetyScore'])
+    assert.equal(current[field], after.get('fatigueSampleCount') > 0 ? baseline[field] : null, field);
   for(const field of ['totalDistractionMs','maxFatigue','lastMicro','lastNod','baseClosedThreshold','baseWatchThreshold'])assert.equal(after.get(field),before.get(field),field);
  }
 });

@@ -161,6 +161,7 @@ test('Arabic display retains ASCII telemetry, report and feedback data',async({p
   await ready(page,'ar');await expect(page.locator('#driverPanelTitle')).toHaveText(t('ar','panel.title'));
   const result=await page.evaluate(()=>{
     perclosEl.textContent='12.5%';confidence=52;fatigue=37;
+    fatigueSampleCount=1;fatigueSampleSum=37;maxFatigue=37;
     document.getElementById('feedbackNote').value='raw user note العربية 12.5%';
     return {payload:fleetPayload(),perclos:perclosEl.textContent,note:document.getElementById('feedbackNote').value,values:[...document.querySelectorAll('[name="alertReview"]')].map(node=>node.value)};
   });
@@ -252,7 +253,7 @@ test('dynamic overview states translate without changing dates, counts or saved 
   }
 });
 
-test('stalled optional catalog starts after base load and cannot delay either chart initialization',async({page})=>{
+test('the chart initializes once while the optional catalog is stalled and stays initialized after translation',async({page})=>{
   let release;const gate=new Promise(resolve=>release=resolve);
   await page.route('**'+catalog,async route=>{await gate;await route.continue();});
   await page.addInitScript(()=>{
@@ -264,10 +265,11 @@ test('stalled optional catalog starts after base load and cannot delay either ch
     await page.goto('/app.html',{waitUntil:'load'});
     await expect(page.locator('#startBtn')).toBeEnabled();
     const state=await page.evaluate(()=>({readyState:document.readyState,count:window.__chartInitializations,loaded:Boolean(window.OcculertDriverI18n)}));
-    expect(state).toEqual({readyState:'complete',count:2,loaded:false});
+    expect(state).toEqual({readyState:'complete',count:1,loaded:false});
     await expect(page.locator('#driverPanelTitle')).toHaveText('Driver monitoring');
   } finally {release();}
   await expect(page.locator('#driverPanelTitle')).toHaveText(t('es','panel.title'));
+  expect(await page.evaluate(()=>window.__chartInitializations)).toBe(1);
 });
 
 test.describe('optional catalog worker integrity',()=>{
@@ -317,7 +319,8 @@ test('Arabic stopped report stays frozen English and real feedback outcomes repl
     running=true;sessionStart=Date.now()-65000;localSessionId='i18n-stopped-record';perclosEl.textContent='12.5%';
     await localLifecycle.stopLocalSession();
   });
-  await expect(page.locator('#report')).toContainText('OCCULERT SESSION REPORT\n\nStatus: SAFE');
+  await expect(page.locator('#report')).toContainText('OCCULERT SESSION REPORT\n\nStatus: NO DATA');
+  await expect(page.locator('#report')).toContainText('Not assessed because eyes were not tracked');
   await expect(page.locator('#report')).toContainText('PERCLOS: 12.5%');
   await expect(page.locator('#report')).toContainText('Safety and liability: Occulert is a supplemental prototype only.');
   await expect(page.locator('#overlayText')).toContainText('Keep your attention on the road');
@@ -401,4 +404,13 @@ test('a warned eye-loss recovery uses the current catalog once while safety spee
       {text:t(locale,'voice.cue.eyesDetected'),lang:locale},
     ]);
   }
+});
+
+test('idle status matches the card before a driver starts monitoring', async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('occulert_lang','es'));
+  await page.goto('/app.html');
+  await expect(page.locator('#startBtn')).toBeEnabled();
+  await expect(page.locator('#status')).toHaveText('NOT MONITORING');
+  await expect(page.locator('#status')).toHaveAttribute('lang','en');
+  await expect(page.locator('#driveState')).toHaveText('NOT MONITORING');
 });
