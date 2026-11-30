@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v269';
+const CACHE = 'occulert-v272';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -42,7 +42,7 @@ const ALERT_AUDIO_ASSETS = [{ url: '/audio/alert.v1.wav', integrity: 'sha256-3fL
 const STARTUP_GUARD_ASSETS = [{"url":"/driver-startup-guard.v73.js","integrity":"sha256-PHwG/I5Qe3g9RLuV0necvASIQgyzN3kSWlFuLoGNTMo="}];
 const EXPERIMENT_HELPER_ASSETS = [{"url":"/detection-experiments.v24.js","integrity":"sha256-b2ncxP9RC7owjZh2gK8N9ZC8i6JGs5Bqy3zsRVEKjCk="}];
 const TASKS_RUNTIME_ASSETS = [{"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/vision_bundle.js", "integrity": "sha256-pCfCa2tALe6263Th9sdo0m7AzBWWlYyenj1RibfL9ao="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.js", "integrity": "sha256-4XDuZ91OFsGm/NiECiBmh+WlmyLCDkqQK8RFsJVFTXM="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.wasm", "integrity": "sha256-jaJ3pzOSbqzQR0uHBLNnQtbsMjHFeoYMW4id/48d+IY="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.js", "integrity": "sha256-6B1xWj1CzDNzYC6y96/3ldFkk022gOMklrZdq1N/llg="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.wasm", "integrity": "sha256-ooSDzULnToVb9evba0DZtmpbSeNelQILyXZp5oIqMZI="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/face_landmarker.task", "integrity": "sha256-ZBhOIpsmMQe8K4BMZiXbE0H/K7cxh0sLzC/mVE4Lyf8="}];
-const DRIVER_I18N_ASSETS = [{url:'/driver-i18n.v8.js',integrity:"sha256-LLUky3q8AoEROMruK62MWwF16wPnE+zvU7grhs4Mmj0="}];
+const DRIVER_I18N_ASSETS = [{url:'/driver-i18n.v9.js',integrity:"sha256-Xkgz1UWTlcNkLXkfA2RKtWkYbiYfKBo8ilbcbCbBKcY="}];
 const OPTIONAL_ASSETS = [...EXPERIMENT_HELPER_ASSETS, ...TASKS_RUNTIME_ASSETS, ...DRIVER_I18N_ASSETS];
 const OPTIONAL_PATHS = new Set(OPTIONAL_ASSETS.map(asset=>asset.url));
 const RUNTIME_INTEGRITY = new Map([...RUNTIME_ASSETS, ...ALERT_AUDIO_ASSETS, ...STARTUP_GUARD_ASSETS, ...OPTIONAL_ASSETS].map(asset => [asset.url, asset.integrity]));
