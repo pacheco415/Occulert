@@ -278,9 +278,10 @@ export function onResults(res) {
     }
     drawEyes(lm, fatigue >= 60 ? '#ff3344' : fatigue >= 35 ? '#ffaa00' : '#00ff88');
     render(ear);
-    if (scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince }) === 'Fatigue')
+    const candidate = scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince });
+    if (candidate === 'Fatigue')
         trigger('Fatigue');
-    else if (scoringAlertCandidate({ calibrating, confidence, fatigue, turnedSince }) === 'Distraction'
+    else if (candidate === 'Distraction'
         && scoringDistractionMatured({ turnedSince }, scoringReadWallClock('eligibility')))
         trigger('Distraction');
     experimentController?.recordResults(res, raw, ear, turned);
@@ -330,38 +331,35 @@ export function detectYawn(lm) {
     if (mEl)
         mEl.textContent = mar.toFixed(2);
 }
+let lightContext;
 export function checkLightLevel(videoEl) {
     const now = Date.now();
     if (now - _lastLightCheck < 5000)
         return;
     set__lastLightCheck(now);
     try {
-        const tc = document.createElement('canvas');
-        tc.width = 64;
-        tc.height = 48;
-        const tx = tc.getContext('2d');
-        tx.drawImage(videoEl, 0, 0, 64, 48);
-        const d = tx.getImageData(0, 0, 64, 48).data;
+        if (typeof lightContext === 'undefined') {
+            const sample = document.createElement('canvas');
+            sample.width = 64;
+            sample.height = 48;
+            lightContext = sample.getContext('2d', { willReadFrequently: true });
+        }
+        if (!lightContext) return;
+        lightContext.drawImage(videoEl, 0, 0, 64, 48);
+        const d = lightContext.getImageData(0, 0, 64, 48).data;
         let lum = 0;
         for (let i = 0; i < d.length; i += 16)
             lum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
         lum /= (d.length / 16);
         const b = document.getElementById('lightBadge');
-        if (b) {
-            if (lum < 18) {
-                b.textContent = '🌑 Too Dark to Track';
-                b.style.color = '#ff4444';
-                b.style.display = 'inline-flex';
-            }
-            else if (lum < 28) {
-                b.textContent = '⚠️ Low Light';
-                b.style.color = '#ffaa00';
-                b.style.display = 'inline-flex';
-            }
-            else {
-                b.style.display = 'none';
-            }
+        if (!b) return;
+        if (lum < 28) {
+            const dark = lum < 18;
+            b.textContent = dark ? '🌑 Too Dark to Track' : '⚠️ Low Light';
+            b.style.color = dark ? '#ff4444' : '#ffaa00';
+            b.style.display = 'inline-flex';
         }
+        else b.style.display = 'none';
     }
     catch (e) { }
 }
