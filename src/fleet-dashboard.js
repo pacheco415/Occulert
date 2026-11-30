@@ -256,8 +256,9 @@ function render(){let focused=captureDashboardFocus(),rows=cloudRows.map(normali
 function refreshDashboardIfNeeded(){window.OcculertPilotReport?.update();let snapshot=dashboardDataSnapshot();if(snapshot!==lastDashboardSnapshot){render();return}refreshRelativeTimes()}
 function toast(msg){let el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1800)}
 /* dashboard-sharing:start */
-function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;try{navigator.clipboard.writeText(lastOpsSummary);toast('Action summary copied')}catch(e){alert(lastOpsSummary)}}
-function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;try{navigator.clipboard.writeText(text);toast('Driver summary copied')}catch(e){alert(text)}}
+function copySummary(text,done){let write;try{write=navigator.clipboard.writeText(text)}catch(e){alert(text);return}Promise.resolve(write).then(()=>toast(done),()=>alert(text))}
+function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;copySummary(lastOpsSummary,'Action summary copied')}
+function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;copySummary(text,'Driver summary copied')}
 function exportFleetCSV(){
   if(!allowDashboardShare())return;
   const rows=lastRows.length?lastRows:[];if(!rows.length){toast('No dashboard rows to export');return}
