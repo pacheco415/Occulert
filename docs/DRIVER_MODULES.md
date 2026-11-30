@@ -33,7 +33,7 @@ for timing, validation and the measured release budget.
 
 The separately pinned copy source `src/driver-i18n.js` owns 98 ordinary keys in
 English, Spanish, French, Portuguese, German, Arabic, Chinese and Japanese. Its
-309-key English source also records 211 protected English entries, including the
+308-key English source also records 210 protected English entries, including the
 language notice. `uiText` in the core publishes explicit keys and parameters for
 current start, voice, feedback-validation and generated camera-caption states.
 It also reads the keyed optional catalog at call time, accepts only nonempty

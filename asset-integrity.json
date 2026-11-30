@@ -160,6 +160,9 @@
   "driver-app.v151.js": "6df54c5e8386ba7f3761744e0b095ef2f446995dad6c917faecfcfbe86439bf8",
   "driver-overview.v3.js": "e434db82ff9a413a43892e40893fda51256a5d02b538f88838407a9ce34f8b0e",
   "driver-startup-guard.v72.js": "fe26d27ae0e074c36b4a4e4295fcfb57f8a7e3be5de7361cba34184682159dc9",
-  "fleet-dashboard.v16.js": "cdd8d07c74984bee1def5c2834f742c831b70f153382ed1b0f50a9497509daf3",
-  "fleet-pilot-report.v88.js": "f236babe9a68f81c3611953dc89538fec67d57a8a906cccbed2eb36c76658779"
+  "driver-app.v152.js": "54551760f39ac36331d76cfe0faa42f8e6c22b6f9f47b7745c743d94780050ab",
+  "driver-startup-guard.v73.js": "3c7c06fc8e507b783d44bb95d2779cbc0488420cb33779125a516e2e818d4cca",
+  "driver-i18n.v8.js": "2cb524cb7abc02811138caee2bad8c5b0175eb03e713ecef53b82b86ce0c9a3d",
+  "fleet-dashboard.v17.js": "cdd8d07c74984bee1def5c2834f742c831b70f153382ed1b0f50a9497509daf3",
+  "fleet-pilot-report.v89.js": "f236babe9a68f81c3611953dc89538fec67d57a8a906cccbed2eb36c76658779"
 }

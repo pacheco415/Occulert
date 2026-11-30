@@ -285,7 +285,6 @@ const english = {
   "driver.start.unavailable": "APP UNAVAILABLE",
   "driver.start.failedTitle": "App could not load",
   "driver.start.failedMessage": "No monitoring is active. Reload the app when safely parked.",
-  "driver.state.offlineInitial": "OFFLINE",
   "driver.overlay.loadFailedTitle": "Monitoring unavailable",
   "driver.overlay.loadFailedBody": "The app did not finish loading. No camera monitoring is active.",
   "driver.overlay.loadFailedHint": "Reload the app only when safely parked.",
@@ -1231,7 +1230,9 @@ function render() {
         delete element.dataset.driverText; rendered.delete(element); ownLanguage(element,'en'); continue;
       }
       if (!source) continue;
-      paint(element,value); rendered.set(element,{signature,value});
+      paint(element,value);
+      if (!Object.hasOwn(locales[locale],keyOf(key))) ownLanguage(element,'en');
+      rendered.set(element,{signature,value});
     }
     const intensity = document.documentElement.dataset.intensity;
     const label = document.getElementById('intensityLabel'), button = document.getElementById('intensityToggle');
