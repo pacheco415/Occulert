@@ -205,15 +205,6 @@
       ]
     },
     {
-      "source": "/(.*)\\.v49\\.(js|css)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    },
-    {
       "source": "/vendor/inter-5.3.0/(.*)",
       "headers": [
         {
@@ -224,6 +215,15 @@
     },
     {
       "source": "/(.*)\\.v78\\.(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.v79\\.(js|css)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -898,16 +898,7 @@
       ]
     },
     {
-      "source": "/(.*)\\.v158\\.(js|css)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    },
-    {
-      "source": "/(.*)\\.v79\\.(js|css)",
+      "source": "/(.*)\\.v49\\.(js|css)",
       "headers": [
         {
           "key": "Cache-Control",

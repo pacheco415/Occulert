@@ -597,9 +597,14 @@ async function backendApi<T>(
 
 export interface ManagedFleet { id: string; company_name: string; plan: string }
 interface FleetDriver { id: string; name: string | null; active: boolean; vehicle_id: string | null }
+// The website and phone apps score sessions with different formulas. Only these
+// client-declared sources are shown; anything else is treated as not recorded.
+const FLEET_DETECTOR_PIPELINES = ['web_mediapipe_ear', 'ios_mlkit_eye_probability', 'android_mlkit_eye_probability'] as const;
+export type FleetDetectorPipeline = typeof FLEET_DETECTOR_PIPELINES[number];
 interface FleetSession {
   id: string; driver_id: string | null; started_at: string | null; ended_at: string | null;
   average_fatigue: number | null; max_fatigue: number | null; safety_score: number | null; alert_count: number | null;
+  detector_pipeline: FleetDetectorPipeline | null;
 }
 export interface FleetSummary {
   fleet: ManagedFleet;
@@ -608,7 +613,9 @@ export interface FleetSummary {
   monthly_activity: { version: number; definition: string; timezone: string; month: string; as_of: string; active_drivers: number } | null;
   telemetry_trust: string | null;
 }
-export type FleetRead<T> = { status: 'owner'; data: T } | { status: 'signed_out' | 'not_owner' | 'unavailable' };
+// 'expired' means a login is still saved on the phone but the server rejected it.
+// Fleet reads never clear it, so pending driver uploads and sharing stay untouched.
+export type FleetRead<T> = { status: 'owner'; data: T } | { status: 'signed_out' | 'expired' | 'not_owner' | 'unavailable' };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -620,6 +627,8 @@ function fleetFrom(value: unknown): ManagedFleet {
 }
 const textOrNull = (value: unknown) => typeof value === 'string' ? value : null;
 const numberOrNull = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const pipelineOrNull = (value: unknown) => typeof value === 'string'
+  && (FLEET_DETECTOR_PIPELINES as readonly string[]).includes(value) ? value as FleetDetectorPipeline : null;
 function rowWithId(value: unknown) {
   const row = record(value);
   if (typeof row.id !== 'string' || !row.id) throw Error('invalid_fleet_row');
@@ -638,7 +647,8 @@ function summaryFrom(body: Record<string, unknown>): FleetSummary {
       const row = rowWithId(value);
       return { id: row.id, driver_id: textOrNull(row.driver_id), started_at: textOrNull(row.started_at),
         ended_at: textOrNull(row.ended_at), average_fatigue: numberOrNull(row.average_fatigue),
-        max_fatigue: numberOrNull(row.max_fatigue), safety_score: numberOrNull(row.safety_score), alert_count: numberOrNull(row.alert_count) };
+        max_fatigue: numberOrNull(row.max_fatigue), safety_score: numberOrNull(row.safety_score), alert_count: numberOrNull(row.alert_count),
+        detector_pipeline: pipelineOrNull(row.detector_pipeline) };
     }),
     monthly_activity: typeof version === 'number' && typeof definition === 'string' && typeof timezone === 'string'
       && typeof month === 'string' && typeof as_of === 'string' && typeof active_drivers === 'number'
@@ -657,7 +667,7 @@ async function readFleet<T>(path: string, missingStatus: number, select: (body: 
     if (!auth) return { status: 'signed_out' };
     const result = await backendApi<Record<string, unknown>>('GET', path);
     if (accountVersion !== fleetAccountVersion) return { status: 'unavailable' };
-    if (result.status === 401) return { status: 'signed_out' };
+    if (result.status === 401) return { status: authCache ? 'expired' : 'signed_out' };
     if (result.status === missingStatus && result.body.error === 'fleet_not_found') return { status: 'not_owner' };
     if (!result.ok) return { status: 'unavailable' };
     return { status: 'owner', data: select(result.body) };
