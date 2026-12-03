@@ -302,7 +302,6 @@ const english = {
   "driver.experiment.observerActive": "Labeling active. Mark only what you observe.",
   "driver.experiment.observerStopped": "Labeling stopped. Start a new parked session or export the completed episodes.",
   "driver.experiment.status": "Parked experiment · local only · {flags}",
-  "driver.report.body": "OCCULERT SESSION REPORT\n\nStatus: {status}\nDuration: {minutes} min\nSafety Score: {safetyScore}/100\n\nCalibration: {calibrationMode}\nOpen-eye EAR: {baselineEAR}\nClosed-eye threshold: {eyeClosedThreshold}\n\nAlerts Triggered: {alerts}\nEscalation Level: {escalationLevel}\nHead Nods Detected: {headNods}\nMicrosleeps Detected: {microsleeps}\nPERCLOS: {perclos}\nDistraction Time: {distractionSeconds}s\nAverage Fatigue: {avgFatigue}/100\nMax Fatigue: {maxFatigue}/100\n\nGPS Enabled: {gpsEnabled}\nDistance: {distanceMiles} mi\nLast Location: {location}\n\nSync Mode: {syncMode}\nLocal history: {localHistory}\nReport generated: {generatedAt}\n\nSafety and liability: Occulert is a supplemental prototype only. It may miss drowsiness, may trigger false alerts, and is not a certified safety, medical, emergency, legal, employment, fleet compliance, or transportation compliance device. Do not interact with the app while driving. If tired or unsafe, pull over and rest.",
   "driver.language.label": "Language",
   "driver.language.englishNotice": "Safety guidance and safety alert voice cues remain in English.",
   "driver.badge.eyesDetected": "✓ Eyes detected",
