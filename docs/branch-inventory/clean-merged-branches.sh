@@ -10,7 +10,12 @@ owner=${repo%/*}
 while read -r branch expected pr; do
   current=$(git ls-remote --heads "$url" "refs/heads/$branch")
   [ "${current%%[[:space:]]*}" = "$expected" ] || continue
-  if [ "$pr" -eq 0 ]; then
+  if [ "$pr" = superseded ]; then
+    # The December 2 inventory records the owner-reviewed replacement for each tip.
+    reviewed_main=372142f73e2e2e4aed728daa47b269344cef7811
+    ancestor=$(gh api "repos/$repo/compare/$reviewed_main...main?per_page=1" --jq '.merge_base_commit.sha')
+    [ "$ancestor" = "$reviewed_main" ] || continue
+  elif [ "$pr" -eq 0 ]; then
     ancestor=$(gh api "repos/$repo/compare/$expected...main?per_page=1" --jq '.merge_base_commit.sha')
     [ "$ancestor" = "$expected" ] || continue
   else
@@ -154,4 +159,12 @@ feat/web-pilot-reliability 287f332f2c0e716b3f86bb21e2ba754ee6d98721 140
 fix/benchmark-input-validation 416948e983c173e8bd8f88c59cf75baf90c50c76 123
 fix/offline-response-body-recovery cffcf5b9c97dfb63d4f094b10d5ed3757a08a066 142
 improve/approved-upgrades-sept26 97a4bafb59aad1faf33393a855d5259a7569b96d 153
+codex/session-log-reset bba6ee6d4f852b22b2257fb065b81c959dc30bfa superseded
+codex/alert-notification-tag 7d2e0521f7866e30e07af6d52498260b1c409fff superseded
+codex/fleet-ask-client-timeout 5f6b4e2e482d2b37dd767756c5e791bddf304b93 superseded
+codex/remove-occulert-sync 8828f5348688293f36c49f5ac6f386cafbc51aa4 superseded
+codex/expo-patch-lock-resolution 6ed9a312ecfa6ee5b2f660a2bc72f003617518e0 superseded
+codex/verify-tasks-blink-replay 631bf9f867535d2c3246f193463b2031fa36e643 superseded
+codex/verify-android-concurrent-camera-probe ffd59d8ffca6066b7923b22742303389d3dccd40 superseded
+review/parked-check-pilot-step 3608c0cc6b2d1aa5b50b927b0ebf119b089c3dfb superseded
 REVIEWED_BRANCHES
