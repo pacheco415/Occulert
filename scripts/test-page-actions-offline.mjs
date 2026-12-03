@@ -99,6 +99,19 @@ test('same-origin HTML still caches online and falls back to its own page or ind
   assert.equal(worker.activity.cacheWrites, 1, 'failed network attempts must not replace cached content');
 });
 
+test('a cached navigation preserves client errors and falls back on a server error', async () => {
+  const worker = workerFetchHarness(), url = 'https://www.occulert.com/old-link';
+  worker.entries.set(url, new Response('cached page'));
+  worker.entries.set('https://www.occulert.com/index.html', new Response('cached homepage'));
+  for (const status of [401, 403, 404, 410, 503]) {
+    worker.setNetwork(async () => new Response('origin error', { status }));
+    const response = await worker.dispatch(url, { mode: 'navigate', destination: 'document' });
+    assert.equal(response.status, status === 503 ? 200 : status);
+    assert.equal(await response.text(), status === 503 ? 'cached page' : 'origin error');
+  }
+  assert.equal(worker.activity.cacheWrites, 0);
+});
+
 test('service worker still bypasses non-GET requests', async () => {
   const worker = workerFetchHarness();
   for (const url of ['https://www.occulert.com/fixture-page.html', foreignRequests[0][1]]) {
