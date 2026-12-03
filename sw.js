@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v285';
+const CACHE = 'occulert-v296';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -56,7 +56,10 @@ function selectedRuntimeAssets() {
   });
 }
 const SELECTED_RUNTIME_ASSETS = selectedRuntimeAssets();
+const THEME_STARTUP = { url: '/theme-startup.v1.js', integrity: "sha256-vVuxLcf2FUlZxvPKZAh2q2rpk58hgbEosVk8w3yb6/I=" };
+RUNTIME_INTEGRITY.set(THEME_STARTUP.url, THEME_STARTUP.integrity);
 const STATIC_ASSETS = [
+  THEME_STARTUP.url,
   '/driver-overview.v3.js',
   '/driver-overview.v1.css',
   ...STARTUP_GUARD_ASSETS.map(asset => asset.url),
