@@ -9,7 +9,13 @@ for (const theme of ['light', 'dark']) {
     for (const selector of ['.privacy-badge', '.privacy-banner h3', '.privacy-banner p']) {
       const element = page.locator(selector);
       await expect(element).toBeVisible();
-      const color = await element.evaluate(el => getComputedStyle(el).color);
+      const color = await element.evaluate(async el => {
+        // Flush computed styles, then await only finite transitions on the page.
+        getComputedStyle(el).color;
+        const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition);
+        await Promise.allSettled(transitions.map(transition => transition.finished));
+        return getComputedStyle(el).color;
+      });
       // Hide only glyphs for this screenshot, retaining real gradients, glass and backdrops.
       const background = await element.screenshot({ animations: 'disabled',
         style: `${selector}{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}` });
