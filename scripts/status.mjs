@@ -85,6 +85,15 @@ export function validateObservations(input) {
       }
     }
   }
+  if (facts.releaseHandoff) {
+    const h = object(facts.releaseHandoff, 'Release handoff');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(h.date)) throw Error('Expected a calendar date for the release handoff.');
+    date(h.date, 'Handoff date');
+    commit(h.sourceCommit, 'Candidate source');
+    commit(h.lastSubmittedCommit, 'Last submitted source');
+    if (!Number.isSafeInteger(h.pullRequest) || h.pullRequest < 1) throw Error('Invalid candidate pull request.');
+    if (!Number.isSafeInteger(h.submitRun) || h.submitRun < 1) throw Error('Invalid TestFlight submission run.');
+  }
   return facts;
 }
 
@@ -152,9 +161,14 @@ export function renderStatus({ git, observations = { schemaVersion: 1 }, pullReq
     }
     lines.push('- Current Apple availability, replacement upload and remote build counter: Not checked.', `- Physical acceptance for build ${b.buildNumber}: Not recorded.`);
   } else lines.push('- TestFlight: Unknown; no build receipt supplied.');
+  if (facts.releaseHandoff) {
+    const h = facts.releaseHandoff;
+    lines.push(`- Last recorded successful submission as of ${h.date}: \`${h.lastSubmittedCommit}\`. [Submission workflow](https://github.com/pacheco415/Occulert/actions/runs/${h.submitRun})`,
+      `- Candidate source after [#${h.pullRequest}](https://github.com/pacheco415/Occulert/pull/${h.pullRequest}) on ${h.date}: \`${h.sourceCommit}\`. [TestFlight handoff and parked device checks](RELEASE_${h.date}.md)`);
+  }
   if (git.native.state === 'unchanged') lines.push('- Native changes waiting for a build: None in the inspected source; pending PRs are separate.');
   else if (git.native.state === 'changed') {
-    lines.push(`- Native changes waiting for a build: ${git.native.paths.length} files differ from the TestFlight source.`,
+    lines.push(`- Native source comparison: ${git.native.paths.length} ${git.native.paths.length === 1 ? 'file differs' : 'files differ'} from the TestFlight source.`,
       ...git.native.paths.slice(0, 5).map(path => `  - ${escapeMarkdown(path)}`));
     if (git.native.paths.length > 5) lines.push(`  - ${git.native.paths.length - 5} more; inspect the source comparison before preparing a binary.`);
   } else lines.push(`- Native changes waiting for a build: Unknown. ${escapeMarkdown(line(git.native.reason, 'Native comparison reason'))}`);
