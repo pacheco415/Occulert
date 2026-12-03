@@ -1,7 +1,27 @@
 {
-  "observedAt": "2026-11-30T03:43:52.961Z",
+  "observedAt": "2026-12-03T03:44:56.589Z",
   "complete": true,
   "pullRequests": [
+    {
+      "number": 576,
+      "headRefName": "codex/stranded-fixes-dec02",
+      "isDraft": false
+    },
+    {
+      "number": 574,
+      "headRefName": "codex/support-list-indent",
+      "isDraft": false
+    },
+    {
+      "number": 573,
+      "headRefName": "codex/copy-success-feedback",
+      "isDraft": false
+    },
+    {
+      "number": 572,
+      "headRefName": "codex/wear-gradle-dependency-cache",
+      "isDraft": false
+    },
     {
       "number": 565,
       "headRefName": "codex/dashboard-demo-grammar",
@@ -13,18 +33,8 @@
       "isDraft": false
     },
     {
-      "number": 562,
-      "headRefName": "codex/mobile-language-picker",
-      "isDraft": false
-    },
-    {
       "number": 554,
       "headRefName": "codex/report-body-string",
-      "isDraft": false
-    },
-    {
-      "number": 553,
-      "headRefName": "codex/score-formula-provenance",
       "isDraft": false
     },
     {
