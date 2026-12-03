@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v285';
+const CACHE = 'occulert-v297';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -419,7 +419,7 @@ self.addEventListener('fetch', event => {
     if (typeof event.waitUntil === 'function') event.waitUntil(cacheUpdate);
     event.respondWith((async () => {
       const networkResponse = await networkAttempt;
-      if (networkResponse && networkResponse.ok) return networkResponse;
+      if (networkResponse && networkResponse.status < 500) return networkResponse;
       const cachedResponse = await matchOfflineResponse(req) || await caches.match('/index.html');
       return cachedResponse || networkResponse || Response.error();
     })());
