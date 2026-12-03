@@ -121,7 +121,7 @@ test('default source stays on origin/main while an unbuilt feature branch change
     const output = renderStatus({ git: candidate, observations: receipts(f.built) });
     assert.ok(output.includes(`Production website: \`${f.built}\``));
     assert.ok(output.includes(`Inspected source (HEAD): \`${feature}\``));
-    assert.match(output, /1 files differ from the TestFlight source/);
+    assert.match(output, /1 file differs from the TestFlight source/);
     assert.match(output, /Physical acceptance for build 56: Not recorded/);
     assert.match(output, /Historical TestFlight receipt: 1\.0\.0 \(56\); observed Apple VALID, internal IN_BETA_TESTING/);
     assert.match(output, /Current Apple availability, replacement upload and remote build counter: Not checked/);
@@ -244,4 +244,16 @@ test('private receipts render explicitly without accepting embedded operational 
       assert.throws(() => validateObservations(mixed), /marked private cannot contain receipt details/);
     }
   }
+});
+
+test('a dated release handoff preserves the candidate and submission as separate observations', () => {
+  const h = { date: '2026-12-02', sourceCommit: 'c'.repeat(40), lastSubmittedCommit: 'd'.repeat(40), submitRun: 123 };
+  const observations = { schemaVersion: 1, releaseHandoff: h };
+  const git = { ref: 'main', sourceCommit: 'a'.repeat(40), committedAt: at, native: { state: 'unknown', reason: 'No receipt' } };
+  const output = renderStatus({ git, observations });
+  assert.ok(output.includes('RELEASE_2026-12-02.md'));
+  assert.ok(output.includes(h.lastSubmittedCommit));
+  assert.ok(output.includes('actions/runs/123'));
+  assert.ok(output.includes(h.sourceCommit));
+  assert.throws(() => validateObservations({ ...observations, releaseHandoff: { ...h, date: '../handoff' } }));
 });
