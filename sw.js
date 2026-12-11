@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v304';
+const CACHE = 'occulert-v313';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -419,7 +419,10 @@ self.addEventListener('fetch', event => {
     if (typeof event.waitUntil === 'function') event.waitUntil(cacheUpdate);
     event.respondWith((async () => {
       const networkResponse = await networkAttempt;
-      if (networkResponse && networkResponse.status < 500) return networkResponse;
+      // Preserve client errors such as a missing page without discarding a
+      // cached document on a failed request or a bodyless 304 response.
+      if (networkResponse && (networkResponse.ok ||
+          (networkResponse.status >= 400 && networkResponse.status < 500))) return networkResponse;
       const cachedResponse = await matchOfflineResponse(req) || await caches.match('/index.html');
       return cachedResponse || networkResponse || Response.error();
     })());
