@@ -23,8 +23,10 @@ async function mount(status, options = {}) {
     if (name === 'react') return React;
     if (name === 'react-native') return native;
     if (name === '@expo/vector-icons') return { Ionicons: 'Ionicons' };
-    if (name === 'expo-router') return { useFocusEffect: callback => React.useEffect(callback, [callback]) };
+    if (name === 'expo-router') return { useRouter: () => ({ push() {} }), useFocusEffect: callback => React.useEffect(callback, [callback]) };
+    if (name === '../hooks/useFleetRead') return { useFleetRead: () => ({ result: null }) };
     if (name === '../lib/cloudSync') return {
+      getManagedFleet: async () => ({ status: 'not_owner' }),
       getCloudState: options.getCloudState || (async () => ({ readStatus: 'confirmed', signedIn: true, available: true, syncEnabled: true })),
       signOutOfCloud: options.signOutOfCloud,
       nativeCloudEventRetryStatus: () => status,

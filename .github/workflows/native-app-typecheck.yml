@@ -27,6 +27,14 @@ jobs:
           cache: npm
           cache-dependency-path: native-app/package-lock.json
       - run: npm ci --include=dev
+      - &wear_dependencies
+        name: Cache Wear OS Maven dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-2.*
+          key: wear-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native-app/wear-os-spike/*.gradle', 'native-app/wear-os-spike/gradle.properties', 'native-app/node_modules/@react-native/gradle-plugin/gradle/wrapper/gradle-wrapper.properties') }}
       - run: npm run verify
 
       - name: Save source and environment verification evidence
@@ -58,6 +66,7 @@ jobs:
       - name: Match EAS package manager
         run: npm install --global npm@10.9.8
       - run: npm ci --include=dev
+      - *wear_dependencies
       - run: npm run verify
 
       - name: Save source and environment verification evidence

@@ -9,7 +9,7 @@ const {english,locales,text,eyesDetectedCue} = context.module.exports;
 const slots = value => [...value.matchAll(/\{(\w+)\}/g)].map(match=>match[1]);
 test('eight ordinary locale catalogs have exact key and placeholder parity with English',()=>{
   assert.deepEqual(Object.keys(locales),['en','es','fr','pt','de','ar','zh','ja']);
-  assert.equal(Object.keys(locales.en).length,98);assert.equal(Object.keys(english).length,308);
+  assert.equal(Object.keys(locales.en).length,98);assert.equal(Object.keys(english).length,307);
   for(const values of Object.values(locales)) {
     assert.deepEqual(Object.keys(values),Object.keys(locales.en));
     for(const [key,value] of Object.entries(values)) {
@@ -20,7 +20,7 @@ test('eight ordinary locale catalogs have exact key and placeholder parity with 
   for(const [key,value] of Object.entries(locales.en))assert.equal(english[key],value);
 });
 test('protected English source never resolves from ordinary translations',()=>{
-  assert.equal(Object.keys(english).filter(key=>!Object.hasOwn(locales.en,key)).length,210);
+  assert.equal(Object.keys(english).filter(key=>!Object.hasOwn(locales.en,key)).length,209);
   for(const locale of Object.keys(locales))for(const [key,value]of Object.entries(english)) {
     if(Object.hasOwn(locales.en,key))continue;
     const params=Object.fromEntries(slots(value).map(key=>[key,key]));

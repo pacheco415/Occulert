@@ -751,7 +751,11 @@
       const scale = flags.elapsed ? rates.scale(time, hasFace) : 1;
       let s = b.read();
       if (!hasFace) {
-        if (s.calibrating) baseline.reset();
+        if (s.calibrating) {
+          baseline.reset();
+          if (flags.calibrationMin && !flags.pixels && !flags.pitch && s.calibrationUntil && wall >= s.calibrationUntil)
+            b.defaultCalibration(null, wall);
+        }
         if (flags.timePerclos) { perclos.update(time, null); b.ui.perclos(perclos.snapshot().perclos); }
         // Capture the qualified episode before normal continuity is discarded.
         if (flags.noface && faceMissing && !s.calibrating && !lossEpisode) lossEpisode = evidence.loss(time);

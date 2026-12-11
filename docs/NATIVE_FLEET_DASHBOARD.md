@@ -1,0 +1,35 @@
+# Fleet dashboard on iPhone
+
+A fleet owner can sign in with the existing email and password in Settings. Home then shows **Fleet dashboard** with the company name. Settings also offers **Open fleet dashboard**. A driver who signs in with a non-owner account can still start monitoring. The Home recovery check runs independently of fleet access.
+
+Accounts created with an email link or passkey can set a password on the website before signing in to the app. **Open full dashboard on occulert.com** opens the default browser, which uses its own sign-in. Fleet creation, invitations, follow-ups, driver edits, exports and billing are available on the website.
+
+## What the summary shows
+
+The app displays the company and plan, the active count in the loaded roster, the number of loaded sessions, their alert total, and the server’s count of active drivers this month when available. The two active-driver counts describe different things. The latest 50 sessions appear newest first, with driver name, start time, duration, alerts, maximum fatigue, safety score and score source (web, iPhone or Android app). The website and phone apps calculate safety scores differently, so a note appears when the loaded scores come from more than one app or some omit their source, matching the website. Plans use the website's names (Free trial, Starter, Growth). A dash indicates a missing measurement or source. Zero is a reported value. Drivers’ phones supply these unverified reports. The figures cannot determine fitness to drive.
+
+## Identity, privacy and refresh
+
+The server verifies the stored bearer token on both requests. The owner lookup uses `GET /api/fleets`. The summary uses `GET /api/fleet-summary?include_events=0`. The app supplies no role, owner ID or fleet ID. Today only the account that owns the fleet qualifies.
+
+If a login is still saved on the phone but the server rejects it, the screen says the sign-in is no longer accepted and asks the owner to sign out and sign in again in Settings. The fleet read never clears the saved login itself, so pending driver uploads and the sharing switch are unchanged.
+
+Roster and session details stay in memory. The view clears on sign-out, account replacement, backgrounding or leaving the screen. Returning to the screen, returning to the foreground or pulling to refresh requests the current summary. A stale response cannot restore the previous account’s data. The summary excludes events, personal media, coordinates and raw motion. Reading it is independent of the driver’s sharing switch.
+
+## Next TestFlight device checks
+
+Record the build number and source commit, device, iOS version, date, tester and result for each row. Use test accounts and synthetic driver names. Leave unchecked until exercised on the installed build.
+
+| Check | Action and expected result |
+|---|---|
+| Fleet owner | Sign in with sharing off. Look for the company shortcut on Home and the row in Settings. Compare roster, session order, zero and missing measurements, and monthly count with the same fleet on the web. Pull to refresh, switch apps and return. Sharing stays off. |
+| Non-owner | Sign in with an ordinary driver account. Home and Settings omit the shortcut. Open the fleet route directly and confirm it offers website onboarding. |
+| Signed out | Open the fleet route with no stored login. Follow the Settings action and check the fleet sign-in guidance. |
+| Airplane mode | Go offline before opening the dashboard. Check the retry state and confirm Home allows Start after local recovery finishes. Restore connectivity and retry. |
+| Sign out with a dashboard in the navigation stack | Open the dashboard, navigate to Settings and sign out. Return immediately, including while a slow refresh is pending. The former company, roster and sessions must stay cleared. |
+| Second account | Sign in as another fleet owner on the same phone. Verify only the second company and its drivers appear from both entry points, including after returning from the background. |
+| Rejected login | Revoke the test owner's sessions on the server, then open the dashboard. Expect the sign-in-not-accepted message and a Settings action. Sign out and sign in again; the summary returns. |
+| Score source | With sessions recorded from the web app and the iPhone app, check each session's source label and the mixed-source note against the website. |
+| Browser | Open the full dashboard. Check browser sign-in independently, then return to the app. |
+| VoiceOver | Navigate Home, Settings and the summary. Check button labels and hints, metric labels with values, driver headings and the retry action. |
+| Large text | Use the largest accessibility text size. Check long names and values wrap, actions remain reachable and each session can be read by scrolling. |
