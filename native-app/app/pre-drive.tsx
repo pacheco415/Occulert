@@ -24,6 +24,8 @@ import { confirmPreDriveSafety } from '../lib/preDriveGate';
 import { AmbientBackground, GlassSurface } from '../components/GlassSurface';
 import { colors, radii } from '../constants/theme';
 import { ParkedReadinessCard } from '../components/ParkedReadinessCard';
+import { FatigueForecastCard } from '../components/FatigueForecastCard';
+import { FATIGUE_FORECAST_ENABLED } from '../lib/fatigueForecast';
 
 const CHECKS = [
   {
@@ -239,6 +241,10 @@ export default function PreDriveScreen() {
             )}
             <Text style={styles.healthLimit}>{strings.preDrive.health.limits}</Text>
           </View>
+        )}
+
+        {FATIGUE_FORECAST_ENABLED && (
+          <FatigueForecastCard healthSleepMinutes={healthSnapshot?.sleepMinutes24h ?? null} />
         )}
 
         <View style={styles.confirmationHeader}>
