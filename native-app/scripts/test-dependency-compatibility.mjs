@@ -32,7 +32,9 @@ test('Expo 58, React Native and the React renderer use matching supported versio
   const { satisfies } = expoRequire('semver');
   const react = require('react/package.json').version;
   assert.match(expo.version, /^58\./);
-  assert.ok(satisfies(require('react-native/package.json').version, supported['react-native']), 'React Native must match Expo compatibility requirements');
+  for (const name of ['react-native', 'react-native-screens', 'expo-router', 'expo-secure-store', 'expo-status-bar']) {
+    assert.ok(satisfies(require(`${name}/package.json`).version, supported[name]), `${name} must match Expo compatibility requirements`);
+  }
   assert.ok(satisfies(react, supported.react), 'React must match Expo compatibility requirements');
   assert.equal(require('react-dom/package.json').version, react);
   assert.equal(require('react-test-renderer/package.json').version, react);
@@ -54,7 +56,7 @@ test('Expo compatibility overrides supersede the bundle and unavailable override
     const { CommandError } = expoRequire(cliFile('utils/errors.js'));
     const bundled = appRequire('expo/bundledNativeModules.json');
     const { satisfies } = expoRequire('semver');
-    assert.equal(bundled['react-native'], '0.88.1');
+    assert.equal(bundled['react-native'], '0.88.2');
     let metadata = { sdkVersions: { '58.0.0': {
       facebookReactNativeVersion: '0.88.0', facebookReactVersion: '19.3.0',
     } } };

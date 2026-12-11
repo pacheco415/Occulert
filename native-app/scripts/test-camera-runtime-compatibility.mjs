@@ -20,7 +20,7 @@ const installerPath = 'react-native-vision-camera/ios/FrameProcessors/VisionCame
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'occulert-camera-compatibility-'));
   const put = (path, content) => { const target = join(root, 'node_modules', path); mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, content); return target; };
-  put('react-native/package.json', JSON.stringify({ version: '0.88.1' }));
+  put('react-native/package.json', JSON.stringify({ version: '0.88.2' }));
   put('react-native-worklets-core/package.json', JSON.stringify({ version: '1.6.3' }));
   put('react-native-vision-camera/package.json', JSON.stringify({ version: '4.7.3' }));
   put(hookPath, '- (void)installJSIBindingsWithRuntime:(Runtime&)runtime callInvoker:(Invoker&)callInvoker;');
@@ -48,7 +48,8 @@ test('the patch pins published source bytes and is atomic on unknown inputs and 
 test('unreviewed dependency versions and changed RN hooks fail before patching', () => {
   for (const [path, value] of [
     ['react-native/package.json', JSON.stringify({ version: '0.88.0' })],
-    ['react-native/package.json', JSON.stringify({ version: '0.88.2' })],
+    ['react-native/package.json', JSON.stringify({ version: '0.88.1' })],
+    ['react-native/package.json', JSON.stringify({ version: '0.88.3' })],
     ['react-native-worklets-core/package.json', JSON.stringify({ version: '1.6.4' })],
     ['react-native-vision-camera/package.json', JSON.stringify({ version: '5.0.0' })],
     [hookPath, '- (void)installJSIBindingsWithRuntime:(Runtime&)runtime;'],
@@ -96,12 +97,16 @@ test('native wiring uses the real RN hook, installs before publishing, and keeps
   const hook = readFileSync(join(appRoot, 'node_modules', hookPath), 'utf8');
   assert.match(hook, /installJSIBindingsWithRuntime:[\s\S]*callInvoker:/);
   const manager = readFileSync(join(appRoot, 'node_modules/react-native/ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModuleManager.mm'), 'utf8');
-  assert.ok(manager.indexOf('getTurboModule:params') < manager.indexOf('installJSIBindingsWithRuntime:*runtime callInvoker:_jsInvoker'));
+  const createModule = manager.indexOf('getTurboModule:params');
+  const installBindings = manager.indexOf('installJSIBindingsWithRuntime:*runtime callInvoker:_jsInvoker');
+  assert.ok(createModule >= 0 && installBindings > createModule, 'RN must create the module before installing its JSI bindings');
   const newWorklets = patchedWorkletsSource.split('#else\n')[0];
   assert.doesNotMatch(newWorklets, /RCTCxxBridge|RCTBridge\+Private/);
   assert.match(newWorklets, /<RCTTurboModuleWithJSIBindings>/);
   assert.match(newWorklets, /JsiWorkletContext::getDefaultInstance\(\)->initialize\([\s\S]*"default", &runtime,[\s\S]*callInvoker->invokeAsync/);
-  assert.ok(newWorklets.indexOf('JsiWorkletApi::installApi(runtime)') < newWorklets.indexOf('return RNWorklet::JsiWorkletContext::getDefaultInstanceAsShared()'));
+  const installApi = newWorklets.indexOf('JsiWorkletApi::installApi(runtime)');
+  const publishContext = newWorklets.indexOf('return RNWorklet::JsiWorkletContext::getDefaultInstanceAsShared()');
+  assert.ok(installApi >= 0 && publishContext > installApi, 'Worklets must install the API before publishing the context');
   assert.match(newWorklets, /return @\(RNWorklet::sdk58RuntimeBindings\.isInstalledFor/);
   const turboMethod = newWorklets.slice(newWorklets.indexOf('- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:'));
   assert.doesNotMatch(turboMethod.split('- (void)invalidate')[0], /initialize|installApi|getDefaultInstance/);
@@ -110,7 +115,9 @@ test('native wiring uses the real RN hook, installs before publishing, and keeps
   assert.match(newInstaller, /withSDK58ReactRuntime\([\s\S]*make_shared<VisionCameraProxy>\(runtime, callInvoker, delegate\)/);
   assert.match(newInstaller, /runtime\.global\(\)\.setProperty\(runtime, "VisionCameraProxy"/);
   const jsProxy = readFileSync(join(appRoot, 'node_modules/react-native-vision-camera/src/frame-processors/VisionCameraProxy.ts'), 'utf8');
-  assert.ok(jsProxy.indexOf("require('react-native-worklets-core')") < jsProxy.indexOf('CameraModule.installFrameProcessorBindings()'));
+  const loadWorklets = jsProxy.indexOf("require('react-native-worklets-core')");
+  const bindCamera = jsProxy.indexOf('CameraModule.installFrameProcessorBindings()');
+  assert.ok(loadWorklets >= 0 && bindCamera > loadWorklets, 'VisionCamera must load Worklets before binding the frame processor');
   // Preserve both upstream Old Architecture implementations verbatim.
   assert.ok(patchedWorkletsSource.endsWith(originalWorkletsSource + '#endif\n'));
   assert.ok(patchedVisionCameraInstallerSource.endsWith(originalVisionCameraInstallerSource + '#endif\n'));
