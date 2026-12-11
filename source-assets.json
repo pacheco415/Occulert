@@ -52,6 +52,14 @@
     "fleet-history-page.js": {
       "source": "src/fleet-history-page.js",
       "mode": "copy"
+    },
+    "theme-startup.js": {
+      "source": "src/theme-startup.js",
+      "mode": "copy"
+    },
+    "theme-startup.css": {
+      "source": "src/theme-startup.css",
+      "mode": "copy"
     }
   }
 }
