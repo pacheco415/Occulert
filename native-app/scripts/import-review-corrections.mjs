@@ -22,6 +22,8 @@ function properties(node) {
 function planEdits(locale, corrections, rows) {
   const groups = [
     ['fleet-translations.ts', 'fleetTranslationDrafts'],
+    ['fleet-manager-translations.ts', 'fleetManagerTranslationDrafts'],
+    ['fleet-operations-translations.ts', 'fleetOperationsTranslationDrafts'],
     ['home-translations.ts', 'homeTranslationDrafts'],
     ['monitor-translations.ts', 'monitorTranslations'],
     ['history-translations.ts', 'historyTranslationDrafts'],

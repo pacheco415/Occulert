@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import React, { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { byProps, byType, withProps } from './lib/render-queries.mjs';
+import { byType, withProps } from './lib/render-queries.mjs';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
 
@@ -20,34 +20,56 @@ function load(file, deps) {
   vm.runInNewContext(code, { exports, require: key => { assert.ok(Object.hasOwn(deps, key), key); return deps[key]; } });
   return exports;
 }
-async function mount(read, { page = 'fleet', recovery = async () => null, signedIn = true } = {}) {
-  const urls = [], routes = [], alerts = [], listeners = new Set(), accounts = new Set();
+async function mount(read, { page = 'fleet', recovery = async () => null, signedIn = true, manager = {} } = {}) {
+  const urls = [], routes = [], alerts = [], shares = [], listeners = new Set(), accounts = new Set();
   let version = 0;
   const app = { currentState: 'active', addEventListener(_event, cb) { listeners.add(cb); return { remove: () => listeners.delete(cb) }; } };
   const link = { canOpenURL: async () => true, openURL: async url => urls.push(url) };
-  const rn = { AppState: app, Alert: { alert: (...args) => alerts.push(args) }, Linking: link, StyleSheet: { create: v => v } };
+  const share = { sharedAction: 'sharedAction', dismissedAction: 'dismissedAction',
+    share: async value => { shares.push(value); return { action: 'sharedAction' }; } };
+  const rn = { AppState: app, Alert: { alert: (...args) => alerts.push(args) }, Linking: link, Share: share,
+    Keyboard: { dismiss() {} }, StyleSheet: { create: v => v } };
   for (const tag of ['ActivityIndicator', 'Text', 'ScrollView', 'RefreshControl', 'TouchableOpacity', 'View', 'SafeAreaView', 'TextInput', 'Switch']) rn[tag] = tag;
   const router = { useRouter: () => ({ push: path => routes.push(path) }), useFocusEffect: fn => React.useEffect(fn, [fn]) };
   const cloud = { getFleetSummary: read, getManagedFleet: read,
     getCloudState: async () => ({ readStatus: 'confirmed', signedIn, available: true, syncEnabled: false }),
     nativeCloudEventRetryStatus: () => null, getFleetAccountVersion: () => version,
-    subscribeFleetAccount(cb) { accounts.add(cb); return () => accounts.delete(cb); } };
+    subscribeFleetAccount(cb) { accounts.add(cb); return () => accounts.delete(cb); },
+    getFleetInvitations: async () => invitationList(),
+    createFleetInvitation: async () => ({ status: 'unavailable' }),
+    replaceFleetInvitation: async () => ({ status: 'unavailable' }),
+    revokeFleetInvitation: async () => ({ status: 'unavailable' }),
+    ...manager };
   const deps = { react: React, 'react-native': rn, 'expo-router': router, '../lib/cloudSync': cloud,
     '../lib/strings': { strings, formatString }, '../lib/strings.ts': { strings, formatString },
     '../constants/theme': { colors: {}, radii: {} }, '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../components/GlassSurface': { AmbientBackground: 'AmbientBackground', GlassSurface: 'GlassSurface' },
+    '../components/FleetOperationsPanel': { FleetOperationsPanel: 'FleetOperationsPanel' },
     '../lib/singleFlightAction': { createSingleFlightActionRunner }, '../lib/sessionHistory': {},
     '../lib/sessionRecovery': { loadActiveSessionCheckpoint: recovery }, '../lib/sessionRecoveryModel': {} };
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
-  const Component = page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
+  deps['../components/FleetInvitations'] = load('../components/FleetInvitations.tsx', deps);
+  const Component = page === 'invitations' ? deps['../components/FleetInvitations'].FleetInvitations
+    : page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
     : load(page === 'home' ? '../app/index.tsx' : '../app/fleet.tsx', deps).default;
   const renderer = createRoot();
   const { container } = renderer;
-  await act(async () => { renderer.render(React.createElement(Component)); });
-  return { urls, routes, alerts, link,
-    props: label => byProps(container, { accessibilityLabel: label }).props,
+  await act(async () => { renderer.render(React.createElement(Component, page === 'invitations' ? { fleet: owner().data.fleet } : {})); });
+  const byLabel = label => container.queryAll(withProps({ accessibilityLabel: label }));
+  const field = label => { const rows = byLabel(label); assert.equal(rows.length, 1, `one visible control: ${label}`); return rows[0]; };
+  return { urls, routes, alerts, link, shares, share, cloud,
+    props: label => field(label).props,
+    has: label => byLabel(label).length > 0,
     text: () => container.queryAll(node => node.type === 'Text').map(node => node.children.join('')),
-    press: label => act(async () => byProps(container, { accessibilityLabel: label }).props.onPress()),
+    press: label => act(async () => field(label).props.onPress()),
+    input: (label, value) => act(async () => field(label).props.onChangeText(value)),
+    confirm: label => act(async () => {
+      const buttons = alerts.at(-1)?.[2];
+      assert.ok(Array.isArray(buttons), 'the action requires a confirmation dialog');
+      const button = buttons.find(item => item.text === label);
+      assert.ok(button?.onPress, `confirmation action ${label} exists`);
+      await button.onPress();
+    }),
     changeAccount: () => act(async () => { version++; accounts.forEach(cb => cb()); }),
     state: next => act(async () => { app.currentState = next; listeners.forEach(cb => cb(next)); }),
     refresh: () => act(async () => byType(container, 'ScrollView').props.refreshControl.props.onRefresh()),
@@ -56,11 +78,24 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
   };
 }
 function owner(name = 'Fleet One') {
-  return { status: 'owner', data: { fleet: { company_name: name, plan: 'trial' }, monthly_activity: null,
+  return { status: 'owner', data: { fleet: { id: 'fleet-one', company_name: name, plan: 'trial' }, monthly_activity: null,
     drivers: [{ id: 'a', name: 'Alex', active: true }], sessions: [
       { id: 'old', driver_id: 'a', started_at: '2026-11-01T10:00:00Z', ended_at: '2026-11-01T10:00:00Z', max_fatigue: 0, safety_score: null, alert_count: 0 },
       { id: 'new', driver_id: 'missing', started_at: '2026-11-02T10:00:00Z', ended_at: null, max_fatigue: null, safety_score: 0, alert_count: null },
     ] } };
+}
+function invitation(overrides = {}) {
+  return { id: '2f6b7ec4-2b16-426d-8867-094997035a2b', email: 'alex@example.test',
+    created_at: '2026-12-01T10:00:00.000Z', expires_at: '2030-12-08T10:00:00.000Z',
+    accepted_at: null, revoked_at: null, ...overrides };
+}
+function invitationList(invitations = []) {
+  return { status: 'owner', data: { fleet: { id: 'fleet-one', company_name: 'Fleet One', plan: 'trial' }, invitations } };
+}
+function createdInvitation(overrides = {}) {
+  const row = invitation(overrides);
+  return { status: 'owner', data: { id: row.id, email: row.email, expires_at: row.expires_at,
+    url: 'https://www.occulert.com/accept-invite.html#token=' + 'A'.repeat(43) } };
 }
 test('dashboard renders each access state and opens the appropriate destination', async t => {
   let result = { status: 'signed_out' };
@@ -72,12 +107,12 @@ test('dashboard renders each access state and opens the appropriate destination'
   result = owner(); await f.press(strings.home.recoveryError.retry); await f.press(copy.web);
   assert.deepEqual(f.urls, ['https://www.occulert.com/fleet-onboarding.html', 'https://www.occulert.com/fleet-dashboard.html']);
   f.link.canOpenURL = async () => false; await f.press(copy.web); assert.equal(f.alerts.length, 1);
-  const lines = f.text(), i = lines.indexOf(copy.unknown), j = lines.indexOf('Alex');
+  const lines = f.text(), recent = lines.slice(lines.indexOf(copy.recent) + 1), i = recent.indexOf(copy.unknown), j = recent.indexOf('Alex');
   assert.ok(i >= 0 && j > i); assert.ok(lines.includes(copy.limits));
   const metric = (group, label) => group[group.indexOf(label) + 1];
   assert.equal(metric(lines, copy.alerts), copy.missing); assert.equal(metric(lines, copy.monthly), copy.unavailableValue);
-  assert.equal(metric(lines.slice(i, j), copy.score), '0'); assert.equal(metric(lines.slice(i, j), copy.duration), copy.missing);
-  assert.equal(metric(lines.slice(j), copy.score), copy.missing); assert.equal(metric(lines.slice(j), copy.duration), '0 min');
+  assert.equal(metric(recent.slice(i, j), copy.score), '0'); assert.equal(metric(recent.slice(i, j), copy.duration), copy.missing);
+  assert.equal(metric(recent.slice(j), copy.score), copy.missing); assert.equal(metric(recent.slice(j), copy.duration), '0 min');
 });
 test('account and foreground changes clear data, serialize loads and discard stale responses', async t => {
   let waits = [];
@@ -154,4 +189,180 @@ test('plan, long durations, score sources and an expired login use readable labe
   result = { status: 'expired' }; await f.refresh();
   assert.ok(f.text().includes(copy.expired)); assert.ok(!f.text().includes(copy.signedOut));
   await f.press(strings.home.settingsLink.label); assert.deepEqual(f.routes, ['/settings']);
+});
+
+test('manager roster shows each driver and vehicle even when no sessions have been shared', async t => {
+  const result = owner();
+  result.data.sessions = [];
+  result.data.drivers = [
+    { id: 'one', name: 'Avery Example', active: true, vehicle_id: 'Van 12' },
+    { id: 'two', name: 'Blair Example', active: false, vehicle_id: null },
+    { id: 'three', name: null, active: true, vehicle_id: 'Truck 3' },
+  ];
+  const f = await mount(async () => result); t.after(f.close);
+  const lines = f.text();
+  for (const label of ['Drivers', 'Avery Example', 'Blair Example', copy.unknown, 'Van 12', 'Truck 3', copy.empty]) {
+    assert.ok(lines.includes(label), `${label} remains visible with an empty session history`);
+  }
+  assert.equal(lines.filter(line => line === 'Active on roster').length, 2);
+  assert.equal(lines.filter(line => line === 'Inactive on roster').length, 1);
+});
+
+test('an invitation read error keeps the owner summary visible and supports a separate refresh', async t => {
+  let result = { status: 'unavailable' }, reads = 0;
+  const f = await mount(async () => owner(), { manager: {
+    getFleetInvitations: async () => { reads++; return result; },
+  } }); t.after(f.close);
+  assert.ok(f.text().includes('Fleet One'));
+  assert.ok(f.text().includes(copy.recent));
+  assert.ok(f.has('Refresh invitations'));
+  result = invitationList([invitation()]); await f.press('Refresh invitations');
+  assert.equal(reads, 2);
+  assert.ok(f.text().includes('alex@example.test'));
+  assert.ok(f.text().includes('Fleet One'));
+});
+
+test('creating an invitation is single-flight and sharing its one-time link requires a separate action', async t => {
+  const pending = Promise.withResolvers(), calls = [];
+  const f = await mount(async () => owner(), { manager: {
+    createFleetInvitation: (email, account) => { calls.push({ email, account }); return pending.promise; },
+  } }); t.after(f.close);
+  await f.input('Email address', 'new@example.test');
+  await f.press('Create invitation'); await f.press('Create invitation');
+  assert.deepEqual(calls, [{ email: 'new@example.test', account: 0 }]);
+  assert.equal(f.props('Create invitation').disabled, true);
+  assert.equal(f.shares.length, 0);
+  const created = createdInvitation({ email: 'new@example.test' });
+  await act(async () => pending.resolve(created));
+  assert.equal(f.shares.length, 0, 'creating does not open a mail app or the share sheet');
+  assert.ok(f.has('Share invitation'));
+  assert.ok(!f.text().some(line => line.includes('#token=')), 'a reusable link is not displayed as a text field');
+  await f.press('Share invitation');
+  assert.equal(f.shares.length, 1);
+  assert.ok(JSON.stringify(f.shares[0]).includes(created.data.url));
+  await f.state('background');
+  assert.ok(!f.has('Share invitation'));
+  assert.ok(!f.text().includes('new@example.test'));
+});
+
+test('an invitation created for the previous account never becomes shareable after an account switch', async t => {
+  const pending = Promise.withResolvers(), calls = [];
+  let result = owner();
+  const f = await mount(async () => result, { manager: {
+    createFleetInvitation: (email, account) => { calls.push({ email, account }); return pending.promise; },
+  } }); t.after(f.close);
+  await f.input('Email address', 'old-account@example.test'); await f.press('Create invitation');
+  result = owner('Second Fleet'); await f.changeAccount();
+  await act(async () => pending.resolve(createdInvitation({ email: 'old-account@example.test' })));
+  assert.ok(f.text().includes('Second Fleet'));
+  assert.ok(!f.text().includes('old-account@example.test'));
+  assert.ok(!f.has('Share invitation'));
+  assert.equal(f.shares.length, 0);
+  assert.deepEqual(calls, [{ email: 'old-account@example.test', account: 0 }]);
+});
+
+test('an uncertain invitation write is not repeated until a successful list refresh', async t => {
+  let writes = 0, reads = 0, listResult = invitationList([invitation()]);
+  const f = await mount(async () => owner(), { manager: {
+    getFleetInvitations: async () => { reads++; return listResult; },
+    createFleetInvitation: async () => { writes++; return { status: 'uncertain' }; },
+  } }); t.after(f.close);
+  await f.input('Email address', 'new@example.test'); await f.press('Create invitation');
+  assert.equal(writes, 1);
+  assert.equal(f.props('Create invitation').disabled, true);
+  await f.press('Create invitation'); assert.equal(writes, 1, 'even a stale press handler cannot repeat the write');
+  for (const label of [copy.invitations.replaceLabel, copy.invitations.revokeLabel]) {
+    const action = formatString(label, { email: 'alex@example.test' });
+    assert.equal(f.props(action).disabled, true); await f.press(action);
+  }
+  assert.equal(f.alerts.length, 0, 'the lock also suppresses replace and revoke confirmations');
+  listResult = { status: 'unavailable' }; await f.press('Refresh invitations');
+  assert.equal(f.props('Create invitation').disabled, true);
+  listResult = invitationList(); await f.press('Refresh invitations');
+  assert.equal(reads, 3);
+  assert.equal(f.props('Create invitation').disabled, false);
+});
+
+test('invitation statuses prioritize acceptance and revocation, and only pending invitations have actions', async t => {
+  const pending = invitation(), rows = [pending,
+    invitation({ id: 'ab1f2321-9a1e-4783-bde0-f7dfd881b6b3', email: 'accepted@example.test',
+      accepted_at: '2026-12-02T10:00:00.000Z', revoked_at: '2026-12-03T10:00:00.000Z', expires_at: '2020-01-01T10:00:00.000Z' }),
+    invitation({ id: '82746bfd-7d79-4edc-b391-19656bde4729', email: 'revoked@example.test',
+      revoked_at: '2026-12-03T10:00:00.000Z', expires_at: '2020-01-01T10:00:00.000Z' }),
+    invitation({ id: '198b5c44-12aa-4496-b036-9368423def4c', email: 'expired@example.test', expires_at: '2020-01-01T10:00:00.000Z' }),
+  ];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => invitationList(rows),
+  } }); t.after(f.close);
+  const c = copy.invitations, lines = f.text();
+  for (const status of ['pending', 'accepted', 'revoked', 'expired']) assert.equal(lines.filter(line => line === c[status]).length, 1);
+  assert.ok(lines.includes(c.limit)); assert.ok(!f.has(c.share), 'list responses cannot recover a one-time URL');
+  for (const row of rows) {
+    const shouldHaveActions = row.id === pending.id;
+    assert.equal(f.has(formatString(c.replaceLabel, { email: row.email })), shouldHaveActions);
+    assert.equal(f.has(formatString(c.revokeLabel, { email: row.email })), shouldHaveActions);
+  }
+});
+
+test('replacement and revocation require confirmation and recheck the account before writing', async t => {
+  const c = copy.invitations, row = invitation(), writes = [];
+  let rows = [row];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => invitationList(rows),
+    replaceFleetInvitation: async (id, account) => { writes.push(['replace', id, account]); return createdInvitation(); },
+    revokeFleetInvitation: async (id, account) => {
+      writes.push(['revoke', id, account]);
+      const revoked = invitation({ revoked_at: '2026-12-04T10:00:00.000Z' }); rows = [revoked];
+      return { status: 'owner', data: revoked };
+    },
+  } }); t.after(f.close);
+  await f.press(formatString(c.replaceLabel, { email: row.email }));
+  assert.equal(writes.length, 0); assert.ok(f.alerts.at(-1)[1].includes(row.email));
+  await f.confirm(c.replace);
+  assert.deepEqual(writes, [['replace', row.id, 0]]);
+  assert.ok(f.has(c.share)); assert.equal(f.shares.length, 0);
+  await f.press(formatString(c.revokeLabel, { email: row.email }));
+  assert.equal(writes.length, 1);
+  await f.changeAccount(); await f.confirm(c.revoke);
+  assert.equal(writes.length, 1, 'a confirmation from a previous account is inert');
+  assert.ok(!f.has(c.share));
+  await f.press(formatString(c.revokeLabel, { email: row.email })); await f.confirm(c.revoke);
+  assert.deepEqual(writes, [['replace', row.id, 0], ['revoke', row.id, 1]]);
+  assert.ok(f.text().includes(c.revokedNotice)); assert.ok(f.text().includes(c.revoked));
+  assert.ok(!f.has(formatString(c.revokeLabel, { email: row.email })));
+});
+
+test('late invitation reads and writes cannot restore private data after backgrounding a mounted panel', async t => {
+  const pendingRead = Promise.withResolvers(), pendingWrite = Promise.withResolvers();
+  let reads = 0;
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: () => ++reads === 1 ? pendingRead.promise : Promise.resolve(invitationList()),
+    createFleetInvitation: () => pendingWrite.promise,
+  } }); t.after(f.close);
+  await f.state('background');
+  await act(async () => pendingRead.resolve(invitationList([invitation({ email: 'hidden@example.test' })])));
+  assert.ok(!f.text().includes('hidden@example.test'));
+  await f.state('active');
+  assert.equal(reads, 2);
+  await f.input(copy.invitations.email, 'pending@example.test'); await f.press(copy.invitations.create);
+  await f.state('background');
+  await act(async () => pendingWrite.resolve(createdInvitation({ email: 'pending@example.test' })));
+  assert.ok(!f.text().some(line => line.includes('pending@example.test')));
+  assert.ok(!f.has(copy.invitations.share)); assert.equal(f.shares.length, 0);
+  await f.state('active'); assert.equal(reads, 3);
+  assert.ok(!f.has(copy.invitations.share)); assert.equal(f.props(copy.invitations.email).value, '');
+});
+
+test('a replacement response for a different recipient never exposes the returned link', async t => {
+  const c = copy.invitations, row = invitation();
+  let reads = 0;
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => { reads++; return invitationList([row]); },
+    replaceFleetInvitation: async () => createdInvitation({ email: 'different@example.test' }),
+  } }); t.after(f.close);
+  await f.press(formatString(c.replaceLabel, { email: row.email })); await f.confirm(c.replace);
+  assert.ok(!f.has(c.share)); assert.equal(f.shares.length, 0);
+  assert.ok(!f.text().some(line => line.includes('different@example.test')));
+  assert.ok(f.text().includes(c.errors.uncertain)); assert.equal(reads, 1);
+  assert.equal(f.props(formatString(c.revokeLabel, { email: row.email })).disabled, true);
 });

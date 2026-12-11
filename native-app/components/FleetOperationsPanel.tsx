@@ -1,0 +1,339 @@
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { colors } from '../constants/theme';
+import { formatString, strings } from '../lib/strings';
+import { requestFleetLocation } from '../lib/fleetLocation';
+import type { FleetCheckIn, FleetOperationTrip, FleetOperationsMode, FleetOperationsSnapshot, FleetOperationsTruck } from '../lib/fleetOperationsModel';
+import { fleetOperationMessage, useFleetOperations, type FleetOperationDraft } from '../hooks/useFleetOperations';
+
+const copy = strings.operations;
+type Tab = 'overview' | 'people' | 'trucks' | 'activity';
+type Form = { kind: 'truck' | 'trip' | 'arrival' | 'fuel'; proof: FleetOperationsSnapshot;
+  truckId: string; tripId: string; unit: 'gallons' | 'liters'; fields: Record<string, string> };
+
+function Button({ label, onPress, disabled = false, primary = false, selected = false }: {
+  label: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean;
+}) {
+  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
+    style={[styles.button, primary && styles.primaryButton, selected && styles.selectedButton, disabled && styles.disabled]}>
+    <Text style={[styles.buttonText, primary && styles.primaryButtonText]}>{label}</Text>
+  </TouchableOpacity>;
+}
+function Field({ label, value, onChange, numeric = false, multiline = false, maxLength = 160, disabled = false }: {
+  label: string; value: string; onChange: (value: string) => void; numeric?: boolean; multiline?: boolean; maxLength?: number; disabled?: boolean;
+}) {
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!disabled}
+      keyboardType={numeric ? 'decimal-pad' : 'default'} autoCorrect={!numeric} multiline={multiline}
+      maxLength={maxLength} style={[styles.input, multiline && styles.notes]} />
+  </View>;
+}
+function Stat({ label, value }: { label: string; value: number }) {
+  return <View accessible style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
+}
+function Badge({ label, highlighted = false }: { label: string; highlighted?: boolean }) {
+  return <View style={[styles.badge, highlighted && styles.badgeHighlighted]}><Text style={styles.badgeText}>{label}</Text></View>;
+}
+const time = (value: string) => new Date(value).toLocaleString();
+const availability = (checkin?: FleetCheckIn) => !checkin ? copy.offShift
+  : checkin.availability === 'on_trip' ? copy.onTrip : checkin.availability === 'break' ? copy.onBreak : copy.available;
+const tripStatus = (trip: FleetOperationTrip) => ({ active: copy.onTrip, completed: copy.completed,
+  checked_out: copy.checkedOutTrip, membership_changed: copy.membershipChangedTrip })[trip.status];
+function optionalNumber(value = ''): number | null {
+  if (!value.trim()) return null;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) throw Error('invalid_number');
+  const result = Number(value);
+  if (!Number.isFinite(result) || result < 0) throw Error('invalid_number');
+  return result;
+}
+
+export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOperationsMode; expectedFleetId?: string }) {
+  const router = useRouter();
+  const work = useFleetOperations(mode, expectedFleetId);
+  const data = work.snapshot;
+  const [tab, setTab] = useState<Tab>('overview');
+  const [form, setForm] = useState<Form | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const disabled = work.busy || work.blocked;
+  const privacyDisabled = work.busy || work.privacyExitBlocked;
+  useEffect(() => { setForm(null); setFormError(null); }, [data]);
+  useEffect(() => {
+    if (!data) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [data]);
+
+  const send = (proof: FleetOperationsSnapshot, command: FleetOperationDraft) => {
+    const privacyExit = command.mode === 'driver'
+      && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
+    void work.perform(proof, () => ({ command }), { privacyExit });
+  };
+  const beginForm = (kind: Form['kind'], truckId = '', tripId = '') => {
+    if (!data || disabled) return;
+    setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
+  };
+  const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
+  const saveForm = () => {
+    if (!form || form.proof !== data || disabled) return;
+    const fields = form.fields, checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
+    try {
+      let command: FleetOperationDraft;
+      if (form.kind === 'truck') {
+        if (!fields.unit?.trim()) throw Error('required');
+        command = { mode: 'manager', action: 'register_truck', unit_number: fields.unit.trim(), description: fields.description?.trim() || '' };
+      } else {
+        if (!checkin) throw Error('checkin_required');
+        const base = { mode: 'driver' as const, checkin_id: checkin.id };
+        if (form.kind === 'trip') {
+          if (!form.truckId || !fields.origin?.trim() || !fields.destination?.trim()) throw Error('required');
+          command = { ...base, action: 'start_trip', truck_id: form.truckId, origin: fields.origin.trim(), destination: fields.destination.trim(),
+            odometer_start: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+        } else if (form.kind === 'arrival') {
+          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+        } else {
+          if (!form.truckId) throw Error('required');
+          const quantity = optionalNumber(fields.quantity);
+          if (quantity !== null && quantity <= 0) throw Error('quantity');
+          const activeTrip = data.active_trips.find(row => row.driver_id === data.viewer.driver_id && row.truck_id === form.truckId);
+          command = { ...base, action: 'add_fuel', truck_id: form.truckId, trip_id: activeTrip?.id ?? null,
+            quantity, unit: form.unit, total_cost: optionalNumber(fields.cost), odometer: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+        }
+      }
+      setFormError(null); void work.perform(form.proof, () => ({ command }));
+    } catch { setFormError(copy.validation); }
+  };
+
+  const sharedLocation = (checkin: FleetCheckIn) => {
+    const position = checkin.location;
+    const age = position ? now - Date.parse(position.observed_at) : Infinity;
+    const recent = position && age >= 0 && age <= 15 * 60 * 1000;
+    return <View style={styles.locationBox}>
+      <Text style={styles.label}>{copy.location}</Text>
+      {!recent ? <Text style={styles.detail}>{checkin.location_sharing ? copy.noLocation : copy.locationOff}</Text> : <>
+        <Text style={styles.detail}>{formatString(copy.locationTime, { time: time(position.observed_at) })}</Text>
+        <Text style={styles.detail}>{formatString(copy.locationAccuracy, { meters: Math.round(position.accuracy_m) })}</Text>
+        <Button label={copy.openMap} disabled={disabled} onPress={() => { void (async () => {
+          const tappedAge = Date.now() - Date.parse(position.observed_at);
+          if (!data || !work.isCurrent(data) || tappedAge < 0 || tappedAge > 15 * 60 * 1000) return;
+          const updated = await work.revalidate(data);
+          if (!updated || !work.isCurrent(updated)) return;
+          const currentCheckin = updated.checkins.find(row => row.id === checkin.id && row.driver_id === checkin.driver_id);
+          const currentPosition = currentCheckin?.location;
+          if (!currentCheckin?.location_sharing || currentCheckin.location_revision !== checkin.location_revision || !currentPosition) return;
+          const currentAge = Date.now() - Date.parse(currentPosition.observed_at);
+          if (currentAge < 0 || currentAge > 15 * 60 * 1000) return;
+          // A last-shared point is sent to Maps only after this explicit action.
+          const url = 'https://maps.apple.com/?ll=' + encodeURIComponent(currentPosition.latitude + ',' + currentPosition.longitude);
+          void Linking.openURL(url).catch(() => Alert.alert(copy.location, copy.locationUnavailable));
+        })(); }} />
+      </>}
+    </View>;
+  };
+  const tripCard = (trip: FleetOperationTrip) => <View key={trip.id} style={styles.card}>
+    <View style={styles.row}><Text style={styles.cardTitle}>{data?.trucks.find(row => row.id === trip.truck_id)?.unit_number || copy.unknownTruck}</Text>
+      <Badge label={tripStatus(trip)} highlighted={trip.status === 'active'} /></View>
+    <Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text>
+    <Text style={styles.detail}>{trip.driver_name || copy.unknownDriver}</Text>
+    <Text style={styles.small}>{formatString(copy.tripTime, { time: time(trip.started_at) })}</Text>
+    {trip.ended_at && <Text style={styles.small}>{formatString(copy.arrivedTime, { time: time(trip.ended_at) })}</Text>}
+    {!!trip.start_notes && <><Text style={styles.label}>{copy.startNotes}</Text><Text style={styles.detail}>{trip.start_notes}</Text></>}
+    {!!trip.end_notes && <><Text style={styles.label}>{copy.endNotes}</Text><Text style={styles.detail}>{trip.end_notes}</Text></>}
+  </View>;
+  const truckCard = (truck: FleetOperationsTruck) => {
+    const trip = data?.active_trips.find(row => row.truck_id === truck.id);
+    const previous = data?.recent_trips.find(row => row.truck_id === truck.id);
+    const myCheckin = data?.checkins.find(row => row.driver_id === data.viewer.driver_id);
+    return <View key={truck.id} style={styles.card}>
+      <View style={styles.row}><Text style={styles.cardTitle}>{truck.unit_number}</Text>
+        <Badge label={!truck.active ? copy.truckInactive : trip ? copy.truckInUse : copy.truckReady} highlighted={!!trip} /></View>
+      {!!truck.description && <Text style={styles.detail}>{truck.description}</Text>}
+      {trip ? <><Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text>
+        <Text style={styles.detail}>{trip.driver_name || copy.unknownDriver}</Text></> : previous && <>
+        <Text style={styles.small}>{tripStatus(previous)}</Text>
+        <Text style={styles.detail}>{formatString(copy.tripRoute, { origin: previous.origin, destination: previous.destination })}</Text>
+        {previous.ended_at && <Text style={styles.small}>{time(previous.ended_at)}</Text>}
+      </>}
+      {mode === 'driver' && truck.active && !trip && <Button label={copy.startTrip} disabled={disabled || myCheckin?.availability !== 'available'}
+        onPress={() => beginForm('trip', truck.id)} />}
+    </View>;
+  };
+
+  return <View style={styles.section}>
+    <View style={styles.row}><Text accessibilityRole="header" style={styles.title}>{mode === 'manager' ? copy.managerTitle : copy.driverTitle}</Text>
+      {work.busy && <ActivityIndicator accessibilityLabel={data ? copy.saving : copy.loading} color={colors.cyan} />}</View>
+    <Text style={styles.detail}>{mode === 'manager' ? copy.managerIntro : copy.driverIntro}</Text>
+    {work.message && <Text accessibilityRole="alert" style={styles.notice}>{work.message}</Text>}
+    {!data && work.result && work.result.status !== 'ready' && <View style={styles.card}>
+      <Text style={styles.detail}>{fleetOperationMessage(work.result)}</Text>
+      {['signed_out', 'expired'].includes(work.result.status) && <Button label={strings.home.settingsLink.label} onPress={() => router.push('/settings')} />}
+    </View>}
+    {data && <>
+      <Text style={styles.company}>{data.fleet.company_name}</Text>
+      <Text style={styles.small}>{formatString(copy.updated, { time: time(data.as_of) })}</Text>
+      <View style={styles.tabs}>
+        {(['overview', ...(mode === 'manager' ? ['people'] : []), 'trucks', 'activity'] as Tab[]).map(key =>
+          <Button key={key} label={copy[key]} selected={tab === key} onPress={() => { setTab(key); setForm(null); setFormError(null); }} />)}
+      </View>
+      {tab === 'overview' && mode === 'manager' && <>
+        <View style={styles.stats}><Stat label={copy.checkedIn} value={data.checkins.length} />
+          <Stat label={copy.available} value={data.checkins.filter(row => row.availability === 'available').length} />
+          <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break').length} />
+          <Stat label={copy.activeTrucks} value={data.active_trips.length} /></View>
+        <Text style={styles.small}>{copy.statusNote}</Text>
+        {!data.active_trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
+        {data.active_trips.map(tripCard)}
+      </>}
+      {tab === 'overview' && mode === 'driver' && (() => {
+        const checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
+        const trip = data.active_trips.find(row => row.driver_id === data.viewer.driver_id);
+        return <>
+          <View style={styles.shiftCard}><Badge label={availability(checkin)} highlighted={!!checkin} />
+            <Text style={styles.small}>{copy.statusNote}</Text>
+            {!checkin ? <Button label={copy.checkIn} primary disabled={disabled} onPress={() => send(data, { mode: 'driver', action: 'check_in', location_sharing: false })} /> : <>
+              <View style={styles.actions}>
+                <Button label={copy.markAvailable} disabled={disabled || checkin.availability !== 'break'}
+                  onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'available' })} />
+                <Button label={copy.takeBreak} disabled={disabled || checkin.availability !== 'available'}
+                  onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'break' })} />
+                <Button label={copy.checkOut} disabled={privacyDisabled} onPress={() => Alert.alert(copy.checkOutTitle, copy.checkOutDetail,
+                  [{ text: copy.cancel, style: 'cancel' }, { text: copy.checkOut, onPress: () => send(data, { mode: 'driver', action: 'check_out', checkin_id: checkin.id }) }])} />
+              </View>
+              <View style={styles.actions}>
+                {trip ? <Button label={copy.endTrip} primary disabled={disabled} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
+                  : <Button label={copy.startTrip} primary disabled={disabled || checkin.availability !== 'available'} onPress={() => beginForm('trip')} />}
+                <Button label={copy.addFuel} disabled={disabled} onPress={() => beginForm('fuel', trip?.truck_id)} />
+              </View>
+              {sharedLocation(checkin)}
+              <Text style={styles.small}>{copy.locationIntro}</Text>
+              {!checkin.location_sharing ? <Button label={copy.allowLocation} disabled={disabled} onPress={() => Alert.alert(copy.locationConsentTitle, copy.locationConsentDetail,
+                [{ text: copy.cancel, style: 'cancel' }, { text: copy.allow, onPress: () => send(data, { mode: 'driver', action: 'set_location_sharing', checkin_id: checkin.id,
+                  location_revision: checkin.location_revision, enabled: true }) }])} /> : <View style={styles.actions}>
+                <Button label={copy.updateLocation} disabled={disabled} onPress={() => { void work.perform(data, async isCurrent => {
+                  const position = await requestFleetLocation(isCurrent);
+                  if (position.status === 'cancelled') return null;
+                  if (position.status !== 'ready') return { notice: position.status === 'denied' ? copy.locationDenied : copy.locationUnavailable };
+                  return { command: { mode: 'driver', action: 'update_location', checkin_id: checkin.id,
+                    location_revision: checkin.location_revision, ...position.location } };
+                }, { allowPermissionPause: true }); }} />
+                <Button label={copy.stopLocation} disabled={privacyDisabled} onPress={() => send(data, { mode: 'driver', action: 'set_location_sharing', checkin_id: checkin.id,
+                  location_revision: checkin.location_revision, enabled: false })} />
+              </View>}
+            </>}
+          </View>
+          {trip && tripCard(trip)}
+        </>;
+      })()}
+      {tab === 'people' && mode === 'manager' && <>
+        {!data.drivers.length && <Text style={styles.detail}>{copy.noPeople}</Text>}
+        {data.drivers.map(driver => {
+          const checkin = data.checkins.find(row => row.driver_id === driver.id);
+          const trip = data.active_trips.find(row => row.driver_id === driver.id);
+          return <View key={driver.id} style={styles.card}>
+            <View style={styles.row}><Text style={styles.cardTitle}>{driver.name || copy.unknownDriver}</Text>
+              <Badge label={driver.active ? availability(checkin) : copy.rosterInactive} highlighted={!!checkin} /></View>
+            {checkin && <Text style={styles.small}>{time(checkin.checked_in_at)}</Text>}
+            {trip && <><Text style={styles.detail}>{data.trucks.find(row => row.id === trip.truck_id)?.unit_number || copy.unknownTruck}</Text>
+              <Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text></>}
+            {checkin && sharedLocation(checkin)}
+          </View>;
+        })}
+      </>}
+      {tab === 'trucks' && <>
+        {mode === 'manager' && <Button label={copy.addTruck} primary disabled={disabled} onPress={() => beginForm('truck')} />}
+        {!data.trucks.length && <Text style={styles.detail}>{copy.noTrucks}</Text>}
+        {data.trucks.map(truckCard)}
+      </>}
+      {tab === 'activity' && <>
+        <Text style={styles.small}>{copy.historyLimit}</Text>
+        {data.active_trips.map(tripCard)}
+        {data.recent_trips.map(tripCard)}
+        {!data.active_trips.length && !data.recent_trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
+        <Text accessibilityRole="header" style={styles.heading}>{copy.fuel}</Text>
+        {!data.fuel_entries.length && <Text style={styles.detail}>{copy.noFuel}</Text>}
+        {data.fuel_entries.map(entry => <View key={entry.id} style={styles.card}>
+          <Text style={styles.cardTitle}>{data.trucks.find(row => row.id === entry.truck_id)?.unit_number || copy.unknownTruck}</Text>
+          <Text style={styles.detail}>{formatString(copy.fuelRecorded, { time: time(entry.recorded_at) })}</Text>
+          <Text style={styles.detail}>{entry.quantity === null ? copy.notRecorded : formatString(copy.fuelAmount,
+            { amount: entry.quantity, unit: entry.unit === 'liters' ? copy.liters : copy.gallons })}</Text>
+          {entry.total_cost !== null && <Text style={styles.detail}>{formatString(copy.fuelCost, { amount: entry.total_cost.toFixed(2) })}</Text>}
+          {!!entry.notes && <Text style={styles.detail}>{entry.notes}</Text>}
+        </View>)}
+      </>}
+      {form && form.proof === data && <View style={styles.form}>
+        <Text accessibilityRole="header" style={styles.heading}>{({ truck: copy.addTruck, trip: copy.startTrip, arrival: copy.endTrip, fuel: copy.addFuel })[form.kind]}</Text>
+        {form.kind === 'truck' ? <>
+          <Field label={copy.unitNumber} value={form.fields.unit || ''} onChange={value => updateField('unit', value)} maxLength={40} disabled={disabled} />
+          <Field label={copy.description} value={form.fields.description || ''} onChange={value => updateField('description', value)} disabled={disabled} />
+        </> : <>
+          {form.kind !== 'arrival' && <>
+            <Text style={styles.label}>{copy.selectTruck}</Text>
+            <View style={styles.actions}>{data.trucks.filter(row => row.active && (form.kind === 'fuel' || !data.active_trips.some(trip => trip.truck_id === row.id))).map(truck =>
+              <Button key={truck.id} label={truck.unit_number} selected={form.truckId === truck.id} disabled={disabled}
+                onPress={() => setForm(previous => previous ? { ...previous, truckId: truck.id } : null)} />)}</View>
+          </>}
+          {form.kind === 'trip' && <>
+            <Field label={copy.origin} value={form.fields.origin || ''} onChange={value => updateField('origin', value)} disabled={disabled} />
+            <Field label={copy.destination} value={form.fields.destination || ''} onChange={value => updateField('destination', value)} disabled={disabled} />
+          </>}
+          {form.kind === 'fuel' && <>
+            <Field label={copy.quantity} value={form.fields.quantity || ''} onChange={value => updateField('quantity', value)} numeric disabled={disabled} />
+            <View style={styles.actions}>{(['gallons', 'liters'] as const).map(unit => <Button key={unit} label={copy[unit]} selected={form.unit === unit}
+              disabled={disabled} onPress={() => setForm(previous => previous ? { ...previous, unit } : null)} />)}</View>
+            <Field label={copy.totalCost} value={form.fields.cost || ''} onChange={value => updateField('cost', value)} numeric disabled={disabled} />
+          </>}
+          <Field label={form.kind === 'trip' ? copy.odometerStart : form.kind === 'arrival' ? copy.odometerEnd : copy.odometer}
+            value={form.fields.odometer || ''} onChange={value => updateField('odometer', value)} numeric disabled={disabled} />
+          <Field label={copy.notes} value={form.fields.notes || ''} onChange={value => updateField('notes', value)} multiline maxLength={500} disabled={disabled} />
+        </>}
+        {formError && <Text accessibilityRole="alert" style={styles.notice}>{formError}</Text>}
+        <View style={styles.actions}><Button label={copy.save} primary disabled={disabled} onPress={saveForm} />
+          <Button label={copy.cancel} disabled={work.busy} onPress={() => { setForm(null); setFormError(null); }} /></View>
+      </View>}
+    </>}
+    <Button label={copy.refresh} disabled={work.busy} onPress={work.refresh} />
+    {work.pendingRetries.length > 0 && <><Text style={styles.small}>{copy.retryDetail}</Text>
+      {work.pendingRetries.map(pending => <Button key={pending.requestId} label={pending.label} disabled={work.busy || pending.disabled}
+        onPress={() => { void work.retryUncertain(pending.requestId); }} />)}</>}
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  section: { gap: 14, paddingVertical: 12 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  title: { color: colors.text, fontSize: 24, fontWeight: '700' },
+  company: { color: colors.cyan, fontSize: 18, fontWeight: '600' },
+  heading: { color: colors.text, fontSize: 21, fontWeight: '700' },
+  cardTitle: { color: colors.text, fontSize: 19, fontWeight: '700', flexShrink: 1 },
+  detail: { color: colors.textSecondary, fontSize: 16, lineHeight: 23, flexShrink: 1 },
+  small: { color: colors.textSecondary, fontSize: 14, lineHeight: 21 },
+  label: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  route: { color: colors.text, fontSize: 17, lineHeight: 24, fontWeight: '600' },
+  card: { backgroundColor: colors.material, borderRadius: 16, padding: 16, gap: 10 },
+  shiftCard: { backgroundColor: colors.materialStrong, borderRadius: 18, padding: 18, gap: 14, borderWidth: 1, borderColor: 'rgba(99,210,229,0.28)' },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  button: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, backgroundColor: colors.materialStrong, alignSelf: 'flex-start', flexShrink: 1 },
+  buttonText: { color: colors.cyan, fontSize: 15, fontWeight: '600' },
+  primaryButton: { backgroundColor: colors.cyan },
+  primaryButtonText: { color: colors.background },
+  selectedButton: { borderWidth: 1, borderColor: colors.cyan },
+  disabled: { opacity: 0.45 },
+  badge: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colors.materialStrong, alignSelf: 'flex-start' },
+  badgeHighlighted: { backgroundColor: 'rgba(99,210,229,0.15)' },
+  badgeText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  stat: { flexBasis: '45%', flexGrow: 1, padding: 16, borderRadius: 15, backgroundColor: colors.material },
+  statValue: { color: colors.cyan, fontSize: 30, fontWeight: '700' },
+  statLabel: { color: colors.textSecondary, fontSize: 14, marginTop: 6 },
+  notice: { color: colors.amber, fontSize: 15, lineHeight: 22 },
+  locationBox: { gap: 7, paddingTop: 8 },
+  form: { gap: 14, padding: 18, borderRadius: 18, backgroundColor: colors.material, borderWidth: 1, borderColor: colors.cyan },
+  field: { gap: 7 },
+  input: { color: colors.text, fontSize: 16, minHeight: 48, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(180,200,215,0.35)', backgroundColor: colors.background },
+  notes: { minHeight: 88, textAlignVertical: 'top' },
+});

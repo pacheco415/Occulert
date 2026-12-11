@@ -40,9 +40,11 @@ test('Spanish print and CSV exports cover all screens, flag priority copy and le
   assert.deepEqual(rows, packetRows('es'));
   assert.ok(rows.length >= 963);
   assert.ok(rows.every(row => row[6] === ''));
-  for (const key of ['monitor.alerts.critical.title', 'settings.cloud.consent.detail', 'home.recoveryError.retry', 'preDrive.confirmations.limits.detail']) {
+  for (const key of ['monitor.alerts.critical.title', 'settings.cloud.consent.detail', 'home.recoveryError.retry', 'preDrive.confirmations.limits.detail', 'operations.locationConsentDetail']) {
     assert.equal(rows.find(row => row[1] === key)[5], 'Priority');
   }
+  assert.equal(rows.find(row => row[1] === 'operations.managerTitle')[2], 'Fleet work');
+  assert.equal(rows.find(row => row[1] === 'fleet.invitations.title')[2], 'Fleet');
   const html = readFileSync(join(dir, 'packet/review.html'), 'utf8');
   assert.match(html, /@page/);
   assert.equal((html.match(/<tr>/g) ?? []).length, rows.length + 1);
@@ -78,18 +80,18 @@ test('corrections reach the original draft, survive CSV punctuation and keep the
   const gate = readFileSync(language, 'utf8');
   for (const locale of ['es', 'ar', 'zh', 'ja']) {
     const rows = packetRows(locale);
-    const keys = ['home.title', 'monitor.alerts.critical.title', 'history.common.notRecorded', 'settings.saveError.title', 'preDrive.confirmations.limits.detail'];
+    const keys = ['home.title', 'monitor.alerts.critical.title', 'history.common.notRecorded', 'settings.saveError.title', 'preDrive.confirmations.limits.detail', 'fleet.invitations.title', 'operations.managerTitle'];
     const value = `=<img> "${locale}",\nliteral 'text' & punctuation`;
     for (const row of rows) if (keys.includes(row[1])) row[6] = value;
     const csv = join(dir, 'review.csv');
     writeFileSync(csv, '\uFEFF' + encodeCsv([columns, ...rows]));
     const result = cli('import-review-corrections', locale, csv);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Applied 5 corrections/);
+    assert.match(result.stdout, /Applied 7 corrections/);
     assert.match(cli('import-review-corrections', locale, csv).stdout, /Applied 0 corrections/);
     assert.equal(cli('export-review-packet', locale, locale).status, 0);
     const exported = parseCsv(readFileSync(join(dir, locale, 'review.csv'), 'utf8')).slice(1);
-    assert.deepEqual(exported.filter(row => keys.includes(row[1])).map(row => row[4]), Array(5).fill("'" + value));
+    assert.deepEqual(exported.filter(row => keys.includes(row[1])).map(row => row[4]), Array(keys.length).fill("'" + value));
     assert.match(cli('import-review-corrections', locale, join(locale, 'review.csv')).stdout, /Applied 0 corrections/);
     const html = readFileSync(join(dir, locale, 'review.html'), 'utf8');
     assert.match(html, /&lt;img&gt;/);

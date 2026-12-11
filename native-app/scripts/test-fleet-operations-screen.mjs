@@ -1,0 +1,682 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { byProps, withProps } from './lib/render-queries.mjs';
+import ts from 'typescript';
+import { formatString, strings } from '../lib/strings.ts';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const copy = strings.operations;
+const retryLabel = action => copy.retrySame + ' · ' + action;
+const FLEET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const OTHER_FLEET = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const DRIVER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const PEER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const BREAK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const INACTIVE = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const SHIFT = '11111111-1111-4111-8111-111111111111';
+const TRUCK = '22222222-2222-4222-8222-222222222222';
+const SECOND_TRUCK = '33333333-3333-4333-8333-333333333333';
+const TRIP = '44444444-4444-4444-8444-444444444444';
+const NOW = Date.parse('2026-12-11T10:00:00.000Z');
+const stamp = minutes => new Date(NOW - minutes * 60000).toISOString();
+
+function load(file, deps, globals) {
+  const url = new URL(file, import.meta.url);
+  const code = ts.transpileModule(readFileSync(url, 'utf8'), { fileName: url.pathname,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, { exports, require: key => {
+    assert.ok(Object.hasOwn(deps, key), 'declared dependency: ' + key); return deps[key];
+  }, ...globals });
+  return exports;
+}
+
+function trip(overrides = {}) {
+  return { id: TRIP, truck_id: TRUCK, driver_id: PEER, driver_name: 'Blair Example',
+    origin: 'North depot', destination: 'South branch', started_at: stamp(20), ended_at: null,
+    status: 'active', odometer_start: 15000, odometer_end: null,
+    start_notes: 'Keys collected', end_notes: '', ...overrides };
+}
+function shift(overrides = {}) {
+  return { id: SHIFT, driver_id: DRIVER, checked_in_at: stamp(40), availability: 'available',
+    location_sharing: false, location_revision: 0, location: null, ...overrides };
+}
+function snapshot(mode = 'manager', overrides = {}) {
+  return { version: 1, as_of: stamp(0), fleet: { id: FLEET, company_name: 'Fixture Fleet' },
+    viewer: { role: mode, driver_id: mode === 'driver' ? DRIVER : null },
+    trucks: [
+      { id: TRUCK, unit_number: 'Truck 12', description: 'Moving truck', active: true, created_at: stamp(100) },
+      { id: SECOND_TRUCK, unit_number: 'Van 3', description: '', active: true, created_at: stamp(100) },
+    ],
+    drivers: mode === 'driver' ? [{ id: DRIVER, name: 'Avery Example', active: true }] : [
+      { id: DRIVER, name: 'Avery Example', active: true }, { id: PEER, name: 'Blair Example', active: true },
+      { id: BREAK, name: 'Casey Example', active: true }, { id: INACTIVE, name: 'Devon Example', active: false },
+    ],
+    checkins: mode === 'driver' ? [] : [shift({ location_sharing: true, location_revision: 2,
+      location: { latitude: 37.7, longitude: -122.4, accuracy_m: 8, observed_at: stamp(1) } }),
+      shift({ id: '55555555-5555-4555-8555-555555555555', driver_id: PEER, availability: 'on_trip' }),
+      shift({ id: '66666666-6666-4666-8666-666666666666', driver_id: BREAK, availability: 'break' })],
+    active_trips: mode === 'driver' ? [] : [trip()],
+    recent_trips: mode === 'driver' ? [] : [trip({ id: '77777777-7777-4777-8777-777777777777',
+      truck_id: SECOND_TRUCK, status: 'checked_out', started_at: stamp(70), ended_at: stamp(50),
+      origin: 'East branch', destination: 'West depot', end_notes: 'Truck parked; arrival not confirmed' })],
+    fuel_entries: mode === 'driver' ? [] : [{ id: '88888888-8888-4888-8888-888888888888',
+      truck_id: TRUCK, trip_id: TRIP, driver_id: PEER, recorded_at: stamp(10), quantity: null,
+      unit: 'gallons', total_cost: 0, currency: 'USD', odometer: null, notes: 'Company fuel card' }],
+    limits: { recent_trips: 100, fuel_entries: 100 }, ...overrides };
+}
+const ready = data => ({ status: 'ready', data: structuredClone(data) });
+const receipt = command => ({ status: 'ready', data: {
+  request_id: command.request_id, action: command.action, entity_id: SHIFT, replayed: false,
+} });
+
+async function mount({ mode = 'manager', expectedFleetId, read = async m => ready(snapshot(m)),
+  write = async command => receipt(command), location = {} } = {}) {
+  const urls = [], routes = [], alerts = [], reads = [], writes = [], locationCalls = [];
+  const listeners = new Set(), accounts = new Set(), intervals = new Map(), timeouts = new Map();
+  let version = 0, now = NOW, props = { mode, expectedFleetId };
+  class Clock extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(now); }
+    static now() { return now; }
+  }
+  const timers = {
+    setInterval(fn, delay) { const id = Symbol(); intervals.set(id, { fn, delay }); return id; },
+    clearInterval(id) { intervals.delete(id); },
+    setTimeout(fn, delay) { const id = Symbol(); timeouts.set(id, { fn, at: now + delay }); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
+  };
+  const app = { currentState: 'active', addEventListener(_event, cb) {
+    listeners.add(cb); return { remove: () => listeners.delete(cb) };
+  } };
+  const rn = { AppState: app, Alert: { alert: (...args) => alerts.push(args) },
+    Linking: { openURL: async url => { urls.push(url); } }, StyleSheet: { create: value => value } };
+  for (const tag of ['ActivityIndicator', 'Text', 'TextInput', 'TouchableOpacity', 'View']) rn[tag] = tag;
+  const cloud = {
+    getFleetOperations: async selected => { reads.push({ mode: selected, account: version }); return read(selected); },
+    writeFleetOperation: async (command, account) => {
+      writes.push({ command: structuredClone(command), account }); return write(command, account);
+    },
+    createFleetOperationRequestId: randomUUID,
+    getFleetAccountVersion: () => version,
+    subscribeFleetAccount(cb) { accounts.add(cb); return () => accounts.delete(cb); },
+  };
+  const gps = {
+    Accuracy: { Balanced: 'balanced' },
+    requestForegroundPermissionsAsync: async () => { locationCalls.push('permission'); return { granted: true, status: 'granted' }; },
+    getCurrentPositionAsync: async () => { locationCalls.push('point'); return {
+      coords: { latitude: 37.8, longitude: -122.5, accuracy: 6 }, timestamp: now,
+    }; },
+    ...location,
+  };
+  const deps = {
+    react: React, 'react-native': rn,
+    'expo-router': { useRouter: () => ({ push: path => routes.push(path) }),
+      useFocusEffect: fn => React.useEffect(fn, [fn]) },
+    'expo-location': gps,
+    '../constants/theme': { colors: {} },
+    '../lib/cloudSync': cloud, '../lib/strings': { strings, formatString },
+    './simulatorTrace': { SIMULATOR_TRACE: false },
+  };
+  const globals = { Date: Clock, ...timers };
+  deps['../lib/fleetLocation'] = load('../lib/fleetLocation.ts', deps, globals);
+  deps['../hooks/useFleetOperations'] = load('../hooks/useFleetOperations.ts', deps, globals);
+  const { FleetOperationsPanel } = load('../components/FleetOperationsPanel.tsx', deps, globals);
+  const renderer = createRoot();
+  const { container } = renderer;
+  await act(async () => { renderer.render(React.createElement(FleetOperationsPanel, props)); });
+  const controls = label => container.queryAll(withProps({ accessibilityLabel: label }));
+  const control = label => byProps(container, { accessibilityLabel: label });
+  return {
+    reads, writes, urls, routes, alerts, locationCalls, cloud, gps,
+    text: () => container.queryAll(node => node.type === 'Text').map(node => node.children.join('')),
+    has: label => controls(label).length > 0,
+    props: label => control(label).props,
+    press: label => act(async () => { control(label).props.onPress(); }),
+    input: (label, value) => act(async () => { control(label).props.onChangeText(value); }),
+    invoke: callback => act(async () => { callback(); }),
+    confirm: label => act(async () => {
+      const button = alerts.at(-1)?.[2]?.find(item => item.text === label);
+      assert.ok(button?.onPress, 'explicit confirmation: ' + label); button.onPress();
+    }),
+    stat: label => {
+      const groups = container.queryAll(node => node.type === 'View' && node.props.accessible === true &&
+        node.queryAll(child => child.type === 'Text').some(text => text.children.join('') === label));
+      assert.equal(groups.length, 1); return groups[0].queryAll(node => node.type === 'Text')[0].children.join('');
+    },
+    changeMode: next => act(async () => {
+      props = { ...props, mode: next }; renderer.render(React.createElement(FleetOperationsPanel, props));
+    }),
+    changeAccount: () => act(async () => { version++; accounts.forEach(cb => cb()); }),
+    state: next => act(async () => { app.currentState = next; listeners.forEach(cb => cb(next)); }),
+    advance: (milliseconds, { render = false } = {}) => act(async () => {
+      now += milliseconds;
+      for (const [id, timer] of timeouts) if (timer.at <= now) { timeouts.delete(id); timer.fn(); }
+      if (render) for (const timer of intervals.values()) timer.fn();
+    }),
+    close: () => act(async () => { renderer.unmount(); }),
+  };
+}
+
+test('manager work board renders checked-in states, people, truck routes and fuel without inventing a safety status', async t => {
+  const f = await mount(); t.after(f.close);
+  assert.equal(f.stat(copy.checkedIn), '3'); assert.equal(f.stat(copy.available), '1');
+  assert.equal(f.stat(copy.onBreak), '1'); assert.equal(f.stat(copy.activeTrucks), '1');
+  assert.ok(f.text().includes(copy.statusNote));
+  assert.ok(f.text().includes('North depot → South branch'));
+  assert.equal(f.urls.length, 0, 'location is not sent to Maps while merely displaying the board');
+  await f.press(copy.people);
+  for (const text of ['Avery Example', 'Blair Example', 'Casey Example', 'Devon Example', copy.available,
+    copy.onTrip, copy.onBreak, copy.rosterInactive]) assert.ok(f.text().includes(text), text);
+  assert.ok(f.has(copy.openMap)); assert.equal(f.urls.length, 0);
+  await f.press(copy.trucks);
+  assert.ok(f.text().includes('Truck 12')); assert.ok(f.text().includes('Van 3'));
+  assert.ok(f.text().includes('East branch → West depot')); assert.ok(f.text().includes(copy.checkedOutTrip));
+  await f.press(copy.addTruck); await f.input(copy.unitNumber, '  Truck 19  ');
+  await f.input(copy.description, '  Box truck  '); await f.press(copy.save);
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual({ ...f.writes[0].command, request_id: 'request' }, {
+    mode: 'manager', action: 'register_truck', unit_number: 'Truck 19', description: 'Box truck',
+    expected_fleet_id: FLEET, request_id: 'request',
+  });
+  await f.press(copy.activity);
+  for (const text of [copy.historyLimit, copy.fuel, copy.notRecorded, '$0.00 USD', 'Company fuel card',
+    'Keys collected', 'Truck parked; arrival not confirmed']) assert.ok(f.text().includes(text), text);
+});
+
+test('driver check-in, break, trip, fuel and checkout dispatch the displayed fleet and shift preconditions', async t => {
+  let data = snapshot('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'check_in') data.checkins = [shift()];
+    if (command.action === 'set_availability') data.checkins[0].availability = command.availability;
+    if (command.action === 'start_trip') {
+      data.active_trips = [trip({ driver_id: DRIVER, driver_name: 'Avery Example',
+        origin: command.origin, destination: command.destination, odometer_start: command.odometer_start })];
+      data.checkins[0].availability = 'on_trip';
+    }
+    if (command.action === 'end_trip') {
+      data.recent_trips = [trip({ ...data.active_trips[0], status: 'completed', ended_at: stamp(0) })];
+      data.active_trips = []; data.checkins[0].availability = 'available';
+    }
+    if (command.action === 'check_out') data.checkins = [];
+    return receipt(command);
+  } }); t.after(f.close);
+  assert.ok(!f.has(copy.people)); await f.press(copy.checkIn);
+  assert.equal(f.writes[0].command.location_sharing, false);
+  assert.equal(f.locationCalls.length, 0, 'checking in does not request a position');
+  await f.press(copy.takeBreak); assert.ok(f.text().includes(copy.onBreak));
+  assert.equal(f.props(copy.startTrip).disabled, true);
+  await f.press(copy.markAvailable); await f.press(copy.startTrip); await f.press('Truck 12');
+  await f.input(copy.origin, 'North depot'); await f.input(copy.destination, 'South branch');
+  await f.input(copy.odometerStart, '15000'); await f.input(copy.notes, 'Keys checked');
+  await f.press(copy.save); assert.ok(f.text().includes('North depot → South branch'));
+  assert.equal(f.props(copy.takeBreak).disabled, true);
+  await f.press(copy.addFuel); await f.input(copy.totalCost, '0');
+  await f.input(copy.notes, 'Added fuel; receipt unavailable'); await f.press(copy.save);
+  const fuel = f.writes.find(row => row.command.action === 'add_fuel').command;
+  assert.equal(fuel.quantity, null); assert.equal(fuel.total_cost, 0); assert.equal(fuel.trip_id, TRIP);
+  assert.equal(fuel.unit, 'gallons'); assert.equal(fuel.truck_id, TRUCK);
+  await f.press(copy.endTrip); await f.input(copy.odometerEnd, '15025'); await f.press(copy.save);
+  await f.press(copy.checkOut); assert.equal(f.writes.length, 6, 'checkout waits for explicit confirmation');
+  await f.confirm(copy.checkOut); assert.ok(f.has(copy.checkIn));
+  assert.deepEqual(f.writes.map(row => row.command.action), [
+    'check_in', 'set_availability', 'set_availability', 'start_trip', 'add_fuel', 'end_trip', 'check_out',
+  ]);
+  assert.equal(new Set(f.writes.map(row => row.command.request_id)).size, f.writes.length);
+  for (const { command, account } of f.writes) {
+    assert.equal(account, 0); assert.equal(command.mode, 'driver'); assert.equal(command.expected_fleet_id, FLEET);
+    if (command.action !== 'check_in') assert.equal(command.checkin_id, SHIFT);
+  }
+});
+
+test('location consent is explicit and both opt-in and removal carry the captured sharing revision', async t => {
+  let data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    data.checkins[0].location_sharing = command.enabled; data.checkins[0].location_revision++;
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.allowLocation); assert.equal(f.writes.length, 0);
+  await f.confirm(copy.allow);
+  assert.equal(f.writes[0].command.location_revision, 0); assert.equal(f.writes[0].command.enabled, true);
+  assert.equal(f.locationCalls.length, 0, 'consent alone does not read or publish a position');
+  await f.press(copy.stopLocation);
+  assert.equal(f.writes[1].command.location_revision, 1); assert.equal(f.writes[1].command.enabled, false);
+  assert.ok(f.text().includes(copy.locationOff));
+});
+
+test('a permission-sheet pause hides work details, resumes the same consented request, and backgrounding cancels GPS', async t => {
+  const permission = Promise.withResolvers(), position = Promise.withResolvers();
+  let permissionCalls = 0, pointCalls = 0;
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), location: {
+    requestForegroundPermissionsAsync: () => { permissionCalls++; return permission.promise; },
+    getCurrentPositionAsync: () => { pointCalls++; return position.promise; },
+  } }); t.after(f.close);
+  await f.press(copy.updateLocation); assert.equal(permissionCalls, 1); assert.equal(pointCalls, 0);
+  await f.state('inactive');
+  assert.ok(!f.text().includes('Fixture Fleet')); assert.equal(f.writes.length, 0);
+  await f.state('active'); assert.ok(f.text().includes('Fixture Fleet'));
+  await act(async () => { permission.resolve({ granted: true, status: 'granted' }); });
+  assert.equal(pointCalls, 1);
+  await act(async () => { position.resolve({ coords: { latitude: 0, longitude: 0, accuracy: 0 }, timestamp: NOW }); });
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].command.action, 'update_location');
+  assert.equal(f.writes[0].command.location_revision, 2);
+  assert.equal(f.writes[0].command.expected_fleet_id, FLEET);
+  assert.equal(f.writes[0].command.latitude, 0);
+  const backgroundPoint = Promise.withResolvers();
+  f.gps.requestForegroundPermissionsAsync = async () => ({ granted: true, status: 'granted' });
+  f.gps.getCurrentPositionAsync = () => backgroundPoint.promise;
+  await f.press(copy.updateLocation); await f.state('background');
+  assert.ok(!f.text().includes('Fixture Fleet'));
+  await act(async () => { backgroundPoint.resolve({ coords: { latitude: 1, longitude: 2, accuracy: 3 }, timestamp: NOW }); });
+  assert.equal(f.writes.length, 1, 'a position obtained after backgrounding is never published');
+  await f.state('active'); assert.ok(f.text().includes('Fixture Fleet'));
+});
+
+test('mode changes, account changes and ordinary inactive transitions discard stale responses and stale controls', async t => {
+  const waits = [];
+  const f = await mount({ read: selected => {
+    const pending = Promise.withResolvers(); waits.push({ ...pending, mode: selected }); return pending.promise;
+  } }); t.after(f.close);
+  assert.equal(waits.length, 1); await f.changeMode('driver'); assert.equal(waits.length, 2);
+  await act(async () => { waits[0].resolve(ready(snapshot('manager', { fleet: { id: FLEET, company_name: 'Stale manager' } }))); });
+  assert.ok(!f.text().includes('Stale manager'));
+  await act(async () => { waits[1].resolve(ready(snapshot('driver'))); });
+  const oldCheckIn = f.props(copy.checkIn).onPress;
+  await f.changeAccount(); assert.ok(!f.text().includes('Fixture Fleet')); assert.equal(waits.length, 3);
+  await act(async () => { waits[2].resolve(ready(snapshot('driver', { fleet: { id: OTHER_FLEET, company_name: 'Current account fleet' } }))); });
+  await f.invoke(oldCheckIn); assert.equal(f.writes.length, 0, 'old account controls cannot dispatch for the new account');
+  const pendingWrite = Promise.withResolvers();
+  f.cloud.writeFleetOperation = async (command, account) => {
+    f.writes.push({ command: structuredClone(command), account }); return pendingWrite.promise;
+  };
+  await f.press(copy.checkIn); assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].account, 1); assert.equal(f.writes[0].command.expected_fleet_id, OTHER_FLEET);
+  await f.state('inactive'); assert.ok(!f.text().includes('Current account fleet'));
+  await act(async () => { pendingWrite.resolve(receipt(f.writes[0].command)); });
+  assert.ok(!f.text().includes(copy.saved)); assert.equal(waits.length, 3);
+  await f.state('active'); assert.equal(waits.length, 4);
+  await act(async () => { waits[3].resolve({ status: 'signed_out' }); });
+  assert.ok(f.text().includes(copy.signedOut)); assert.ok(!f.has(copy.checkIn));
+});
+
+test('the permission-sheet exception expires and a late grant cannot start GPS or publish a position', async t => {
+  const permission = Promise.withResolvers();
+  let pointCalls = 0;
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), location: {
+    requestForegroundPermissionsAsync: () => permission.promise,
+    getCurrentPositionAsync: async () => {
+      pointCalls++; return { coords: { latitude: 1, longitude: 2, accuracy: 3 }, timestamp: NOW };
+    },
+  } }); t.after(f.close);
+  await f.press(copy.updateLocation); await f.state('inactive'); await f.advance(31000);
+  await act(async () => { permission.resolve({ granted: true, status: 'granted' }); });
+  assert.equal(pointCalls, 0); assert.equal(f.writes.length, 0);
+  await f.state('active'); assert.ok(f.text().includes('Fixture Fleet'));
+  assert.equal(f.props(copy.updateLocation).disabled, false, 'a timed-out native prompt does not leave work controls busy');
+});
+
+test('changing the account during the native permission prompt invalidates its consented operation', async t => {
+  const permission = Promise.withResolvers();
+  let pointCalls = 0;
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), location: {
+    requestForegroundPermissionsAsync: () => permission.promise,
+    getCurrentPositionAsync: async () => {
+      pointCalls++; return { coords: { latitude: 1, longitude: 2, accuracy: 3 }, timestamp: NOW };
+    },
+  } }); t.after(f.close);
+  await f.press(copy.updateLocation); await f.state('inactive'); await f.changeAccount(); await f.state('active');
+  await act(async () => { permission.resolve({ granted: true, status: 'granted' }); });
+  assert.equal(pointCalls, 0); assert.equal(f.writes.length, 0);
+  assert.equal(f.props(copy.updateLocation).disabled, false);
+});
+
+test('an unknown write blocks new changes after refresh and explicit retry reuses the exact original UUID and payload', async t => {
+  let data = snapshot('driver'), attempts = 0;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    attempts++;
+    if (attempts === 1) return { status: 'uncertain' };
+    data.checkins = [shift()]; return { ...receipt(command), data: { ...receipt(command).data, replayed: true } };
+  } }); t.after(f.close);
+  const oldCheckIn = f.props(copy.checkIn).onPress;
+  await f.press(copy.checkIn); assert.equal(f.writes.length, 1);
+  assert.ok(f.text().includes(copy.uncertain)); assert.equal(f.props(copy.checkIn).disabled, true);
+  assert.ok(!f.has(retryLabel(copy.checkIn)), 'the original result must be inspected before retry');
+  await f.press(copy.refresh); assert.equal(f.writes.length, 1, 'refresh never retries a write');
+  assert.equal(f.props(copy.checkIn).disabled, true);
+  await f.invoke(oldCheckIn); assert.equal(f.writes.length, 1);
+  assert.ok(f.has(retryLabel(copy.checkIn))); await f.press(retryLabel(copy.checkIn));
+  assert.equal(f.writes.length, 2); assert.deepEqual(f.writes[1], f.writes[0]);
+  assert.ok(f.text().includes(copy.saved)); assert.ok(!f.has(retryLabel(copy.checkIn)));
+  assert.equal(f.props(copy.takeBreak).disabled, false);
+});
+
+test('freshly read privacy exits stay available while an unrelated unknown update retains its exact retry', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2,
+    location: { latitude: 1, longitude: 2, accuracy_m: 3, observed_at: stamp(0) } })] });
+  let availabilityAttempts = 0;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'set_availability') {
+      if (++availabilityAttempts === 1) return { status: 'uncertain' };
+      data.checkins[0].availability = command.availability;
+    } else if (command.action === 'set_location_sharing') {
+      data.checkins[0].location_sharing = false; data.checkins[0].location = null;
+      data.checkins[0].location_revision++;
+    }
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.takeBreak);
+  assert.equal(f.props(copy.stopLocation).disabled, true, 'the unknown result first needs a current read');
+  assert.equal(f.props(copy.checkOut).disabled, true);
+  await f.press(copy.refresh);
+  assert.equal(f.props(copy.stopLocation).disabled, false);
+  assert.equal(f.props(copy.checkOut).disabled, false);
+  assert.equal(f.props(copy.takeBreak).disabled, true);
+  assert.equal(f.props(copy.startTrip).disabled, true);
+  assert.equal(f.props(copy.addFuel).disabled, true);
+  await f.press(copy.stopLocation);
+  assert.equal(f.writes.length, 2); assert.equal(f.writes[1].command.location_revision, 2);
+  assert.ok(f.text().includes(copy.locationOff));
+  assert.ok(f.has(retryLabel(copy.takeBreak)), 'the successful privacy exit preserves the original unresolved request');
+  assert.equal(f.props(copy.allowLocation).disabled, true);
+  await f.press(retryLabel(copy.takeBreak));
+  assert.deepEqual(f.writes[2], f.writes[0]);
+  assert.equal(data.checkins[0].location_sharing, false); assert.equal(data.checkins[0].location, null);
+  assert.equal(data.checkins[0].location_revision, 3);
+  assert.ok(!f.has(retryLabel(copy.takeBreak)));
+  assert.equal(f.locationCalls.length, 0);
+});
+
+test('unknown privacy exits retain distinct named receipts, reuse their UUIDs and resolve without dropping the first update', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+  let availabilityAttempts = 0, removalAttempts = 0, checkoutAttempts = 0;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'set_availability') {
+      if (++availabilityAttempts === 1) return { status: 'uncertain' };
+      data.checkins[0].availability = command.availability;
+      return receipt(command);
+    }
+    if (command.action === 'set_location_sharing') {
+      removalAttempts++;
+      if (removalAttempts === 1) return { status: 'uncertain' };
+      if (removalAttempts === 2) return { status: 'unavailable' };
+      data.checkins[0].location_sharing = false; data.checkins[0].location_revision++;
+      return receipt(command);
+    }
+    if (command.action === 'check_out') {
+      if (++checkoutAttempts === 1) return { status: 'uncertain' };
+      data.checkins = [];
+      return receipt(command);
+    }
+    assert.fail('unexpected new mutation: ' + command.action);
+  } }); t.after(f.close);
+  await f.press(copy.takeBreak); await f.press(copy.refresh);
+  await f.press(copy.stopLocation); await f.press(copy.refresh);
+  assert.ok(f.has(retryLabel(copy.takeBreak))); assert.ok(f.has(retryLabel(copy.stopLocation)));
+  await f.press(copy.stopLocation);
+  assert.deepEqual(f.writes[2], f.writes[1], 'the same pending privacy action cannot mint another UUID');
+  await f.press(copy.refresh);
+  assert.ok(f.has(retryLabel(copy.stopLocation)), 'a retry that failed before dispatch does not resolve the original result');
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut); await f.press(copy.refresh);
+  assert.equal(f.props(copy.addFuel).disabled, true);
+  for (const action of [copy.takeBreak, copy.stopLocation, copy.checkOut]) assert.ok(f.has(retryLabel(action)));
+  assert.equal(new Set(f.writes.map(row => row.command.request_id)).size, 3, 'pending work remains bounded to the original plus two privacy exits');
+  await f.press(retryLabel(copy.stopLocation));
+  assert.deepEqual(f.writes[4], f.writes[1]);
+  assert.ok(f.has(retryLabel(copy.takeBreak))); assert.ok(f.has(retryLabel(copy.checkOut)));
+  await f.press(retryLabel(copy.takeBreak)); assert.deepEqual(f.writes[5], f.writes[0]);
+  assert.ok(f.has(retryLabel(copy.checkOut))); assert.equal(f.props(copy.addFuel).disabled, true);
+  await f.press(retryLabel(copy.checkOut)); assert.deepEqual(f.writes[6], f.writes[3]);
+  assert.equal(f.props(copy.checkIn).disabled, false);
+  for (const action of [copy.takeBreak, copy.stopLocation, copy.checkOut]) assert.ok(!f.has(retryLabel(action)));
+});
+
+test('an unknown checkout for an old shift is retired before checking out a newly displayed shift', async t => {
+  const nextShift = '99999999-9999-4999-8999-999999999999';
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'set_availability' || command.checkin_id === SHIFT) return { status: 'uncertain' };
+    assert.equal(command.action, 'check_out'); assert.equal(command.checkin_id, nextShift);
+    data.checkins = []; return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.takeBreak); await f.press(copy.refresh);
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut); await f.press(copy.refresh);
+  const oldRetry = f.props(retryLabel(copy.checkOut)).onPress;
+  data.checkins = [shift({ id: nextShift })];
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.privacyExitRetired));
+  assert.ok(!f.has(retryLabel(copy.checkOut)));
+  assert.ok(f.has(retryLabel(copy.takeBreak)), 'a changed shift does not silently drop unrelated pending work');
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 2);
+  assert.equal(f.props(copy.checkOut).disabled, false);
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut);
+  assert.equal(f.writes[2].command.checkin_id, nextShift);
+  assert.notEqual(f.writes[2].command.request_id, f.writes[1].command.request_id);
+  assert.equal(data.checkins.length, 0);
+  assert.ok(f.has(retryLabel(copy.takeBreak)));
+});
+
+test('an unknown removal from an older consent revision is retired before removing newly shared location', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    assert.equal(command.action, 'set_location_sharing'); assert.equal(command.enabled, false);
+    if (command.location_revision === 2) return { status: 'uncertain' };
+    assert.equal(command.location_revision, 4);
+    data.checkins[0].location_sharing = false; data.checkins[0].location_revision++;
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.stopLocation); await f.press(copy.refresh);
+  const oldRetry = f.props(retryLabel(copy.stopLocation)).onPress;
+  // A different device turned sharing off, then opted in again in this shift.
+  data.checkins[0].location_revision = 4;
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.privacyExitRetired));
+  assert.ok(!f.has(retryLabel(copy.stopLocation)));
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 1);
+  await f.press(copy.stopLocation);
+  assert.equal(f.writes[1].command.checkin_id, SHIFT); assert.equal(f.writes[1].command.location_revision, 4);
+  assert.notEqual(f.writes[1].command.request_id, f.writes[0].command.request_id);
+  assert.equal(data.checkins[0].location_sharing, false);
+  assert.ok(f.text().includes(copy.locationOff));
+});
+
+test('removing sharing retires an unknown GPS payload with notice and a captured retry cannot resend its coordinates', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'update_location') return { status: 'uncertain' };
+    assert.equal(command.action, 'set_location_sharing'); assert.equal(command.enabled, false);
+    data.checkins[0].location_sharing = false; data.checkins[0].location = null;
+    data.checkins[0].location_revision++;
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.updateLocation); await f.press(copy.refresh);
+  const oldRetry = f.props(retryLabel(copy.updateLocation)).onPress;
+  await f.press(copy.stopLocation); assert.equal(f.writes.length, 2);
+  assert.ok(f.text().includes(copy.locationRequestRetired));
+  assert.ok(!f.has(retryLabel(copy.updateLocation)));
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 2, 'the old GPS payload is never resubmitted after opt-out');
+  assert.equal(data.checkins[0].location_sharing, false); assert.equal(data.checkins[0].location, null);
+  assert.equal(f.props(copy.allowLocation).disabled, false, 'retired location work does not permanently block new explicit consent');
+});
+
+test('a changed consent revision retires an unknown opt-in without retrying it and keeps unrelated pending work', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.allowLocation); await f.confirm(copy.allow); await f.press(copy.refresh);
+  const oldRetry = f.props(retryLabel(copy.allowLocation)).onPress;
+  // Another device changed consent while the original result was unknown.
+  data.checkins[0].location_revision = 2;
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.locationRequestRetired));
+  assert.ok(!f.has(retryLabel(copy.allowLocation)));
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 1);
+  assert.equal(f.props(copy.takeBreak).disabled, false);
+  await f.press(copy.takeBreak); await f.press(copy.refresh);
+  assert.ok(f.has(retryLabel(copy.takeBreak)));
+  data.checkins[0].location_revision = 3; await f.press(copy.refresh);
+  assert.ok(f.has(retryLabel(copy.takeBreak)), 'a location revision never retires an unrelated work receipt');
+});
+
+test('an unresolved privacy exit blocks older location retries until its confirmed revision retires the payload', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+  let removalAttempts = 0;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'update_location') return { status: 'uncertain' };
+    assert.equal(command.action, 'set_location_sharing'); assert.equal(command.enabled, false);
+    if (++removalAttempts === 1) return { status: 'uncertain' };
+    data.checkins[0].location_sharing = false; data.checkins[0].location = null;
+    data.checkins[0].location_revision++;
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.updateLocation); await f.press(copy.refresh);
+  const oldRetry = f.props(retryLabel(copy.updateLocation)).onPress;
+  await f.press(copy.stopLocation); await f.press(copy.refresh);
+  assert.equal(f.props(retryLabel(copy.updateLocation)).disabled, true);
+  assert.equal(f.props(retryLabel(copy.stopLocation)).disabled, false);
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 2);
+  await f.press(retryLabel(copy.stopLocation)); assert.deepEqual(f.writes[2], f.writes[1]);
+  assert.ok(f.text().includes(copy.locationRequestRetired));
+  assert.ok(!f.has(retryLabel(copy.updateLocation))); assert.ok(!f.has(retryLabel(copy.stopLocation)));
+  await f.invoke(oldRetry); assert.equal(f.writes.length, 3);
+});
+
+test('checkout can close a trip with an unknown arrival request, and its later retry cannot fabricate an arrival', async t => {
+  const data = snapshot('driver', { checkins: [shift({ availability: 'on_trip', location_sharing: true, location_revision: 2 })],
+    active_trips: [trip({ driver_id: DRIVER, driver_name: 'Avery Example' })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'end_trip') return data.checkins.length
+      ? { status: 'uncertain' } : { status: 'rejected', reason: 'not_checked_in' };
+    if (command.action === 'check_out') {
+      data.recent_trips = [trip({ ...data.active_trips[0], status: 'checked_out', ended_at: stamp(0) })];
+      data.active_trips = []; data.checkins = [];
+      return receipt(command);
+    }
+    assert.fail('unexpected mutation: ' + command.action);
+  } }); t.after(f.close);
+  await f.press(copy.endTrip); await f.press(copy.save);
+  await f.press(copy.refresh); assert.equal(f.props(copy.checkOut).disabled, false);
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut);
+  assert.ok(f.has(retryLabel(copy.endTrip)));
+  await f.press(retryLabel(copy.endTrip)); assert.deepEqual(f.writes[2], f.writes[0]);
+  assert.equal(data.recent_trips[0].status, 'checked_out');
+  await f.press(copy.activity);
+  assert.ok(f.text().includes(copy.checkedOutTrip)); assert.ok(!f.text().includes(copy.completed));
+  assert.equal(data.checkins.length, 0);
+});
+
+test('account changes and backgrounding clear every retained receipt and invalidate its captured retry control', async () => {
+  for (const boundary of ['account', 'background']) {
+    const data = snapshot('driver', { checkins: [shift({ location_sharing: true, location_revision: 2 })] });
+    const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+    try {
+      await f.press(copy.takeBreak); await f.press(copy.refresh);
+      await f.press(copy.stopLocation); await f.press(copy.refresh);
+      const callbacks = [f.props(retryLabel(copy.takeBreak)).onPress, f.props(retryLabel(copy.stopLocation)).onPress];
+      if (boundary === 'account') await f.changeAccount();
+      else { await f.state('background'); await f.state('active'); }
+      for (const callback of callbacks) await f.invoke(callback);
+      assert.equal(f.writes.length, 2, 'old pending receipts cannot dispatch after ' + boundary);
+      assert.ok(!f.has(retryLabel(copy.takeBreak))); assert.ok(!f.has(retryLabel(copy.stopLocation)));
+      assert.equal(f.props(copy.takeBreak).disabled, false);
+    } finally { await f.close(); }
+  }
+});
+
+test('Maps opens only on an explicit current tap and refuses a location that expires after render or an old-account handler', async t => {
+  let data = snapshot('manager');
+  data.checkins[0].location.observed_at = stamp(14);
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.people);
+  assert.equal(f.urls.length, 0); await f.press(copy.openMap);
+  assert.deepEqual(f.urls, ['https://maps.apple.com/?ll=37.7%2C-122.4']);
+  const openOldPoint = f.props(copy.openMap).onPress, readsBeforeExpiry = f.reads.length;
+  await f.advance(120000); await f.invoke(openOldPoint);
+  assert.equal(f.urls.length, 1, 'expiry is checked at the tap, before the next periodic render');
+  assert.equal(f.reads.length, readsBeforeExpiry, 'a point already expired at tap time is rejected before revalidation');
+  await f.advance(0, { render: true }); assert.ok(!f.has(copy.openMap));
+  data = snapshot('manager'); data.as_of = new Date(NOW + 120000).toISOString();
+  data.checkins[0].location.observed_at = data.as_of;
+  await f.press(copy.refresh); const oldAccountMap = f.props(copy.openMap).onPress;
+  await f.changeAccount(); await f.invoke(oldAccountMap);
+  assert.equal(f.urls.length, 1, 'an old account handler cannot send its coordinates to Maps');
+});
+
+test('Maps revalidates consent and refuses revoked, revised, replaced or unreadable check-ins', async () => {
+  for (const change of ['off', 'revision', 'shift', 'unavailable']) {
+    let reads = 0;
+    const updated = snapshot('manager');
+    if (change === 'off') {
+      updated.checkins[0].location_sharing = false;
+      updated.checkins[0].location_revision++;
+      updated.checkins[0].location = null;
+    }
+    if (change === 'revision') updated.checkins[0].location_revision++;
+    if (change === 'shift') updated.checkins[0].id = randomUUID();
+    const f = await mount({ read: async () => {
+      reads++;
+      if (reads === 1) return ready(snapshot('manager'));
+      return change === 'unavailable' ? { status: 'unavailable' } : ready(updated);
+    } });
+    try {
+      await f.press(copy.people); assert.ok(f.has(copy.openMap));
+      await f.press(copy.openMap);
+      assert.equal(reads, 2, 'a current server snapshot is required before Maps: ' + change);
+      assert.equal(f.urls.length, 0, 'the previous point must not be opened: ' + change);
+      if (change === 'off') assert.ok(f.text().includes(copy.locationOff));
+      if (change === 'unavailable') {
+        assert.ok(f.text().includes(copy.unavailable)); assert.ok(!f.text().includes('Fixture Fleet'));
+      }
+    } finally { await f.close(); }
+  }
+});
+
+test('Maps uses the freshly read point when the same check-in still has the same sharing consent', async t => {
+  let reads = 0;
+  const updated = snapshot('manager');
+  updated.checkins[0].location = { latitude: 0, longitude: 0, accuracy_m: 5, observed_at: stamp(0) };
+  const f = await mount({ read: async () => ready(++reads === 1 ? snapshot('manager') : updated) }); t.after(f.close);
+  await f.press(copy.people); await f.press(copy.openMap);
+  assert.equal(reads, 2);
+  assert.deepEqual(f.urls, ['https://maps.apple.com/?ll=0%2C0']);
+});
+
+test('an account change during Maps revalidation discards the old location response', async t => {
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  const other = snapshot('manager', { fleet: { id: OTHER_FLEET, company_name: 'Other account fleet' } });
+  const f = await mount({ read: async () => {
+    reads++;
+    if (reads === 1) return ready(snapshot('manager'));
+    if (reads === 2) return pending.promise;
+    return ready(other);
+  } }); t.after(f.close);
+  await f.press(copy.people); await f.press(copy.openMap); assert.equal(reads, 2);
+  assert.equal(f.urls.length, 0);
+  await f.changeAccount(); assert.equal(reads, 3);
+  assert.ok(f.text().includes('Other account fleet'));
+  await act(async () => { pending.resolve(ready(snapshot('manager'))); });
+  assert.equal(f.urls.length, 0);
+  assert.ok(f.text().includes('Other account fleet'));
+  assert.ok(!f.text().includes('Fixture Fleet'));
+});
+
+test('disabled operations, outages and a mismatched displayed fleet remain distinct and never render write controls', async t => {
+  let result = { status: 'disabled' };
+  const f = await mount({ expectedFleetId: FLEET, read: async () => result }); t.after(f.close);
+  assert.ok(f.text().includes(copy.disabled)); assert.ok(!f.text().includes(copy.unavailable));
+  result = { status: 'unavailable' }; await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.unavailable)); assert.ok(!f.has(copy.addTruck));
+  result = ready(snapshot('manager', { fleet: { id: OTHER_FLEET, company_name: 'Unexpected fleet' } }));
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.errors.fleetChanged)); assert.ok(!f.text().includes('Unexpected fleet'));
+  assert.ok(!f.has(copy.trucks));
+});

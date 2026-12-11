@@ -8,18 +8,23 @@ import { createCachedBooleanPreference } from '../lib/cachedBooleanPreference.ts
 import { createSessionSummaryOutbox } from '../lib/sessionSummaryOutbox.ts';
 import { pinnedSupabaseConfig, SUPABASE_ORIGIN } from '../lib/supabaseHost.ts';
 import { strings } from '../lib/strings.ts';
+import { FLEET_OPERATION_REJECTIONS, fleetOperationCommandFrom, fleetOperationReceiptFrom, fleetOperationsFrom } from '../lib/fleetOperationsModel.ts';
 
 const source = readFileSync(new URL('../lib/cloudSync.ts', import.meta.url), 'utf8')
   .replace(/^import[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
 const moduleCode = stripTypeScriptTypes(source) +
-  '\nObject.assign(api, { getManagedFleet, getFleetSummary, signInToCloud, signOutOfCloud });';
+  '\nObject.assign(api, { getManagedFleet, getFleetSummary, getFleetInvitations, createFleetInvitation, replaceFleetInvitation, revokeFleetInvitation, getFleetOperations, writeFleetOperation, createFleetOperationRequestId, getFleetAccountVersion, signInToCloud, signOutOfCloud });';
 const fleet = { id: 'fleet', company_name: 'Company', plan: 'trial' };
-function fixture({ signedIn = true, locked = false, trace = false, refreshStatus = 200 } = {}) {
+function fixture({ signedIn = true, locked = false, trace = false, refreshStatus = 200, expiresAt = 4e9 } = {}) {
   const calls = [], storage = [], keyWrites = [], timers = new Map(), api = {};
   const user = { id: 'owner', email: 'owner@example.com' };
-  const token = { access_token: 'first', refresh_token: 'refresh', user, expires_at: 4e9 };
-  const f = { calls, api, storage, keyWrites, timers, respond: () => Response.json({ fleet }) };
+  const token = { access_token: 'first', refresh_token: 'refresh', user, expires_at: expiresAt };
+  const f = { calls, api, storage, keyWrites, timers, respond: () => Response.json({ fleet }),
+    refreshRespond: () => Response.json({ ...token, access_token: 'second' }, { status: refreshStatus }),
+    passwordUser: { id: 'other', email: 'other@example.com' } };
   vm.runInNewContext(moduleCode, { api, AbortController, strings, SIMULATOR_TRACE: trace,
+    FLEET_OPERATION_REJECTIONS, fleetOperationCommandFrom, fleetOperationReceiptFrom, fleetOperationsFrom,
+    uuid: { v4: () => '12345678-1234-4123-8123-123456789abc' },
     createAsyncMutationQueue, createCachedBooleanPreference, createSessionSummaryOutbox, pinnedSupabaseConfig,
     SecureStore: { isAvailableAsync: async () => true, getItemAsync: async () => {
       if (locked) throw Error('locked');
@@ -30,8 +35,8 @@ function fixture({ signedIn = true, locked = false, trace = false, refreshStatus
     fetch: async (url, init) => {
       calls.push({ url, init });
       if (url.endsWith('/api/public-config')) return Response.json({ supabase: { configured: true, url: SUPABASE_ORIGIN, anonKey: 'public' } });
-      if (url.includes('grant_type=refresh_token')) return Response.json({ ...token, access_token: 'second' }, { status: refreshStatus });
-      if (url.includes('grant_type=password')) return Response.json({ ...token, access_token: 'other', user: { id: 'other', email: 'other@example.com' } });
+      if (url.includes('grant_type=refresh_token')) return f.refreshRespond();
+      if (url.includes('grant_type=password')) return Response.json({ ...token, access_token: 'other', user: f.passwordUser });
       if (url.endsWith('/api/profile') || url.includes('/logout?')) return Response.json({});
       return f.respond(url, init);
     },
@@ -114,4 +119,431 @@ test('session score sources keep only the three declared detector pipelines', as
     ['web_mediapipe_ear', 'ios_mlkit_eye_probability', 'android_mlkit_eye_probability', null, null, null, null]);
   for (const row of result.data.sessions) assert.deepEqual(Object.keys(row).sort(),
     ['alert_count', 'average_fatigue', 'detector_pipeline', 'driver_id', 'ended_at', 'id', 'max_fatigue', 'safety_score', 'started_at']);
+});
+
+const invitationId = '12345678-1234-4123-8123-123456789abc';
+const replacementId = 'abcdef12-1234-4123-8123-123456789abc';
+const invitation = { id: invitationId, email: 'driver@example.com', expires_at: '2026-12-17T12:00:00Z',
+  accepted_at: null, revoked_at: null, created_at: '2026-12-10T12:00:00Z' };
+const acceptPath = '/accept-invite.html#token=' + 'a'.repeat(43);
+const createdInvitation = { id: invitationId, email: invitation.email, expires_at: invitation.expires_at, accept_path: acceptPath };
+const invitationCalls = f => f.calls.filter(call => call.url.endsWith('/api/fleet-invitations'));
+const success = row => Response.json({ ok: true, invitation: row }, { status: 201 });
+
+test('fleet invitations expose reviewed fields and send only bearer authority with one exact action body', async () => {
+  const f = fixture();
+  f.respond = () => Response.json({ ok: true, fleet: { ...fleet, owner_user_id: 'private' },
+    invitations: [{ ...invitation, token_hash: 'private', accept_path: acceptPath, created_by: 'private' }], events: [{}] });
+  assert.deepEqual(structuredClone(await f.api.getFleetInvitations()), { status: 'owner', data: { fleet, invitations: [invitation] } });
+  f.respond = () => success({ ...createdInvitation, token_hash: 'private', owner_user_id: 'private' });
+  const expectedCreated = { status: 'owner', data: { id: invitationId, email: invitation.email,
+    expires_at: invitation.expires_at, url: 'https://www.occulert.com' + acceptPath } };
+  assert.deepEqual(structuredClone(await f.api.createFleetInvitation(' Driver@Example.com ', f.api.getFleetAccountVersion())), expectedCreated);
+  f.respond = () => success({ ...createdInvitation, id: replacementId });
+  assert.deepEqual(structuredClone(await f.api.replaceFleetInvitation(invitationId, f.api.getFleetAccountVersion())),
+    { status: 'owner', data: { ...expectedCreated.data, id: replacementId } });
+  const revoked = { ...invitation, revoked_at: '2026-12-10T12:10:00Z' };
+  f.respond = () => Response.json({ ok: true, invitation: { ...revoked, token_hash: 'private' } });
+  assert.deepEqual(structuredClone(await f.api.revokeFleetInvitation(invitationId, f.api.getFleetAccountVersion())), { status: 'owner', data: revoked });
+  assert.deepEqual(invitationCalls(f).map(({ init }) => [init.method, init.body && JSON.parse(init.body)]), [
+    ['GET', undefined], ['POST', { email: invitation.email }], ['POST', { replace_invitation_id: invitationId }], ['DELETE', { invitation_id: invitationId }],
+  ]);
+  for (const { init } of invitationCalls(f)) assert.deepEqual({ ...init.headers }, {
+    Accept: 'application/json', Authorization: 'Bearer first', ...(init.method === 'GET' ? {} : { 'Content-Type': 'application/json' }),
+  });
+  assert.equal(invitationCalls(f)[0].init.cache, 'no-store');
+  assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+});
+
+test('invalid invitation inputs do not issue requests or write storage', async () => {
+  const f = fixture();
+  for (const email of ['', 'missing-at.example.com', 'a@b', 'a b@example.com', 'a\0b@example.com', 'a\nb@example.com',
+    '\ud800@example.com', 'a'.repeat(240) + '@example.com', null, {}]) {
+    assert.equal((await f.api.createFleetInvitation(email, f.api.getFleetAccountVersion())).status, 'invalid_email');
+  }
+  for (const id of ['', 'not-uuid', invitationId + '?fleet=other', invitationId + '\n', null, {}]) {
+    for (const action of ['replaceFleetInvitation', 'revokeFleetInvitation']) {
+      assert.equal((await f.api[action](id, f.api.getFleetAccountVersion())).status, 'invalid_invitation');
+    }
+  }
+  assert.equal(f.calls.length, 0); assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+});
+
+test('invitation list rejects malformed, excessive or duplicated rows without retaining token fields', async () => {
+  const f = fixture();
+  for (const invitations of [null, {}, [null], [{ ...invitation, id: 'bad' }], [{ ...invitation, email: 'bad' }],
+    [{ ...invitation, expires_at: 'bad' }], [{ ...invitation, accepted_at: undefined }],
+    [invitation, invitation], Array.from({ length: 101 }, () => invitation)]) {
+    f.respond = () => Response.json({ ok: true, fleet, invitations });
+    assert.deepEqual(structuredClone(await f.api.getFleetInvitations()), { status: 'unavailable' });
+  }
+  f.respond = () => Response.json({ fleet, invitations: [invitation] });
+  assert.equal((await f.api.getFleetInvitations()).status, 'unavailable');
+  assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+});
+
+test('created invitation URLs are pinned to one exact path and recipient before they can be shared', async () => {
+  for (const path of ['https://other.example/' + acceptPath, '//other.example' + acceptPath, acceptPath + '\n',
+    '/accept-invite.html?token=' + 'a'.repeat(43), acceptPath + '&extra=yes', acceptPath + 'a', acceptPath.slice(0, -1),
+    '/accept-invite.html#token=' + 'a'.repeat(42) + '/', '/accept-invite.html#token=' + '%61'.repeat(43)]) {
+    const f = fixture(); f.respond = () => success({ ...createdInvitation, accept_path: path });
+    assert.deepEqual(structuredClone(await f.api.createFleetInvitation(invitation.email, f.api.getFleetAccountVersion())), { status: 'uncertain' });
+    assert.equal(invitationCalls(f).length, 1); assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+  for (const row of [{ ...createdInvitation, email: 'other@example.com' }, { ...createdInvitation, expires_at: 'invalid' },
+    { ...createdInvitation, id: 'invalid' }, { ...createdInvitation, accept_path: null }]) {
+    const f = fixture(); f.respond = () => success(row);
+    assert.equal((await f.api.createFleetInvitation(invitation.email, f.api.getFleetAccountVersion())).status, 'uncertain');
+  }
+  const f = fixture(); f.respond = () => success(createdInvitation);
+  assert.equal((await f.api.replaceFleetInvitation(invitationId, f.api.getFleetAccountVersion())).status, 'uncertain');
+});
+
+test('invitation failures are typed and a dispatched 401 is never automatically refreshed or retried', async () => {
+  for (const [httpStatus, error, status] of [
+    [401, 'unauthorized', 'expired'], [403, 'fleet_not_found', 'not_owner'], [403, 'email_not_verified', 'email_unverified'],
+    [400, 'invalid_email', 'invalid_email'], [400, 'invalid_invitation_id', 'invalid_invitation'],
+    [400, 'invalid_invitation', 'invalid_invitation'], [400, 'cannot_invite_self', 'cannot_invite_self'],
+    [409, 'active_invitation_exists', 'active_invitation_exists'], [404, 'invitation_not_found', 'invitation_not_found'],
+    [429, 'resend_too_soon', 'too_soon'], [429, 'too_many_pending_invitations', 'rate_limited'],
+    [429, 'invitation_rate_limited', 'rate_limited'], [500, 'invalid_email', 'uncertain'], [403, 'other', 'uncertain'],
+  ]) {
+    const f = fixture(); f.respond = () => Response.json({ ok: false, error, private: 'not retained' }, { status: httpStatus });
+    for (const [method, input] of [['createFleetInvitation', invitation.email], ['replaceFleetInvitation', invitationId], ['revokeFleetInvitation', invitationId]]) {
+      const count = invitationCalls(f).length;
+      assert.deepEqual(structuredClone(await f.api[method](input, f.api.getFleetAccountVersion())), { status });
+      assert.equal(invitationCalls(f).length, count + 1);
+    }
+    assert.equal(f.calls.filter(call => call.url.includes('grant_type=refresh_token')).length, 0);
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('invitation read failures distinguish email verification and preserve saved-login consent', async () => {
+  for (const [httpStatus, error, status] of [[403, 'email_not_verified', 'email_unverified'],
+    [403, 'fleet_not_found', 'not_owner'], [503, 'offline', 'unavailable'], [401, 'unauthorized', 'expired']]) {
+    const f = fixture(); f.respond = () => Response.json({ error }, { status: httpStatus });
+    assert.equal((await f.api.getFleetInvitations()).status, status);
+    assert.equal(invitationCalls(f).length, httpStatus === 401 ? 2 : 1);
+    assert.deepEqual(f.storage, []);
+    assert.ok(f.keyWrites.every(([key]) => key === 'occulert.cloud.auth.v1'));
+  }
+});
+
+test('signed-out, unreadable, simulator and stale-account invitation actions send no writes', async () => {
+  for (const [options, status] of [[{ signedIn: false }, 'signed_out'], [{ locked: true }, 'unavailable'], [{ trace: true }, 'unavailable']]) {
+    const f = fixture(options);
+    assert.equal((await f.api.getFleetInvitations()).status, status);
+    for (const [method, input] of [['createFleetInvitation', invitation.email], ['replaceFleetInvitation', invitationId], ['revokeFleetInvitation', invitationId]]) {
+      assert.equal((await f.api[method](input, f.api.getFleetAccountVersion())).status, status);
+    }
+    assert.equal(invitationCalls(f).length, 0); assert.deepEqual(f.storage, []);
+  }
+  const f = fixture(); const before = f.api.getFleetAccountVersion();
+  assert.equal((await f.api.signInToCloud('other@example.com', 'fixture')).ok, true);
+  for (const stale of [before, NaN, undefined, -1]) {
+    assert.equal((await f.api.createFleetInvitation(invitation.email, stale)).status, 'account_changed');
+  }
+  assert.equal(invitationCalls(f).length, 0);
+});
+
+test('account replacement or logout during pre-dispatch refresh prevents invitation writes', async () => {
+  for (const action of ['switch', 'same-account', 'logout']) {
+    const f = fixture({ expiresAt: 1 }); const started = Promise.withResolvers(), refreshed = Promise.withResolvers();
+    f.refreshRespond = () => { started.resolve(); return refreshed.promise; };
+    f.respond = () => success(createdInvitation);
+    const result = f.api.createFleetInvitation(invitation.email, f.api.getFleetAccountVersion());
+    await started.promise;
+    if (action === 'logout') await f.api.signOutOfCloud();
+    else {
+      if (action === 'same-account') f.passwordUser = { id: 'owner', email: 'owner@example.com' };
+      assert.equal((await f.api.signInToCloud(f.passwordUser.email, 'fixture')).ok, true);
+    }
+    refreshed.resolve(Response.json({ access_token: 'old-refresh', refresh_token: 'old-refresh-token',
+      user: { id: 'owner', email: 'owner@example.com' }, expires_in: 3600 }));
+    assert.deepEqual(structuredClone(await result), { status: 'account_changed' });
+    assert.equal(invitationCalls(f).length, 0);
+  }
+});
+
+test('same-account token refresh permits one invitation write without changing sharing or fleet epoch', async () => {
+  const f = fixture({ expiresAt: 1 }); f.respond = () => success(createdInvitation);
+  const version = f.api.getFleetAccountVersion();
+  assert.equal((await f.api.createFleetInvitation(invitation.email, version)).status, 'owner');
+  assert.equal(f.api.getFleetAccountVersion(), version);
+  assert.equal(invitationCalls(f).length, 1);
+  assert.equal(invitationCalls(f)[0].init.headers.Authorization, 'Bearer second');
+  assert.equal(f.calls.filter(call => call.url.includes('grant_type=refresh_token')).length, 1);
+  assert.deepEqual(f.storage, []);
+  assert.equal(f.keyWrites.length, 1);
+  assert.equal(f.keyWrites[0][0], 'occulert.cloud.auth.v1');
+  for (const refreshStatus of [401, 503]) {
+    const unavailable = fixture({ expiresAt: 1, refreshStatus });
+    assert.equal((await unavailable.api.createFleetInvitation(invitation.email, unavailable.api.getFleetAccountVersion())).status,
+      refreshStatus === 401 ? 'expired' : 'unavailable');
+    assert.equal(invitationCalls(unavailable).length, 0); assert.deepEqual(unavailable.storage, []); assert.deepEqual(unavailable.keyWrites, []);
+  }
+});
+
+test('an invitation response from a replaced account is discarded for every operation', async () => {
+  for (const method of ['getFleetInvitations', 'createFleetInvitation', 'replaceFleetInvitation', 'revokeFleetInvitation']) {
+    for (const action of ['switch', 'logout']) {
+      const f = fixture(); const started = Promise.withResolvers(), response = Promise.withResolvers();
+      f.respond = () => { started.resolve(); return response.promise; };
+      const input = method === 'createFleetInvitation' ? invitation.email : invitationId;
+      const result = f.api[method](input, f.api.getFleetAccountVersion());
+      await started.promise;
+      if (action === 'switch') assert.equal((await f.api.signInToCloud('other@example.com', 'fixture')).ok, true);
+      else await f.api.signOutOfCloud();
+      response.resolve(method === 'getFleetInvitations' ? Response.json({ ok: true, fleet, invitations: [invitation] })
+        : method === 'revokeFleetInvitation' ? Response.json({ ok: true, invitation: { ...invitation, revoked_at: '2026-12-10T12:10:00Z' } })
+          : success(createdInvitation));
+      assert.deepEqual(structuredClone(await result), { status: 'account_changed' });
+      assert.equal(invitationCalls(f).length, 1);
+    }
+  }
+});
+
+test('transport failures and malformed receipts after dispatch remain uncertain and are never replayed', async () => {
+  for (const mode of ['network', 'timeout', 'server', 'malformed', 'bad-success', 'bad-revoke']) {
+    const f = fixture(); const started = Promise.withResolvers(), response = Promise.withResolvers();
+    f.respond = () => {
+      started.resolve();
+      if (mode === 'network') throw Error('offline');
+      if (mode === 'timeout') return response.promise;
+      if (mode === 'server') return Response.json({ error: 'supabase_error' }, { status: 503 });
+      if (mode === 'malformed') return new Response('not-json', { status: 201 });
+      if (mode === 'bad-success') return Response.json({ ok: false, invitation: createdInvitation }, { status: 201 });
+      return Response.json({ ok: true, invitation });
+    };
+    const result = mode === 'bad-revoke' ? f.api.revokeFleetInvitation(invitationId, f.api.getFleetAccountVersion())
+      : f.api.createFleetInvitation(invitation.email, f.api.getFleetAccountVersion());
+    await started.promise;
+    if (mode === 'timeout') {
+      for (const { delay, fn } of f.timers.values()) { assert.equal(delay, 8000); fn(); }
+    }
+    assert.deepEqual(structuredClone(await result), { status: 'uncertain' });
+    response.resolve(success(createdInvitation));
+    assert.equal(invitationCalls(f).length, 1); assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+const operationIds = {
+  fleet: '00000001-1234-4123-8123-123456789abc', driver: '00000002-1234-4123-8123-123456789abc',
+  truck: '00000003-1234-4123-8123-123456789abc', checkin: '00000004-1234-4123-8123-123456789abc',
+  trip: '00000005-1234-4123-8123-123456789abc', fuel: '00000006-1234-4123-8123-123456789abc',
+  request: '00000007-1234-4123-8123-123456789abc', other: '00000008-1234-4123-8123-123456789abc',
+};
+const operationTime = '2026-12-11T05:00:00Z';
+function operationsSnapshot(mode = 'manager') {
+  return {
+    version: 1, as_of: operationTime, fleet: { id: operationIds.fleet, company_name: 'Synthetic fleet' },
+    viewer: { role: mode, driver_id: mode === 'driver' ? operationIds.driver : null },
+    trucks: [{ id: operationIds.truck, unit_number: 'Unit 1', description: '', active: true, created_at: operationTime }],
+    drivers: [{ id: operationIds.driver, name: 'Synthetic driver', active: true }],
+    checkins: [{ id: operationIds.checkin, driver_id: operationIds.driver, checked_in_at: operationTime,
+      availability: 'available', location_sharing: true, location_revision: 0,
+      location: { latitude: 37, longitude: -122, accuracy_m: 5, observed_at: operationTime } }],
+    active_trips: [{ id: operationIds.trip, truck_id: operationIds.truck, driver_id: operationIds.driver, driver_name: 'Synthetic driver',
+      origin: 'Depot', destination: 'Warehouse', started_at: operationTime, ended_at: null, status: 'active',
+      odometer_start: 0, odometer_end: null, start_notes: '', end_notes: '' }],
+    recent_trips: [],
+    fuel_entries: [{ id: operationIds.fuel, truck_id: operationIds.truck, trip_id: operationIds.trip,
+      driver_id: operationIds.driver, recorded_at: operationTime, quantity: null, unit: 'gallons', total_cost: null,
+      currency: 'USD', odometer: 0, notes: 'Fuel added' }],
+    limits: { recent_trips: 100, fuel_entries: 100 },
+  };
+}
+const operationCalls = f => f.calls.filter(call => call.url.includes('/api/fleet-operations'));
+const operationCommand = (action = 'check_in', fields = {}) => ({
+  mode: action === 'register_truck' ? 'manager' : 'driver', action, request_id: operationIds.request,
+  expected_fleet_id: operationIds.fleet,
+  ...(!['register_truck', 'check_in'].includes(action) ? { checkin_id: operationIds.checkin } : {}),
+  ...(['set_location_sharing', 'update_location'].includes(action) ? { location_revision: 0 } : {}),
+  ...(action === 'check_in' ? { location_sharing: false } : {}), ...fields,
+});
+const operationSuccess = (command, extra = {}) => Response.json({ ok: true, result: {
+  request_id: command.request_id, action: command.action, entity_id: operationIds.checkin, replayed: false, ...extra,
+} });
+
+test('manager and driver operation reads carry explicit mode and project only reviewed ephemeral fields', async () => {
+  for (const mode of ['manager', 'driver']) {
+    const f = fixture(), expected = operationsSnapshot(mode), payload = structuredClone(expected);
+    payload.private = 'not retained';
+    payload.fleet.owner_user_id = 'not retained';
+    payload.drivers[0].phone = 'not retained';
+    payload.active_trips[0].coordinates = [1, 2];
+    payload.fuel_entries[0].media = 'not retained';
+    payload.checkins[0].location.raw_motion = 'not retained';
+    f.respond = () => Response.json({ ok: true, operations: payload });
+    assert.deepEqual(structuredClone(await f.api.getFleetOperations(mode)), { status: 'ready', data: expected });
+    const [{ url, init }] = operationCalls(f);
+    assert.equal(url, 'https://www.occulert.com/api/fleet-operations?mode=' + mode);
+    assert.equal(init.method, 'GET'); assert.equal(init.cache, 'no-store'); assert.equal(init.body, undefined);
+    assert.deepEqual({ ...init.headers }, { Accept: 'application/json', Authorization: 'Bearer first' });
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('operation snapshots redact opted-out or stale points and reject wrong-context, malformed or excessive records', async () => {
+  for (const edit of [
+    row => { row.checkins[0].location_sharing = false; },
+    row => { row.checkins[0].location.observed_at = '2026-12-11T04:44:59Z'; },
+    row => { row.checkins[0].location.observed_at = '2026-12-11T05:01:01Z'; },
+  ]) {
+    const f = fixture(), row = operationsSnapshot(); edit(row);
+    f.respond = () => Response.json({ ok: true, operations: row });
+    const result = await f.api.getFleetOperations('manager');
+    assert.equal(result.status, 'ready'); assert.equal(result.data.checkins[0].location, null);
+    assert.deepEqual(f.storage, []);
+  }
+  for (const edit of [
+    row => { row.viewer.role = 'manager'; }, row => { row.viewer.driver_id = operationIds.other; },
+    row => { row.drivers[0].id = operationIds.other; }, row => { row.checkins[0].driver_id = operationIds.other; },
+    row => { row.fuel_entries[0].driver_id = operationIds.other; }, row => { row.checkins[0].location.latitude = 91; },
+    row => { row.checkins[0].location.accuracy_m = 10001; }, row => { row.checkins[0].location.observed_at = 'today'; },
+    row => { row.checkins[0].location_revision = -1; }, row => { row.checkins[0].location_revision = undefined; },
+    row => { row.checkins[0].location_revision = 2_147_483_648; },
+    row => { row.trucks.push(row.trucks[0]); }, row => { row.drivers = Array.from({ length: 201 }, () => row.drivers[0]); },
+    row => { row.recent_trips = Array.from({ length: 101 }, () => row.active_trips[0]); },
+    row => { row.limits.fuel_entries = 101; }, row => { row.active_trips[0].ended_at = operationTime; },
+    row => { row.active_trips[0].truck_id = operationIds.other; }, row => { row.fuel_entries[0].quantity = 0; },
+  ]) {
+    const f = fixture(), row = operationsSnapshot('driver'); edit(row);
+    f.respond = () => Response.json({ ok: true, operations: row });
+    assert.deepEqual(structuredClone(await f.api.getFleetOperations('driver')), { status: 'unavailable' });
+  }
+});
+
+test('every operation sends one exact action with a stable request UUID and scope preconditions', async () => {
+  const commands = [
+    operationCommand('register_truck', { unit_number: 'Unit 2', description: 'Box truck' }),
+    operationCommand('check_in'), operationCommand('check_out'),
+    operationCommand('set_availability', { availability: 'break' }), operationCommand('set_location_sharing', { enabled: false }),
+    operationCommand('update_location', { latitude: 37, longitude: -122, accuracy_m: 5, observed_at: operationTime }),
+    operationCommand('start_trip', { truck_id: operationIds.truck, origin: 'Depot', destination: 'Warehouse', odometer_start: 0, notes: '' }),
+    operationCommand('end_trip', { trip_id: operationIds.trip, odometer_end: 12, notes: 'Returned' }),
+    operationCommand('add_fuel', { truck_id: operationIds.truck, notes: 'Fuel added' }),
+    operationCommand('add_fuel', { truck_id: operationIds.truck, trip_id: null, quantity: null, unit: 'liters', total_cost: 0, odometer: null, notes: '' }),
+  ];
+  for (const command of commands) {
+    const f = fixture(); f.respond = () => operationSuccess(command, { private: 'not retained' });
+    assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())), {
+      status: 'ready', data: { request_id: command.request_id, action: command.action, entity_id: operationIds.checkin, replayed: false },
+    });
+    const [{ url, init }] = operationCalls(f);
+    assert.equal(url, 'https://www.occulert.com/api/fleet-operations');
+    assert.equal(init.method, 'POST'); assert.deepEqual(JSON.parse(init.body), command);
+    assert.deepEqual({ ...init.headers }, { Accept: 'application/json', Authorization: 'Bearer first', 'Content-Type': 'application/json' });
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('invalid operation authority fields, scope fences and action data are rejected before dispatch', async () => {
+  const invalid = [
+    { ...operationCommand(), owner_id: operationIds.driver }, { ...operationCommand(), fleet_id: operationIds.fleet },
+    { ...operationCommand(), latitude: 37 }, { ...operationCommand(), request_id: 'bad' },
+    { ...operationCommand(), expected_fleet_id: undefined }, { ...operationCommand(), expected_fleet_id: 'bad' },
+    { ...operationCommand(), location_sharing: 'yes' }, { ...operationCommand(), mode: 'manager' },
+    operationCommand('register_truck', { unit_number: '' }), operationCommand('register_truck', { unit_number: 'a'.repeat(41) }),
+    operationCommand('set_availability', { availability: 'on_trip' }),
+    { ...operationCommand('check_out'), checkin_id: undefined },
+    operationCommand('set_location_sharing', { enabled: false, location_revision: undefined }),
+    operationCommand('set_location_sharing', { enabled: false, location_revision: 0.5 }),
+    operationCommand('set_location_sharing', { enabled: false, location_revision: 2_147_483_648 }),
+    operationCommand('update_location', { latitude: 91, longitude: 0, accuracy_m: 5, observed_at: operationTime }),
+    operationCommand('update_location', { latitude: 0, longitude: 0, accuracy_m: null, observed_at: operationTime }),
+    operationCommand('start_trip', { truck_id: operationIds.truck, origin: 'Depot', destination: ' ', notes: '' }),
+    operationCommand('end_trip', { trip_id: operationIds.trip, odometer_end: -1 }),
+    operationCommand('add_fuel', { truck_id: operationIds.truck, quantity: 0 }),
+    operationCommand('add_fuel', { truck_id: operationIds.truck, quantity: 1, unit: 'unknown' }),
+  ];
+  const f = fixture();
+  for (const command of invalid) assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())),
+    { status: 'rejected', reason: 'invalid_request' });
+  assert.deepEqual(structuredClone(await f.api.getFleetOperations('manager&fleet=other')), { status: 'rejected', reason: 'invalid_mode' });
+  assert.equal(f.calls.length, 0); assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+});
+
+test('operations report disabled, account and business errors without retrying a dispatched mutation', async () => {
+  for (const [httpStatus, error, expected] of [
+    [501, 'operations_disabled', { status: 'disabled' }], [501, 'backend_not_configured', { status: 'unavailable' }],
+    [401, 'unauthorized', { status: 'expired' }], [403, 'email_not_verified', { status: 'email_unverified' }],
+    [403, 'fleet_not_found', { status: 'not_owner' }], [403, 'driver_not_in_active_fleet', { status: 'not_in_fleet' }],
+    [409, 'fleet_changed', { status: 'rejected', reason: 'fleet_changed' }],
+    [409, 'checkin_changed', { status: 'rejected', reason: 'checkin_changed' }],
+    [409, 'location_changed', { status: 'rejected', reason: 'location_changed' }],
+    [409, 'request_conflict', { status: 'rejected', reason: 'request_conflict' }],
+    [403, 'location_sharing_off', { status: 'rejected', reason: 'location_sharing_off' }],
+    [409, 'stale_location', { status: 'rejected', reason: 'stale_location' }],
+    [429, 'operations_rate_limited', { status: 'rejected', reason: 'operations_rate_limited' }],
+    [503, 'operations_not_ready', { status: 'rejected', reason: 'operations_not_ready' }],
+    [503, 'fleet_too_large', { status: 'rejected', reason: 'fleet_too_large' }],
+  ]) {
+    const f = fixture(); f.respond = () => Response.json({ ok: false, error, message: 'not retained' }, { status: httpStatus });
+    assert.deepEqual(structuredClone(await f.api.writeFleetOperation(operationCommand(), f.api.getFleetAccountVersion())), expected);
+    assert.equal(operationCalls(f).length, 1);
+    assert.equal(f.calls.filter(call => call.url.includes('grant_type=refresh_token')).length, 0);
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+    assert.deepEqual(structuredClone(await f.api.getFleetOperations('driver')), expected);
+  }
+});
+
+test('operation receipts match the exact action/request and retain explicit replay evidence', async () => {
+  for (const change of [{ request_id: operationIds.other }, { action: 'check_out' }, { entity_id: null }, { entity_id: 'bad' }, { replayed: 'yes' }]) {
+    const f = fixture(), command = operationCommand();
+    f.respond = () => operationSuccess(command, change);
+    assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())), { status: 'uncertain' });
+    assert.equal(operationCalls(f).length, 1);
+  }
+  const f = fixture(), command = operationCommand();
+  f.respond = () => operationSuccess(command, { replayed: true });
+  assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())), {
+    status: 'ready', data: { request_id: command.request_id, action: command.action, entity_id: operationIds.checkin, replayed: true },
+  });
+  assert.equal(operationCalls(f).length, 1); assert.deepEqual(f.storage, []);
+  assert.equal(f.api.createFleetOperationRequestId(), invitationId);
+});
+
+test('operation transport loss preserves uncertainty and never creates or resends a new request UUID', async () => {
+  for (const mode of ['network', 'timeout', 'server', 'malformed']) {
+    const f = fixture(), command = operationCommand(), started = Promise.withResolvers(), pending = Promise.withResolvers();
+    f.respond = () => {
+      started.resolve();
+      if (mode === 'network') throw Error('offline');
+      if (mode === 'timeout') return pending.promise;
+      if (mode === 'server') return Response.json({ error: 'operations_unavailable' }, { status: 503 });
+      return new Response('not-json');
+    };
+    const result = f.api.writeFleetOperation(command, f.api.getFleetAccountVersion());
+    await started.promise;
+    if (mode === 'timeout') for (const { fn } of f.timers.values()) fn();
+    assert.deepEqual(structuredClone(await result), { status: 'uncertain' });
+    pending.resolve(operationSuccess(command));
+    assert.equal(operationCalls(f).length, 1);
+    assert.equal(JSON.parse(operationCalls(f)[0].init.body).request_id, operationIds.request);
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('operation writes are fenced across refresh/account replacement and discard late read or write results', async () => {
+  const f = fixture({ expiresAt: 1 }), refreshing = Promise.withResolvers(), refresh = Promise.withResolvers();
+  f.refreshRespond = () => { refreshing.resolve(); return refresh.promise; };
+  const write = f.api.writeFleetOperation(operationCommand(), f.api.getFleetAccountVersion());
+  await refreshing.promise;
+  assert.equal((await f.api.signInToCloud('other@example.com', 'fixture')).ok, true);
+  refresh.resolve(Response.json({ access_token: 'old-refresh', refresh_token: 'old-refresh-token',
+    user: { id: 'owner', email: 'owner@example.com' }, expires_in: 3600 }));
+  assert.deepEqual(structuredClone(await write), { status: 'account_changed' });
+  assert.equal(operationCalls(f).length, 0);
+  for (const read of [true, false]) {
+    const current = fixture(), start = Promise.withResolvers(), response = Promise.withResolvers();
+    current.respond = () => { start.resolve(); return response.promise; };
+    const result = read ? current.api.getFleetOperations('manager')
+      : current.api.writeFleetOperation(operationCommand(), current.api.getFleetAccountVersion());
+    await start.promise;
+    await current.api.signOutOfCloud();
+    response.resolve(read ? Response.json({ ok: true, operations: operationsSnapshot() }) : operationSuccess(operationCommand()));
+    assert.deepEqual(structuredClone(await result), { status: 'account_changed' });
+  }
 });

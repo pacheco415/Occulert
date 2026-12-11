@@ -232,6 +232,8 @@ export default function HomeScreen() {
         <View style={styles.quickLinks}>
           <QuickLink icon="time-outline" label={copy.historyLink.label} detail={copy.historyLink.detail} href="/history" />
           <QuickLink icon="options-outline" label={copy.settingsLink.label} detail={copy.settingsLink.detail} href="/settings" />
+          <QuickLink icon="briefcase-outline" label={strings.operations.driverTitle}
+            detail={strings.operations.homeDetail} hint={strings.operations.openHint} href="/fleet-work" />
           {fleet?.status === 'owner' && <QuickLink icon="people-outline" label={strings.fleet.title}
             detail={fleet.data.company_name} hint={strings.fleet.openHint} href="/fleet" />}
         </View>

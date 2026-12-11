@@ -5,6 +5,8 @@ import { colors } from '../constants/theme';
 import { getFleetSummary, type FleetDetectorPipeline, type FleetSummary } from '../lib/cloudSync';
 import { formatString, strings } from '../lib/strings';
 import { useFleetRead } from '../hooks/useFleetRead';
+import { FleetInvitations } from '../components/FleetInvitations';
+import { FleetOperationsPanel } from '../components/FleetOperationsPanel';
 
 const copy = strings.fleet;
 const dashboard = 'https://www.occulert.com/fleet-dashboard.html';
@@ -62,6 +64,8 @@ function Summary({ data }: { data: FleetSummary }) {
   return <>
     <Text accessibilityRole="header" style={styles.title}>{data.fleet.company_name}</Text>
     <Metric label={copy.plan} value={planLabel(data.fleet.plan)} />
+    <FleetOperationsPanel mode="manager" expectedFleetId={data.fleet.id} />
+    <Text accessibilityRole="header" style={styles.heading}>{strings.operations.safety}</Text>
     <View style={styles.card}>
       <Metric label={copy.active} value={data.drivers.filter(driver => driver.active).length} />
       <Metric label={copy.sessions} value={sessions.length} />
@@ -70,10 +74,19 @@ function Summary({ data }: { data: FleetSummary }) {
     </View>
     <Text style={styles.detail}>{copy.limits}</Text>
     {!!sourceNote && <Text style={styles.detail}>{sourceNote}</Text>}
+    <Text accessibilityRole="header" style={styles.heading}>{copy.drivers}</Text>
+    {!data.drivers.length && <Text style={styles.detail}>{copy.rosterEmpty}</Text>}
+    {data.drivers.map(driver => <View key={driver.id} style={styles.card}>
+      <Text accessibilityRole="header" style={styles.heading}>{driver.name || copy.unknown}</Text>
+      <Text style={styles.detail}>{driver.active ? copy.rosterActive : copy.rosterInactive}</Text>
+      <Metric label={copy.vehicle} value={driver.vehicle_id} />
+    </View>)}
+    <FleetInvitations fleet={data.fleet} />
     <Action label={copy.web} hint={copy.browser} onPress={() => { void openPage(dashboard); }} />
     <Text style={styles.detail}>{copy.browser}</Text>
     <Text accessibilityRole="header" style={styles.heading}>{copy.recent}</Text>
-    {!sessions.length && <Text style={styles.detail}>{copy.empty}</Text>}
+    {!sessions.length && <><Text style={styles.detail}>{copy.empty}</Text>
+      <Text style={styles.detail}>{copy.emptyGuidance}</Text></>}
     {sessions.map(row => {
       const start = timestamp(row.started_at);
       const duration = durationLabel(start, timestamp(row.ended_at));
@@ -93,6 +106,7 @@ export default function FleetScreen() {
   const router = useRouter();
   const { result, refresh, refreshing } = useFleetRead(getFleetSummary);
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}
+    keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.cyan} />}>
     <Text accessibilityRole="header" style={styles.heading}>{copy.title}</Text>
     {!result && <ActivityIndicator accessibilityLabel={copy.loading} color={colors.cyan} />}

@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import vm from 'node:vm';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+
+const require = createRequire(import.meta.url);
+const { parseOperation, projectSnapshot } = require('../api/_lib/fleet-operations');
+const OWNER = '11111111-1111-4111-8111-111111111111', OTHER_OWNER = '22222222-2222-4222-8222-222222222222';
+const USER = '33333333-3333-4333-8333-333333333333', PEER = '44444444-4444-4444-8444-444444444444', INACTIVE = '55555555-5555-4555-8555-555555555555';
+const FLEET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OTHER_FLEET = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const DRIVER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', PEER_DRIVER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const OWNER_DRIVER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', INACTIVE_DRIVER = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const migration = readFileSync(new URL('../supabase/migrations/20261211050208_fleet_operations.sql', import.meta.url), 'utf8');
+const tables = ['trucks', 'checkins', 'trips', 'fuel', 'requests'].map(suffix => 'fleet_operation_' + suffix);
+
+async function fixture() {
+  const db = new PGlite();
+  await db.exec(`create schema auth; create role anon; create role authenticated; create role service_role bypassrls;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;`);
+  const schema = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists "pgcrypto";', '');
+  await db.exec(schema);
+  await db.exec(migration);
+  await db.exec(`grant usage on schema public,auth to anon,authenticated,service_role;
+    grant select,insert,update,delete on fleets,drivers to service_role;
+    insert into auth.users values ('${OWNER}'),('${OTHER_OWNER}'),('${USER}'),('${PEER}'),('${INACTIVE}');
+    insert into fleets(id,owner_user_id,company_name) values ('${FLEET}','${OWNER}','Fixture Alpha'),('${OTHER_FLEET}','${OTHER_OWNER}','Fixture Beta');
+    insert into drivers(id,fleet_id,user_id,name,active) values
+      ('${DRIVER}','${FLEET}','${USER}','Driver One',true),('${PEER_DRIVER}','${FLEET}','${PEER}','Driver Two',true),
+      ('${OWNER_DRIVER}','${OTHER_FLEET}','${OWNER}','Manager driving elsewhere',true),('${INACTIVE_DRIVER}','${FLEET}','${INACTIVE}','Inactive',false);
+    set role service_role;`);
+  const run = async (actor, mode, action, data = {}, id = randomUUID(), expectedFleet = mode === 'driver' && actor === OWNER ? OTHER_FLEET : actor === OTHER_OWNER ? OTHER_FLEET : FLEET) =>
+    (await db.query('select public.fleet_operations_mutate($1::uuid,$2::text,$3::uuid,$4::text,$5::jsonb) as value',
+      [actor, mode, id, action, JSON.stringify({ expected_fleet_id: expectedFleet, ...data })])).rows[0].value;
+  const read = async (actor = OWNER, mode = 'manager') => {
+    const value = (await db.query('select public.fleet_operations_snapshot($1::uuid,$2::text) as value', [actor, mode])).rows[0].value;
+    assert.deepEqual(projectSnapshot(value, mode), value);
+    return value;
+  };
+  return { db, run, read };
+}
+
+test('operations RPCs enforce roles, resolve manager and driver context separately, and keep direct clients out', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const managed = await f.read(), driven = await f.read(OWNER, 'driver');
+  assert.equal(managed.fleet.id, FLEET); assert.equal(managed.viewer.role, 'manager'); assert.equal(managed.viewer.driver_id, null);
+  assert.equal(driven.fleet.id, OTHER_FLEET); assert.equal(driven.viewer.driver_id, OWNER_DRIVER);
+  assert.deepEqual(driven.drivers.map(d => d.id), [OWNER_DRIVER]);
+  await assert.rejects(f.read(USER, 'manager'), /fleet_not_found/);
+  await assert.rejects(f.read(INACTIVE, 'driver'), /driver_not_in_active_fleet/);
+  await assert.rejects(f.run(USER, 'driver', 'register_truck', { unit_number: 'BAD' }), /manager_required/);
+  await assert.rejects(f.run(OWNER, 'manager', 'check_in', { location_sharing: false }), /driver_required/);
+  await assert.rejects(f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Wrong context' }, randomUUID(), OTHER_FLEET), /fleet_changed/);
+  await assert.rejects(f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Injected', owner_id: OWNER }), /invalid_request/);
+  assert.equal((await f.read()).trucks.length, 0);
+  await f.db.exec('reset role');
+  for (const role of ['anon', 'authenticated']) {
+    for (const table of tables) {
+      const p = (await f.db.query('select has_table_privilege($1,$2,\'SELECT\') as allowed', [role, table])).rows[0];
+      assert.equal(p.allowed, false, role + ' ' + table);
+    }
+    await f.db.exec(`set role ${role}`);
+    await assert.rejects(f.read(), /permission denied/);
+    await assert.rejects(f.run(USER, 'driver', 'check_in', { location_sharing: false }), /permission denied/);
+    await f.db.exec('reset role');
+  }
+  await f.db.exec('grant select on fleet_operation_trucks to authenticated; set role authenticated');
+  assert.deepEqual((await f.db.query('select * from fleet_operation_trucks')).rows, []);
+  await f.db.exec('reset role');
+  const functions = (await f.db.query("select prosecdef,proconfig from pg_proc where proname like 'fleet_operations_%'")).rows;
+  assert.equal(functions.length, 7);
+  assert.ok(functions.every(row => row.prosecdef === false && row.proconfig.includes('search_path=public, pg_temp')));
+});
+
+test('check-ins preserve explicit consent, reject stale shift IDs and keep replayed requests from changing a new shift', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const request = randomUUID();
+  const first = await f.run(USER, 'driver', 'check_in', { location_sharing: false }, request);
+  const replay = await f.run(USER, 'driver', 'check_in', { location_sharing: false }, request);
+  assert.equal(replay.replayed, true); assert.equal(replay.entity_id, first.entity_id);
+  const shift = first.entity_id;
+  assert.equal((await f.read(USER, 'driver')).checkins[0].location_sharing, false);
+  await assert.rejects(f.run(USER, 'driver', 'check_in', { location_sharing: true }, request), /request_conflict/);
+  await assert.rejects(f.run(USER, 'driver', 'check_in', { location_sharing: false }), /already_checked_in/);
+  await assert.rejects(f.run(USER, 'driver', 'set_availability', { checkin_id: randomUUID(), availability: 'break' }), /checkin_changed/);
+  await f.run(USER, 'driver', 'check_out', { checkin_id: shift });
+  const next = await f.run(USER, 'driver', 'check_in', { location_sharing: false });
+  await assert.rejects(f.run(USER, 'driver', 'check_out', { checkin_id: shift }), /checkin_changed/);
+  assert.equal((await f.read(USER, 'driver')).checkins[0].id, next.entity_id);
+  // Repeating a successful old request acknowledges it without reopening its shift.
+  assert.equal((await f.run(USER, 'driver', 'check_in', { location_sharing: false }, request)).entity_id, shift);
+  assert.equal((await f.read(USER, 'driver')).checkins[0].id, next.entity_id);
+});
+
+test('only the owner and reporting driver see the latest explicitly shared point; stale points are erased', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const { entity_id: shift } = await f.run(USER, 'driver', 'check_in', { location_sharing: false });
+  await f.run(PEER, 'driver', 'check_in', { location_sharing: false });
+  const point = { checkin_id: shift, location_revision: 0, latitude: 37.77, longitude: -122.42, accuracy_m: 12, observed_at: new Date().toISOString() };
+  await assert.rejects(f.run(USER, 'driver', 'update_location', point), /location_sharing_off/);
+  await f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 0, enabled: true });
+  point.location_revision = 1;
+  const pointRequest = randomUUID();
+  await f.run(USER, 'driver', 'update_location', point, pointRequest);
+  const mine = (await f.read(USER, 'driver')).checkins;
+  assert.equal(mine[0].location.latitude, point.latitude);
+  assert.equal((await f.read()).checkins.find(c => c.driver_id === DRIVER).location.longitude, point.longitude);
+  const peer = await f.read(PEER, 'driver');
+  assert.equal(peer.checkins.length, 1); assert.equal(peer.checkins[0].driver_id, PEER_DRIVER); assert.equal(peer.checkins[0].location, null);
+  assert.equal((await f.read(OTHER_OWNER, 'manager')).checkins.length, 0);
+  await assert.rejects(f.run(USER, 'driver', 'update_location', point), /stale_location/);
+  await assert.rejects(f.run(USER, 'driver', 'update_location', { ...point, observed_at: new Date(Date.now() + 120000).toISOString() }), /invalid_location/);
+  await f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 1, enabled: false });
+  assert.equal((await f.run(USER, 'driver', 'update_location', point, pointRequest)).replayed, true);
+  await assert.rejects(f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 1, enabled: true }), /location_changed/);
+  assert.equal((await f.read(USER, 'driver')).checkins[0].location_sharing, false);
+  let stored = (await f.db.query('select latitude,longitude,accuracy_m,location_observed_at from fleet_operation_checkins where id=$1', [shift])).rows[0];
+  assert.deepEqual(stored, { latitude: null, longitude: null, accuracy_m: null, location_observed_at: null });
+  await f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 2, enabled: true });
+  await assert.rejects(f.run(USER, 'driver', 'update_location', { ...point, observed_at: new Date().toISOString() }), /location_changed/);
+  await assert.rejects(f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 1, enabled: true }), /location_changed/);
+  assert.equal((await f.read(USER, 'driver')).checkins[0].location, null);
+  assert.equal((await f.read(USER, 'driver')).checkins[0].location_revision, 3);
+  await f.run(USER, 'driver', 'update_location', { ...point, location_revision: 3, observed_at: new Date().toISOString() });
+  await f.db.query("update fleet_operation_checkins set location_observed_at=now()-interval '16 minutes' where id=$1", [shift]);
+  assert.equal((await f.read()).checkins.find(c => c.driver_id === DRIVER).location, null);
+  stored = (await f.db.query('select latitude,longitude,accuracy_m,location_observed_at from fleet_operation_checkins where id=$1', [shift])).rows[0];
+  assert.deepEqual(stored, { latitude: null, longitude: null, accuracy_m: null, location_observed_at: null });
+  const ledger = (await f.db.query('select * from fleet_operation_requests')).rows;
+  assert.ok(ledger.every(r => /^[0-9a-f]{64}$/.test(r.request_hash)));
+  assert.equal(JSON.stringify(ledger).includes('37.77'), false);
+  assert.equal(JSON.stringify(ledger).includes('latitude'), false);
+});
+
+test('truck claims are atomic, trip endpoints are owner-scoped, and checkout releases assignments without claiming arrival', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'A-12', description: 'Fixture truck' })).entity_id;
+  const secondTruck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'A-13' })).entity_id;
+  const foreignTruck = (await f.run(OTHER_OWNER, 'manager', 'register_truck', { unit_number: 'B-12' })).entity_id;
+  await assert.rejects(f.run(OWNER, 'manager', 'register_truck', { unit_number: 'a-12' }), /truck_exists/);
+  const shifts = await Promise.all([f.run(USER, 'driver', 'check_in', { location_sharing: false }), f.run(PEER, 'driver', 'check_in', { location_sharing: false })]);
+  const data = n => ({ checkin_id: shifts[n].entity_id, truck_id: truck, origin: 'Fixture Oakland', destination: 'Fixture San Jose', odometer_start: 12000, notes: 'Inspect before leaving' });
+  // PGlite runs one connection. These competing calls execute the actual SQL
+  // transaction and uniqueness constraints; this is not multi-connection stress evidence.
+  const races = await Promise.allSettled([f.run(USER, 'driver', 'start_trip', data(0)), f.run(PEER, 'driver', 'start_trip', data(1))]);
+  assert.equal(races.filter(r => r.status === 'fulfilled').length, 1);
+  assert.match(String(races.find(r => r.status === 'rejected').reason), /truck_unavailable/);
+  const winner = races[0].status === 'fulfilled' ? 0 : 1, actor = winner === 0 ? USER : PEER, other = winner === 0 ? PEER : USER;
+  const trip = races[winner].value.entity_id, shift = shifts[winner].entity_id, otherShift = shifts[1 - winner].entity_id;
+  assert.equal((await f.read()).active_trips.length, 1);
+  assert.equal((await f.read(other, 'driver')).active_trips[0].destination, 'Fixture San Jose');
+  await assert.rejects(f.run(actor, 'driver', 'start_trip', { ...data(winner), truck_id: secondTruck }), /driver_unavailable/);
+  await assert.rejects(f.run(other, 'driver', 'start_trip', { ...data(1 - winner), truck_id: foreignTruck }), /truck_not_found/);
+  await assert.rejects(f.run(actor, 'driver', 'set_availability', { checkin_id: shift, availability: 'break' }), /trip_active/);
+  await assert.rejects(f.run(other, 'driver', 'end_trip', { checkin_id: otherShift, trip_id: trip }), /trip_not_found/);
+  await assert.rejects(f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: trip, odometer_end: 11999 }), /odometer_reversed/);
+  await f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: trip, odometer_end: 12040, notes: 'Parked at destination' });
+  assert.equal((await f.read(actor, 'driver')).checkins[0].availability, 'available');
+  assert.equal((await f.read()).recent_trips[0].status, 'completed');
+  await f.run(actor, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 0, enabled: true });
+  await f.run(actor, 'driver', 'update_location', { checkin_id: shift, location_revision: 1, latitude: 0, longitude: 0, accuracy_m: 0, observed_at: new Date().toISOString() });
+  const next = await f.run(actor, 'driver', 'start_trip', data(winner));
+  await f.run(actor, 'driver', 'check_out', { checkin_id: shift });
+  const final = await f.read();
+  assert.equal(final.active_trips.length, 0);
+  assert.equal(final.recent_trips.find(r => r.id === next.entity_id).status, 'checked_out');
+  assert.equal(final.checkins.some(c => c.id === shift), false);
+  assert.deepEqual((await f.db.query('select latitude,location_sharing from fleet_operation_checkins where id=$1', [shift])).rows[0], { latitude: null, location_sharing: false });
+  await assert.rejects(f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: next.entity_id }), /not_checked_in/);
+  assert.equal((await f.read()).recent_trips.find(r => r.id === next.entity_id).status, 'checked_out');
+});
+
+test('fuel supports unknown quantity, actual zero cost, owned trip scope and stable UUID retries', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Fuel-1' })).entity_id;
+  const shift = (await f.run(USER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const peerShift = (await f.run(PEER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const trip = (await f.run(USER, 'driver', 'start_trip', { checkin_id: shift, truck_id: truck, origin: 'Depot', destination: 'Branch' })).entity_id;
+  const payload = { checkin_id: shift, truck_id: truck, trip_id: trip, notes: 'Fuel added; quantity not recorded', total_cost: 0 };
+  const id = randomUUID();
+  const saved = await f.run(USER, 'driver', 'add_fuel', payload, id);
+  const repeated = await f.run(USER, 'driver', 'add_fuel', payload, id);
+  assert.equal(repeated.replayed, true); assert.equal(repeated.entity_id, saved.entity_id);
+  assert.equal((await f.read()).fuel_entries.length, 1);
+  const fuel = (await f.read(USER, 'driver')).fuel_entries[0];
+  assert.equal(fuel.quantity, null); assert.equal(fuel.unit, 'gallons'); assert.equal(fuel.total_cost, 0);
+  assert.equal((await f.read(PEER, 'driver')).fuel_entries.length, 0);
+  await assert.rejects(f.run(USER, 'driver', 'add_fuel', { ...payload, quantity: 2 }, id), /request_conflict/);
+  await assert.rejects(f.run(PEER, 'driver', 'add_fuel', { ...payload, checkin_id: peerShift }), /trip_not_found/);
+  for (const quantity of [0, -1, 10001, '3']) await assert.rejects(f.run(USER, 'driver', 'add_fuel', { ...payload, quantity }), /invalid_request/);
+  await f.run(USER, 'driver', 'check_out', { checkin_id: shift });
+  await assert.rejects(f.run(USER, 'driver', 'add_fuel', payload), /not_checked_in/);
+});
+
+test('fleet membership changes immediately close shifts and trips and erase location, including different context consent', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Transfer-1' })).entity_id;
+  const shift = (await f.run(USER, 'driver', 'check_in', { location_sharing: true })).entity_id;
+  await f.run(USER, 'driver', 'update_location', { checkin_id: shift, location_revision: 0, latitude: 20, longitude: 30, accuracy_m: 8, observed_at: new Date().toISOString() });
+  const trip = (await f.run(USER, 'driver', 'start_trip', { checkin_id: shift, truck_id: truck, origin: 'A', destination: 'B' })).entity_id;
+  await f.db.query('update drivers set fleet_id=$1 where id=$2', [OTHER_FLEET, DRIVER]);
+  const stale = (await f.db.query('select checked_out_at,latitude,location_sharing from fleet_operation_checkins where id=$1', [shift])).rows[0];
+  assert.ok(stale.checked_out_at); assert.equal(stale.latitude, null); assert.equal(stale.location_sharing, false);
+  assert.equal((await f.db.query('select status from fleet_operation_trips where id=$1', [trip])).rows[0].status, 'membership_changed');
+  assert.equal((await f.read()).checkins.length, 0);
+  const changed = await f.read(USER, 'driver');
+  assert.equal(changed.fleet.id, OTHER_FLEET); assert.equal(changed.checkins.length, 0); assert.equal(changed.recent_trips.length, 0);
+  await assert.rejects(f.run(USER, 'driver', 'check_in', { location_sharing: true }), /fleet_changed/);
+  const newShift = await f.run(USER, 'driver', 'check_in', { location_sharing: false }, randomUUID(), OTHER_FLEET);
+  await f.db.query('update drivers set active=false where id=$1', [DRIVER]);
+  await assert.rejects(f.read(USER, 'driver'), /driver_not_in_active_fleet/);
+  assert.ok((await f.db.query('select checked_out_at from fleet_operation_checkins where id=$1', [newShift.entity_id])).rows[0].checked_out_at);
+});
+
+test('trip operator names are captured from the locked driver and do not expose later other-fleet profile changes', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Name-1' })).entity_id;
+  const shift = (await f.run(USER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const command = { checkin_id: shift, truck_id: truck, origin: 'First depot', destination: 'First branch' };
+  await assert.rejects(f.run(USER, 'driver', 'start_trip', { ...command, driver_name: 'Caller-selected operator' }), /invalid_request/);
+  assert.equal(parseOperation({ mode: 'driver', action: 'start_trip', request_id: randomUUID(), expected_fleet_id: FLEET,
+    ...command, driver_name: 'Caller-selected operator' }), null);
+  const firstRequest = randomUUID();
+  const first = (await f.run(USER, 'driver', 'start_trip', command, firstRequest)).entity_id;
+  await f.db.query('update drivers set name=$1 where id=$2', ['Renamed current driver', DRIVER]);
+  assert.equal((await f.run(USER, 'driver', 'start_trip', command, firstRequest)).replayed, true);
+  const current = await f.read();
+  assert.equal(current.drivers.find(row => row.id === DRIVER).name, 'Renamed current driver');
+  assert.equal(current.active_trips[0].driver_name, 'Driver One');
+  await f.run(USER, 'driver', 'end_trip', { checkin_id: shift, trip_id: first });
+  const second = (await f.run(USER, 'driver', 'start_trip', command)).entity_id;
+  assert.equal((await f.read()).active_trips[0].driver_name, 'Renamed current driver');
+
+  await f.db.query('update drivers set fleet_id=$1 where id=$2', [OTHER_FLEET, DRIVER]);
+  await f.db.query('update drivers set name=$1 where id=$2', ['Private new-fleet profile', DRIVER]);
+  for (const [actor, mode] of [[OWNER, 'manager'], [PEER, 'driver']]) {
+    const formerFleet = await f.read(actor, mode);
+    assert.ok(!formerFleet.drivers.some(row => row.id === DRIVER));
+    assert.equal(formerFleet.recent_trips.find(row => row.id === first).driver_name, 'Driver One');
+    assert.equal(formerFleet.recent_trips.find(row => row.id === second).driver_name, 'Renamed current driver');
+    assert.equal(formerFleet.recent_trips.find(row => row.id === second).status, 'membership_changed');
+    assert.equal(JSON.stringify(formerFleet).includes('Private new-fleet profile'), false);
+  }
+  const newTruck = (await f.run(OTHER_OWNER, 'manager', 'register_truck', { unit_number: 'Name-2' })).entity_id;
+  const newShift = (await f.run(USER, 'driver', 'check_in', { location_sharing: false }, randomUUID(), OTHER_FLEET)).entity_id;
+  const nextCommand = { checkin_id: newShift, truck_id: newTruck, origin: 'New depot', destination: 'New branch' };
+  await f.run(USER, 'driver', 'start_trip', nextCommand, randomUUID(), OTHER_FLEET);
+  assert.equal((await f.read(OTHER_OWNER, 'manager')).active_trips[0].driver_name, 'Private new-fleet profile');
+
+  const peerShift = (await f.run(PEER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  await f.db.query('update drivers set name=$1 where id=$2', ['x'.repeat(501), PEER_DRIVER]);
+  await assert.rejects(f.run(PEER, 'driver', 'start_trip', { ...command, checkin_id: peerShift }), /invalid_request/);
+  assert.equal((await f.db.query('select count(*)::integer as count from fleet_operation_trips where driver_id=$1', [PEER_DRIVER])).rows[0].count, 0);
+});
+
+test('API gate, strict queries and write projection derive all identity from the verified token', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const env = { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_SERVICE_ROLE_KEY: 'fixture-only' };
+  let actor = OWNER, calls = [], verified = true, failure = null;
+  const routeRequire = createRequire(new URL('../api/_lib/routes/fleet-operations.js', import.meta.url));
+  const context = { module: { exports: {} }, process: { env }, URL, require(name) {
+    if (name !== '../supabase') return routeRequire(name);
+    return { bearerToken: () => 'fixture-token', verifyAccessToken: async (_token, options) => {
+      assert.equal(options.freshUser, true); return actor ? { id: actor, email: 'fixture@example.com', email_confirmed_at: verified ? '2026-01-01' : null } : null;
+    }, pgFetch: async (table, options) => {
+      calls.push({ table, options }); if (failure) throw failure;
+      const b = options.body;
+      try {
+        if (table === 'rpc/fleet_operations_snapshot') return (await f.db.query('select fleet_operations_snapshot($1,$2) as value', [b.p_actor_id, b.p_mode])).rows[0].value;
+        assert.equal(table, 'rpc/fleet_operations_mutate');
+        return (await f.db.query('select fleet_operations_mutate($1,$2,$3,$4,$5) as value', [b.p_actor_id, b.p_mode, b.p_request_id, b.p_action, JSON.stringify(b.p_data)])).rows[0].value;
+      } catch (error) { error.details = { code: error.code, message: error.message }; throw error; }
+    } };
+  } };
+  vm.runInNewContext(readFileSync(new URL('../api/_lib/routes/fleet-operations.js', import.meta.url), 'utf8'), context);
+  const invoke = async (method, suffix = '', body) => {
+    const response = { headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(v) { this.body = JSON.parse(v); } };
+    await context.module.exports({ method, url: '/api/fleet-operations' + suffix, headers: { 'content-type': 'application/json' }, body }, response);
+    return response;
+  };
+  assert.equal((await invoke('GET', '?mode=manager')).body.error, 'operations_disabled'); assert.equal(calls.length, 0);
+  env.OCCULERT_FLEET_OPERATIONS_ENABLED = '1';
+  for (const query of ['', '?mode=manager&mode=driver', '?mode=manager&fleet_id=' + FLEET, '?mode=admin']) {
+    assert.equal((await invoke('GET', query)).statusCode, 400);
+  }
+  const good = await invoke('GET', '?mode=manager'); assert.equal(good.statusCode, 200); assert.equal(good.headers['cache-control'], 'no-store'); assert.equal(good.headers.vary, 'Authorization');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].options.body)), { p_actor_id: OWNER, p_mode: 'manager' });
+  const payload = { mode: 'manager', action: 'register_truck', request_id: randomUUID(), expected_fleet_id: FLEET, unit_number: 'API-1' };
+  assert.equal((await invoke('POST', '', { ...payload, owner_id: OTHER_OWNER })).statusCode, 400);
+  assert.equal((await invoke('POST', '', payload)).statusCode, 200);
+  assert.equal(calls.at(-1).options.body.p_actor_id, OWNER);
+  actor = USER;
+  assert.equal((await invoke('POST', '', { ...payload, request_id: randomUUID(), unit_number: 'Unauthorized' })).statusCode, 403);
+  actor = null; assert.equal((await invoke('GET', '?mode=manager')).statusCode, 401);
+  actor = OWNER; verified = false; assert.equal((await invoke('GET', '?mode=manager')).body.error, 'email_not_verified');
+  verified = true; failure = { details: { code: 'PGRST202' } };
+  assert.equal((await invoke('GET', '?mode=manager')).body.error, 'operations_not_ready');
+  failure = { details: { code: 'P0001', message: 'operations_rate_limited' } };
+  const limited = await invoke('POST', '', payload); assert.equal(limited.statusCode, 429); assert.equal(limited.headers['retry-after'], '3600');
+});
+
+test('operation payloads reject malformed coordinates, hidden authority fields and invalid numbers without inventing missing fuel measurements', () => {
+  const base = { mode: 'driver', request_id: randomUUID(), expected_fleet_id: FLEET, checkin_id: randomUUID() };
+  const fuel = { ...base, action: 'add_fuel', truck_id: randomUUID(), notes: 'Added gas' };
+  assert.ok(parseOperation(fuel)); assert.equal(Object.hasOwn(parseOperation(fuel).data, 'quantity'), false);
+  assert.equal(parseOperation({ ...fuel, quantity: null }).data.quantity, null);
+  for (const change of [{ quantity: 0 }, { quantity: Infinity }, { total_cost: -1 }, { odometer: '3' }, { truck_id: 'bad' }, { notes: '\ud800' }, { notes: 'x'.repeat(501) }, { latitude: 1 }, { driver_id: DRIVER }]) assert.equal(parseOperation({ ...fuel, ...change }), null);
+  const point = { ...base, action: 'update_location', location_revision: 0, latitude: 90, longitude: -180, accuracy_m: 0, observed_at: new Date().toISOString() };
+  assert.ok(parseOperation(point));
+  for (const change of [{ latitude: 91 }, { longitude: -181 }, { accuracy_m: -1 }, { latitude: '0' }, { location_revision: null }, { location_revision: -1 }, { location_revision: 0.5 }, { location_revision: 2147483648 }, { observed_at: 'Infinity' }, { observed_at: new Date(Date.now() - 901000).toISOString() }, { observed_at: new Date(Date.now() + 61000).toISOString() }]) assert.equal(parseOperation({ ...point, ...change }), null);
+  assert.equal(parseOperation({ ...point, checkin_id: undefined }), null);
+  assert.equal(parseOperation({ ...point, expected_fleet_id: undefined }), null);
+  assert.equal(parseOperation({ ...point, location_revision: undefined }), null);
+  assert.ok(parseOperation({ ...base, action: 'set_location_sharing', location_revision: 0, enabled: true }));
+  assert.equal(parseOperation({ ...base, action: 'set_location_sharing', enabled: true }), null);
+});
+
+test('rate limiting never blocks location opt-out or checkout and request digests contain no location history', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Quota-1' })).entity_id;
+  const shift = (await f.run(USER, 'driver', 'check_in', { location_sharing: true })).entity_id;
+  await f.run(USER, 'driver', 'update_location', { checkin_id: shift, location_revision: 0, latitude: 38, longitude: -121, accuracy_m: 5, observed_at: new Date().toISOString() });
+  await f.run(USER, 'driver', 'start_trip', { checkin_id: shift, truck_id: truck, origin: 'Fixture A', destination: 'Fixture B' });
+  await f.db.query(`insert into fleet_operation_requests(actor_id,request_id,fleet_id,mode,action,request_hash)
+    select $1,gen_random_uuid(),$2,'driver','fixture',repeat('a',64) from generate_series(1,300)`, [USER, FLEET]);
+  await assert.rejects(f.run(USER, 'driver', 'add_fuel', { checkin_id: shift, truck_id: truck, notes: 'Blocked by quota' }), /operations_rate_limited/);
+  await f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 0, enabled: false });
+  assert.equal((await f.read(USER, 'driver')).checkins[0].location, null);
+  const beforeNoop = (await f.db.query('select count(*)::integer as count from fleet_operation_requests where actor_id=$1', [USER])).rows[0].count;
+  await assert.rejects(f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 1, enabled: false }), /operations_rate_limited/);
+  assert.equal((await f.db.query('select count(*)::integer as count from fleet_operation_requests where actor_id=$1', [USER])).rows[0].count, beforeNoop);
+  await f.run(USER, 'driver', 'check_out', { checkin_id: shift });
+  assert.equal((await f.read(USER, 'driver')).checkins.length, 0);
+  assert.equal((await f.read()).active_trips.length, 0);
+});
+
+test('response projection drops undeclared private fields and rejects cross-driver location, duplicate rows and excessive lists', async t => {
+  const f = await fixture(); t.after(() => f.db.close());
+  await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Projection-1' });
+  await f.run(USER, 'driver', 'check_in', { location_sharing: false });
+  const snapshot = await f.read(USER, 'driver');
+  const extra = structuredClone(snapshot);
+  extra.internal_actor_id = OTHER_OWNER;
+  extra.trucks[0].coordinates = { latitude: 1, longitude: 2 };
+  extra.drivers[0].email = 'private@example.invalid';
+  extra.checkins[0].raw_motion = [1, 2, 3];
+  assert.deepEqual(projectSnapshot(extra, 'driver'), snapshot);
+  const crossDriver = structuredClone(snapshot); crossDriver.checkins[0].driver_id = PEER_DRIVER;
+  assert.throws(() => projectSnapshot(crossDriver, 'driver'), /invalid_operations_response/);
+  const duplicate = structuredClone(snapshot); duplicate.trucks.push(duplicate.trucks[0]);
+  assert.throws(() => projectSnapshot(duplicate, 'driver'), /invalid_operations_response/);
+  const excessive = structuredClone(snapshot); excessive.trucks = Array.from({ length: 201 }, () => ({ ...snapshot.trucks[0], id: randomUUID() }));
+  assert.throws(() => projectSnapshot(excessive, 'driver'), /invalid_operations_response/);
+  const stale = structuredClone(snapshot); stale.checkins[0].location_sharing = true;
+  stale.checkins[0].location = { latitude: 1, longitude: 2, accuracy_m: 5, observed_at: new Date(Date.parse(snapshot.as_of) - 901000).toISOString() };
+  assert.equal(projectSnapshot(stale, 'driver').checkins[0].location, null);
+});

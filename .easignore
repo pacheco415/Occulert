@@ -17,6 +17,7 @@ native-app/node_modules/
 # Downloaded browser binaries (Playwright installs to its own cache, not here)
 chromedriver/
 .cache/ms-playwright/
+native-app/.cache/fleet-preview/
 
 # Expo / React Native build artifacts
 .expo/
@@ -84,6 +85,7 @@ node_modules
 native-app/node_modules
 chromedriver
 .cache/ms-playwright
+native-app/.cache/fleet-preview
 .expo
 native-app/.expo
 native-app/ios

@@ -15,7 +15,20 @@
     "ios": {
       "icon": "./assets/icon.png",
       "supportsTablet": false,
-      "privacyManifests": {},
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          }
+        ]
+      },
       "appleTeamId": "W3W6Z8U68C",
       "bundleIdentifier": "com.occulert.app",
       "infoPlist": {
@@ -24,7 +37,8 @@
         "NSMotionUsageDescription": "Occulert reads motion from compatible connected headphones for optional local-only head-movement observations. An optional development experiment also reads this iPhone's activity estimates during foreground monitoring. These estimates do not prove vehicle movement. These observations do not change fatigue scores or alerts.",
         "UIBackgroundModes": [
           "audio"
-        ]
+        ],
+        "NSLocationWhenInUseUsageDescription": "Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift."
       }
     },
     "android": {
@@ -63,6 +77,20 @@
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "locationWhenInUsePermission": "Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift.",
+          "motionUsagePermission": "Occulert reads motion from compatible connected headphones for optional local-only head-movement observations. An optional development experiment also reads this iPhone's activity estimates during foreground monitoring. These estimates do not prove vehicle movement. These observations do not change fatigue scores or alerts.",
+          "locationFullAccuracyPermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false,
+          "isAndroidMotionActivityEnabled": false
         }
       ],
       [
