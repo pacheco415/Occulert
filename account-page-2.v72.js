@@ -1,7 +1,10 @@
 // ── Theme System ──
 const html=document.documentElement;
 const THEME_KEY='occulert-theme';
-function getTheme(){try{const stored=localStorage.getItem(THEME_KEY);if(stored)return stored}catch(err){}return window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}
+function getTheme(){
+  try{const stored=localStorage.getItem(THEME_KEY);if(stored==='light'||stored==='dark')return stored}catch(err){}
+  try{return window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}catch(err){return 'dark'}
+}
 function setTheme(t){html.setAttribute('data-theme',t);try{localStorage.setItem(THEME_KEY,t)}catch(err){}const btn=document.getElementById('themeToggle');if(btn)btn.textContent=t==='light'?'\u2600\uFE0F':'\u263E';document.querySelector('meta[name="theme-color"]')?.setAttribute('content',t==='light'?'#f0f4f8':'#0a0e1a');const ts=document.getElementById('themeStatus');if(ts)ts.textContent=t==='light'?'Light':'Dark'}
 setTheme(getTheme());
 document.getElementById('themeToggle')?.addEventListener('click',()=>setTheme(html.getAttribute('data-theme')==='light'?'dark':'light'));
@@ -46,6 +49,7 @@ function declineRecoveryPrompt(){
   show('That reset link was not used. Nothing changed on this browser.','good');
 }
 function clearAccountView(){
+  const hint = document.getElementById('appleNameHint'); if (hint) hint.hidden = true;
   profileSaveRevision++;document.getElementById('saveProfileBtn').disabled=false;
   dismissRecoveryPrompt();
   deletionReauthOwner=null;deletionReauthBusy=false;const reauthSection=document.getElementById("deleteReauthSection");if(reauthSection)reauthSection.hidden=true;
@@ -80,7 +84,7 @@ async function refreshAccountState(){
     if(!session&&stored)return;
     accountContext=session?context:null;
     load();renderSecurity();verifyAccountAccess(session&&session.user);
-    if (accountContext) loadCloudFields(accountContext);
+    if (accountContext && !recoveryRequested()) loadCloudFields(accountContext);
   }catch(err){if(generation===accountGeneration){document.getElementById('securityIntro').textContent='Account verification is unavailable. Refresh this page to retry.';}}
 }
 function accountAuthChanged(event){if(!event||event.key==='occulert-auth'||event.key===null)refreshAccountState()}
@@ -97,13 +101,20 @@ async function loadCloudFields(context) {
     const response = await accountBackend().fetchWithDeadline('/api/profile', { method: 'GET', redirect: 'error',
       headers: { Authorization: 'Bearer ' + context.auth.access_token } });
     if (!response.ok) return;
-    const { driver } = await response.json();
+    const { driver, suggest_name } = await response.json();
     if (!accountViewCurrent(context) || profileSaveRevision !== revision || !driver ||
         driver.user_id !== context.auth.user.id || name.value !== before[0] || vehicle.value !== before[1]) return;
     const profile = accountProfile(signedInUser());
     Object.assign(profile, { uid: driver.user_id, name: driver.name || '', vehicle: driver.vehicle_id || '' });
     name.value = profile.name; vehicle.value = profile.vehicle;
     setProfile(profile); render(profile);
+    const hint = document.getElementById('appleNameHint');
+    const seenKey = 'occulert-apple-name-prompt-' + driver.user_id;
+    if (hint && suggest_name === true && !localStorage.getItem(seenKey)) {
+      hint.hidden = false;
+      name.setAttribute('aria-describedby', 'appleNameHint');
+      localStorage.setItem(seenKey, '1');
+    }
   } catch {}
 }
 async function saveProfile(e) {
@@ -155,6 +166,8 @@ async function deleteAccount(e){
     const result=await window.OcculertBackend.deleteAccount();
     if(!accountRequireView(context))return;
     if(result.status===401&&result.body?.error==='reauth_required'){deletionReauthOwner=signedInUser()?.id||null;const section=document.getElementById('deleteReauthSection');if(section)section.hidden=false;const passkey=document.getElementById('deleteReauthPasskeyBtn');if(passkey)passkey.disabled=!passkeySupported();document.getElementById('deleteReauthPassword')?.focus?.();return showDelete('Sign in again before deleting your account. No data was deleted.','bad')}
+    if(result.status===503 && result.body?.error==='apple_revocation_unavailable')
+      return showDelete('Your account is still active. Occulert could not disconnect Sign in with Apple. Try deleting your account again in a minute.','bad');
     if(!result.ok)return showDelete('Deletion was not confirmed. Try signing in again to check your account, or contact support.','bad');
     let cleanup;try{cleanup=window.OcculertAuth?window.OcculertAuth.signOut():accountBackend().signOut()}catch(err){}
     const cleared=accountBackend().captureAuthContext();

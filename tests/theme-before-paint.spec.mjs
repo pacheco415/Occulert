@@ -26,3 +26,23 @@ test('an unsaved theme follows the system preference on a first visit', async ({
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 });
+
+for (const missingMedia of [false, true]) {
+  test(`account ignores an invalid saved theme with ${missingMedia ? 'no media API' : 'a light system theme'}`, async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.addInitScript(missing => {
+      localStorage.setItem('occulert-theme', 'auto');
+      if (missing) Object.defineProperty(window, 'matchMedia', { value: undefined });
+    }, missingMedia);
+    await page.goto('/account.html');
+    const expected = missingMedia ? 'dark' : 'light';
+    await expect(page.locator('html')).not.toHaveAttribute('data-initial-theme', '');
+    expect(await page.locator('html').getAttribute('data-theme')).toBe(expected);
+    expect(await page.evaluate(() => localStorage.getItem('occulert-theme'))).toBe(expected);
+    await page.locator('#themeToggle').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', missingMedia ? 'light' : 'dark');
+    expect(errors).toEqual([]);
+  });
+}
