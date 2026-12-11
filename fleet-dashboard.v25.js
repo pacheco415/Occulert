@@ -4,6 +4,37 @@ function protectedRefreshDelay({hasActiveSession=false,failureCount=0,saveData=f
 function shouldRefreshProtectedEvents({historyOpen=false,lastLoadedAt=0,now=Date.now(),force=false}={}){return historyOpen&&(force||!lastLoadedAt||now-lastLoadedAt>=PROTECTED_EVENTS_REFRESH_MS)}
 /* fleet-refresh-policy:end */
 let protectedMonthlyActivity=null;
+/* fleet-plan-usage:start */
+// Server-derived test-mode plan summary. The browser validates and shows it;
+// it never computes a plan, a limit or a decision of its own.
+let protectedEntitlements=null;
+const PLAN_LABELS={trial:'Free trial',starter:'Starter',growth:'Growth'};
+function planUsageView(value){
+  if(!value||typeof value!=='object'||value.version!==1||value.test_mode!==true||typeof value.enforced!=='boolean'||!Object.prototype.hasOwnProperty.call(PLAN_LABELS,value.plan))return null;
+  let limit=value.limit&&value.limit.active_drivers,plans=Array.isArray(value.plans)?value.plans:[],order=['trial','starter','growth'];
+  if(!Number.isSafeInteger(limit)||limit<1||plans.length!==order.length||plans.some((entry,index)=>!entry||entry.plan!==order[index]||!Number.isSafeInteger(entry.active_drivers)||entry.active_drivers<1))return null;
+  if(plans[order.indexOf(value.plan)].active_drivers!==limit)return null;
+  let usage=value.usage;
+  if(usage!==null&&(!usage||typeof usage!=='object'||!Number.isSafeInteger(usage.active_drivers)||usage.active_drivers<0||typeof usage.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(usage.month)))return null;
+  if(value.within_limit!==(usage?usage.active_drivers<=limit:null))return null;
+  let subscribed=value.plan!=='trial',status=typeof value.subscription_status==='string'&&/^[a-z_]{1,24}$/.test(value.subscription_status)?value.subscription_status.replace(/_/g,' '):'';
+  if(!status||value.plan_source!==(subscribed?'test_subscription':'no_subscription'))return null;
+  return{enforced:value.enforced,
+    plan:PLAN_LABELS[value.plan]+(subscribed?' · test subscription ('+status+')':status==='none'?' · no subscription':' · no active subscription ('+status+')'),
+    usage:usage?usage.active_drivers+' of '+limit+' · '+usage.month+' (Pacific time)':'Unavailable · proposed limit '+limit,
+    over:usage&&usage.active_drivers>limit?usage.active_drivers-limit:0,
+    limits:plans.map(entry=>PLAN_LABELS[entry.plan]+' '+entry.active_drivers).join(' · ')};
+}
+function renderPlanUsage(){
+  let panel=document.getElementById('planUsage'),list=document.getElementById('planUsageSummary'),note=document.getElementById('planUsageNote');if(!panel||!list||!note)return;
+  // Shown only once an owned fleet has loaded. A signed-in account without a
+  // fleet, or one whose first load failed, has no plan to report.
+  panel.hidden=!fleetMode||!protectedFleetId;
+  let view=planUsageView(protectedEntitlements);
+  list.innerHTML=view?rowHtml('Current plan',view.plan)+rowHtml('Monthly active drivers',view.usage,view.over?'yellow':'')+(view.over?rowHtml('Over the proposed limit',view.over+' driver'+(view.over===1?'':'s'),'yellow'):'')+rowHtml('Proposed limits',view.limits+' monthly active drivers'):rowHtml('Plan details','Unavailable');
+  note.textContent=view?(view.enforced?'Test mode: the server is checking these proposed limits.':'Test mode: these limits are proposals and are not enforced. Nothing is blocked.')+' Driver safety alerts are never limited by a plan.'+(protectedRefreshFailures?' Refresh unavailable; showing the last loaded plan details.':''):'Plan details are unavailable right now. Use Refresh now to retry. Driver safety alerts are never limited by a plan.';
+}
+/* fleet-plan-usage:end */
 let demoRows=[],cloudRows=[],lastOpsSummary='',lastRows=[],fleetMode=false,protectedUserId='',protectedFleetId='',protectedFleetName='',protectedFleetPlan='',protectedSessions=[],protectedEvents=[],protectedDrivers=[],lastDashboardSnapshot='',sessionHistoryDirty=true,driverListFrame=0,protectedFleetLoading=false,protectedFleetGeneration=0,protectedFleetCancel=null,protectedEventsRefreshPending=false,protectedAccountRefreshPending=false,dashboardRefreshTimer=0,protectedRefreshTimer=0,protectedEventsLoadedAt=0,protectedLastSuccessfulAt=0,protectedRefreshFailures=0,protectedTelemetryTrust='',protectedReportPrivacy=null,protectedReportShape=false;
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function jsArg(v){return encodeURIComponent(String(v??''))}
@@ -47,7 +78,7 @@ function renderMonthlyActivity(){
   let value=protectedMonthlyActivity,valid=value&&value.version===1&&value.definition==='completed_session_v1'&&value.timezone==='America/Los_Angeles'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value.month)&&Number.isSafeInteger(value.active_drivers)&&value.active_drivers>=0&&typeof value.as_of==='string'&&Number.isFinite(Date.parse(value.as_of))&&monthlyActivityMonth(value.as_of)===value.month;
   node.textContent=valid?`Monthly active drivers: ${value.active_drivers} · ${value.month} (Pacific time). At least one completed session for this fleet. As of ${monthlyActivityAsOf(value.as_of)}.${protectedRefreshFailures?' Refresh unavailable; showing last loaded count.':''}`:'Monthly active drivers: unavailable. Refresh to check recorded activity.';
 }
-function renderOps(rows){renderMonthlyActivity();
+function renderOps(rows){renderMonthlyActivity();renderPlanUsage();
   let rosterLink=document.getElementById('rosterManageLink'),historyLink=document.getElementById('coverageHistoryLink');if(rosterLink){rosterLink.href=fleetMode?'/fleet-onboarding.html':'/driver-profiles.html';rosterLink.textContent=fleetMode?'Fleet setup':'Local profiles'}if(historyLink)historyLink.href=fleetMode?'/fleet-history.html':'/session-history.html';
   let drivers=fleetMode?protectedDrivers:getDrivers(),activeRows=rows.filter(d=>d.active!==false),leads=getLeads(),active=drivers.filter(d=>d.active!==false).length,live=activeRows.filter(d=>d.sessionActive&&!d.stale).length,newLeads=leads.filter(l=>!l.status||l.status==='New'||l.status==='new'||!l.cloudSynced).length,gps=activeRows.filter(r=>r.location).length,high=activeRows.filter(r=>cls(r.status)==='danger').length,watch=activeRows.filter(r=>cls(r.status)==='watch').length,stale=activeRows.filter(r=>r.hasSession&&r.stale).length,noGps=fleetMode?0:activeRows.filter(r=>!r.location).length;
   let recorded=activeRows.filter(row=>row.hasSession).length,unscored=activeRows.filter(row=>row.hasSession&&!row.hasSafetyScore).length,notReporting=Math.max(0,active-recorded),protectedUnavailable=fleetMode&&!protectedLastSuccessfulAt;
@@ -77,11 +108,11 @@ function renderOps(rows){renderMonthlyActivity();
       if(!actions.length)actions.push({label:'No flagged records in this snapshot',value:'No review flags or data gaps found in loaded driver records.',nextStep:'Continue routine check-ins. Client-reported records do not confirm fitness to drive.'});
     }else if(!protectedRefreshFailures)actions.push({label:'Protected data not ready',value:protectedFleetLoading?'Checking fleet access and loading records.':'No protected fleet snapshot loaded.',nextStep:'Use Fleet setup if you have not created a fleet, or Refresh now to retry.'});
   }else{
-    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?'':'s'} need immediate review.`,kind:'red'});
+    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?' needs':'s need'} immediate review.`,kind:'red'});
     if(watch)actions.push({label:`Action ${actions.length+1}`,value:`${watch} driver${watch===1?' is':'s are'} in watch state.`,kind:'yellow'});
     if(stale)actions.push({label:`Action ${actions.length+1}`,value:`${stale} older session${stale===1?'':'s'}; confirm current circumstances separately.`});
     if(noGps&&activeRows.length)actions.push({label:`Action ${actions.length+1}`,value:`${noGps} active session${noGps===1?' has':'s have'} no local GPS consent.`});
-    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?'':'s'} need follow-up.`});
+    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?' needs':'s need'} follow-up.`});
     if(!drivers.length)actions.push({label:`Action ${actions.length+1}`,value:'Add driver profiles before fleet demos.'});
     if(!actions.length)actions.push({label:'No local review flags',value:'Same-browser records do not establish protected fleet status.'});
   }
@@ -103,6 +134,12 @@ function durationLabel(start,end){let a=safeDate(start),b=safeDate(end);if(!a||!
 function metricValue(value,suffix=''){if(value===null||value===undefined||typeof value==='boolean'||typeof value==='object'||(typeof value==='string'&&!value.trim()))return'--';let n=Number(value);return Number.isFinite(n)?Math.round(n)+suffix:'--'}
 const DETECTOR_LABELS={web_mediapipe_ear:'Web camera (MediaPipe EAR)',ios_mlkit_eye_probability:'iPhone (ML Kit eye probability)',android_mlkit_eye_probability:'Android (ML Kit eye probability)'};
 function detectorPipeline(value){return typeof value==='string'&&Object.prototype.hasOwnProperty.call(DETECTOR_LABELS,value)?value:null}
+function scoreSourceNote(scored,prefix='',suffix=''){
+  const pipelines=new Set(scored.map(row=>detectorPipeline(row.detectorPipeline)));
+  const unknown=pipelines.delete(null);
+  const note=pipelines.size>1?(unknown?'Mixed detector pipelines; some sources unknown':'Mixed detector pipelines'):unknown?'Detector source incompletely recorded':'';
+  return note?prefix+note+suffix:'';
+}
 function detectorVersion(value){return typeof value==='string'&&/^[a-zA-Z0-9._() -]{1,80}$/.test(value)?value:null}
 function detectorLabel(value){return value?DETECTOR_LABELS[value]:'Not recorded'}
 function detectorProvenanceTrust(session){return session.detectorPipeline||session.detectorVersion||session.appVersion?'client_declared':'not_recorded'}
@@ -115,6 +152,13 @@ function allowDashboardShare(){return!fleetMode&&!protectedUserId||allowProtecte
 function pilotWindowDays(){let days=Number(document.getElementById('pilotRange')?.value||30);return days===7?7:30}
 function pilotWindowSessions(days=pilotWindowDays()){let now=Date.now(),cutoff=now-days*86400000;return sessionHistoryRows().slice(0,50).filter(session=>{let started=safeDate(session.startedAt);return started&&started.getTime()>=cutoff&&started.getTime()<=now})}
 /* pilot-launch-checklist:start */
+function parkedCheckState(value){
+  if(!value||value.ok!==true||value.telemetry_trust!=='unverified_client_report'
+    ||typeof value.fleet_id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.fleet_id))return null;
+  let active=value.active_driver_count,confirmed=value.confirmed_driver_count;
+  if(!Number.isSafeInteger(active)||!Number.isSafeInteger(confirmed)||active<0||confirmed<0||confirmed>active)return null;
+  return{active,confirmed,state:active>0&&confirmed===active?'complete':confirmed>0?'available':'pending'};
+}
 function pilotLaunchState(input={}){
   let now=Number.isFinite(Number(input.now))?Number(input.now):Date.now();
   let drivers=Array.isArray(input.drivers)?input.drivers:[];
@@ -145,6 +189,10 @@ function renderPilotLaunchChecklist(){
   document.getElementById('pilotLaunchBadge').textContent=badge;
   setLaunchStep('launchFleetStep',state.fleetReady?'complete':'pending',state.fleetReady?'Protected fleet ready':'Sign in and create a fleet');
   setLaunchStep('launchDriversStep',state.overPilotTarget?'available':state.activeDrivers?'complete':state.fleetReady?'available':'pending',driverStatus);
+  let parked=state.fleetReady?parkedCheckState(protectedParkedChecks):null;
+  setLaunchStep('launchParkedStep',parked?parked.state:'pending',parked
+    ?`${parked.confirmed} of ${parked.active} active drivers confirmed a parked alert check`
+    :state.fleetReady?'Parked check confirmations unavailable':'Sign in to view parked check confirmations');
   setLaunchStep('launchSessionStep',state.firstSessionReady?'complete':state.activeDrivers?'available':'pending',
     state.firstSessionReady?`${state.sessionCount}${state.historyLimited?' recent':''} protected session${state.sessionCount===1?'':'s'} recorded${state.historyLimited?' · 50-record limit':''}`:'Waiting for first protected session');
   setLaunchStep('launchDisplayStep',state.displayReady?'available':'pending',state.displayReady?'Privacy-safe display available':'Available after fleet setup');
@@ -152,7 +200,7 @@ function renderPilotLaunchChecklist(){
 }
 /* pilot-launch-checklist:end */
 function pilotMetrics(){let days=pilotWindowDays(),sessions=pilotWindowSessions(days),activeDrivers=fleetMode?protectedDrivers.filter(driver=>driver.active!==false):getDrivers().filter(driver=>driver.active!==false),sessionDrivers=new Set(sessions.map(session=>session.driverId||session.driverName).filter(Boolean)),activeDriverIds=new Set(activeDrivers.map(driver=>storedText([driver.id,driver.driverId,driver.name]))),coveredDrivers=fleetMode?new Set(Array.from(sessionDrivers).filter(driverId=>activeDriverIds.has(driverId))):sessionDrivers,rosterCount=fleetMode?activeDrivers.length:Math.max(activeDrivers.length,coveredDrivers.size),coverage=rosterCount?Math.min(100,Math.round(coveredDrivers.size/rosterCount*100)):0,scored=sessions.filter(session=>metricValue(session.safetyScore)!=='--'),average=scored.length?Math.round(scored.reduce((sum,session)=>sum+Number(session.safetyScore),0)/scored.length):null,review=sessions.filter(session=>Number(session.alertCount||0)>0||(metricValue(session.safetyScore)!=='--'&&Number(session.safetyScore)<70)),completed=sessions.filter(session=>sessionCompletionState(session)==='Completed').length,alerts=sessions.reduce((sum,session)=>sum+Math.max(0,Number(session.alertCount)||0),0);return{days,sessions,sessionDrivers,coveredDrivers,rosterCount,coverage,scored,average,review,completed,alerts}}
-function renderPilotValue(){let metrics=pilotMetrics(),plan=protectedFleetPlan?protectedFleetPlan.replace(/[_-]+/g,' '):fleetMode?'fleet':'evaluation';document.getElementById('fleetPlanBadge').textContent=plan+' workspace';document.getElementById('pilotWindowLabel').textContent=`Last ${metrics.days} days · ${metrics.sessions.length} of up to 50 recent sessions`;document.getElementById('valueSessions').textContent=metrics.sessions.length;document.getElementById('valueSessionsSub').textContent=metrics.completed+' completed';document.getElementById('valueCoverage').textContent=metrics.coverage+'%';document.getElementById('valueCoverageSub').textContent=metrics.rosterCount?`${metrics.coveredDrivers.size} of ${metrics.rosterCount} active drivers reporting`:'no participating drivers';document.getElementById('valueReview').textContent=metrics.review.length;document.getElementById('valueReviewSub').textContent=metrics.alerts?metrics.alerts+' client-reported alerts':'no reported alerts';document.getElementById('valueScore').textContent=metrics.average??'--';document.getElementById('valueScoreSub').textContent=metrics.scored.length?metrics.scored.length+' sessions with scores':'no recorded scores';document.getElementById('pilotValueStory').textContent=metrics.sessions.length?`${metrics.sessions.length} sessions across ${metrics.sessionDrivers.size} drivers created ${metrics.review.length} manager review candidate${metrics.review.length===1?'':'s'} in this window.`:'Record protected sessions to build a manager-ready activity summary.';window.OcculertPilotReport?.update()}
+function renderPilotValue(){let metrics=pilotMetrics(),plan=protectedFleetPlan?protectedFleetPlan.replace(/[_-]+/g,' '):fleetMode?'fleet':'evaluation';document.getElementById('fleetPlanBadge').textContent=plan+' workspace';document.getElementById('pilotWindowLabel').textContent=`Last ${metrics.days} days · ${metrics.sessions.length} of up to 50 recent sessions`;document.getElementById('valueSessions').textContent=metrics.sessions.length;document.getElementById('valueSessionsSub').textContent=metrics.completed+' completed';document.getElementById('valueCoverage').textContent=metrics.coverage+'%';document.getElementById('valueCoverageSub').textContent=metrics.rosterCount?`${metrics.coveredDrivers.size} of ${metrics.rosterCount} active drivers reporting`:'no participating drivers';document.getElementById('valueReview').textContent=metrics.review.length;document.getElementById('valueReviewSub').textContent=metrics.alerts?metrics.alerts+' client-reported alerts':'no reported alerts';document.getElementById('valueScore').textContent=metrics.average??'--';document.getElementById('valueScoreSub').textContent=metrics.scored.length?metrics.scored.length+' sessions with scores'+scoreSourceNote(metrics.scored,' · '):'no recorded scores';document.getElementById('pilotValueStory').textContent=metrics.sessions.length?`${metrics.sessions.length} sessions across ${metrics.sessionDrivers.size} drivers created ${metrics.review.length} manager review candidate${metrics.review.length===1?'':'s'} in this window.`:'Record protected sessions to build a manager-ready activity summary.';window.OcculertPilotReport?.update()}
 const dashboardDownloadUrls=new Map();
 function clearDashboardDownloads(){
   for(const [url,timer] of dashboardDownloadUrls){clearTimeout(timer);URL.revokeObjectURL(url)}
@@ -198,18 +246,32 @@ function exportSessionHistoryCSV(){
   requestDashboardCSVDownload(csv,fleetMode?'occulert-protected-session-history.csv':'occulert-local-demo-session-history.csv');
 }
 /* protected-session-history:end */
-function dashboardDataSnapshot(){let local=fleetMode?null:getLocal(),rawRows=cloudRows.length||fleetMode?cloudRows:local?[local]:[];return JSON.stringify({fleetMode,protectedFleetName,protectedFleetPlan,protectedLastSuccessfulAt,protectedRefreshFailures,cloudRows,protectedDrivers,protectedSessions,protectedEvents,local,localDrivers:fleetMode?null:getDrivers(),localHistory:fleetMode?null:getJSON('occulert-session-history',[]),freshness:rawRows.map(row=>[storedText([row.driverId,row.id,row.name]),timestamp(row),fresh(row)])})}
+function dashboardDataSnapshot(){let local=fleetMode?null:getLocal(),rawRows=cloudRows.length||fleetMode?cloudRows:local?[local]:[];return JSON.stringify({fleetMode,protectedFleetName,protectedFleetPlan,protectedLastSuccessfulAt,protectedRefreshFailures,protectedParkedChecks,cloudRows,protectedDrivers,protectedSessions,protectedEvents,local,localDrivers:fleetMode?null:getDrivers(),localHistory:fleetMode?null:getJSON('occulert-session-history',[]),freshness:rawRows.map(row=>[storedText([row.driverId,row.id,row.name]),timestamp(row),fresh(row)])})}
 function captureDashboardFocus(){let active=document.activeElement,key=active&&active.getAttribute&&active.getAttribute('data-focus-key');return key?{key}:null}
 function restoreDashboardFocus(state){if(!state)return;let target=Array.from(document.querySelectorAll('[data-focus-key]')).find(element=>element.getAttribute('data-focus-key')===state.key);if(target){try{target.focus({preventScroll:true})}catch(error){target.focus()}}}
 function renderDriverList(){lastRows=sortRows(lastRows);let visible=filterRows(lastRows);document.getElementById('drivers').innerHTML=visible.length?visible.map(driverRow).join(''):lastRows.length?'<div class="notice"><strong>No drivers match this filter.</strong></div>':emptyState()}
 function queueDriverListRender(){if(driverListFrame)cancelAnimationFrame(driverListFrame);driverListFrame=requestAnimationFrame(()=>{driverListFrame=0;renderDriverList()})}
 function focusDriver(id){id=fromArg(id);let driver=lastRows.find(row=>row.driverId===id);if(!driver)return;let search=document.getElementById('driverSearch'),filter=document.getElementById('riskFilter');search.value=driver.name;if(filter)filter.value='all';renderDriverList();requestAnimationFrame(()=>{let target=document.querySelector(`[data-driver-key="${CSS.escape(jsArg(id))}"]`);if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.focus({preventScroll:true})}})}
-function render(){let focused=captureDashboardFocus(),rows=cloudRows.map(normalize),local=getLocal();if(!rows.length&&!fleetMode&&local)rows=[normalize(local)];rows=sortRows(rows);lastRows=rows;let activeRows=rows.filter(d=>d.active!==false),liveRows=activeRows.filter(d=>d.sessionActive&&!d.stale),scoreRows=activeRows.filter(d=>d.hasSafetyScore),alertCount=activeRows.reduce((a,d)=>a+d.alerts,0),avg=scoreRows.length?Math.round(scoreRows.reduce((a,d)=>a+d.safetyScore,0)/scoreRows.length):'--',risk=activeRows.filter(d=>cls(d.status)==='danger').length,stale=activeRows.filter(d=>d.hasSession&&d.stale).length,latest=activeRows.reduce((best,d)=>timestamp(d)>timestamp(best||{})?d:best,null);document.getElementById('kpiDrivers').textContent=activeRows.length;document.getElementById('kpiDriversSub').textContent=fleetMode?'recorded profiles; availability unknown':liveRows.length+' fresh local sessions';document.getElementById('kpiScore').textContent=avg;document.getElementById('kpiScoreSub').textContent=scoreRows.length?scoreRows.filter(d=>d.safetyScore<70).length+' below 70':'no recorded scores';document.getElementById('kpiAlerts').textContent=alertCount;document.getElementById('kpiAlertsSub').textContent=activeRows.reduce((a,d)=>a+d.microsleeps,0)+' microsleeps';document.getElementById('kpiRisk').textContent=risk;document.getElementById('kpiRiskSub').textContent=activeRows.filter(d=>cls(d.status)==='watch').length+' watch';document.getElementById('kpiStale').textContent=stale;document.getElementById('updated').innerHTML=latest?'updated '+relativeAgeHtml(latest.lastUpdate):'waiting for data';renderOps(rows);renderPilotLaunchChecklist();renderPilotValue();renderDriverList();document.getElementById('events').innerHTML=eventRows(rows);renderMap(rows);renderSessionHistory();lastDashboardSnapshot=dashboardDataSnapshot();restoreDashboardFocus(focused)}
+function render(){let focused=captureDashboardFocus(),rows=cloudRows.map(normalize),local=getLocal();if(!rows.length&&!fleetMode&&local)rows=[normalize(local)];rows=sortRows(rows);lastRows=rows;let activeRows=rows.filter(d=>d.active!==false),liveRows=activeRows.filter(d=>d.sessionActive&&!d.stale),scoreRows=activeRows.filter(d=>d.hasSafetyScore),alertCount=activeRows.reduce((a,d)=>a+d.alerts,0),avg=scoreRows.length?Math.round(scoreRows.reduce((a,d)=>a+d.safetyScore,0)/scoreRows.length):'--',risk=activeRows.filter(d=>cls(d.status)==='danger').length,stale=activeRows.filter(d=>d.hasSession&&d.stale).length,latest=activeRows.reduce((best,d)=>timestamp(d)>timestamp(best||{})?d:best,null);document.getElementById('kpiDrivers').textContent=activeRows.length;document.getElementById('kpiDriversSub').textContent=fleetMode?'recorded profiles; availability unknown':liveRows.length+' fresh local sessions';document.getElementById('kpiScore').textContent=avg;document.getElementById('kpiScoreSub').textContent=scoreRows.length?scoreRows.filter(d=>d.safetyScore<70).length+' below 70'+scoreSourceNote(scoreRows,' · '):'no recorded scores';document.getElementById('kpiAlerts').textContent=alertCount;document.getElementById('kpiAlertsSub').textContent=activeRows.reduce((a,d)=>a+d.microsleeps,0)+' microsleeps';document.getElementById('kpiRisk').textContent=risk;document.getElementById('kpiRiskSub').textContent=activeRows.filter(d=>cls(d.status)==='watch').length+' watch';document.getElementById('kpiStale').textContent=stale;document.getElementById('updated').innerHTML=latest?'updated '+relativeAgeHtml(latest.lastUpdate):'waiting for data';renderOps(rows);renderPilotLaunchChecklist();renderPilotValue();renderDriverList();document.getElementById('events').innerHTML=eventRows(rows);renderMap(rows);renderSessionHistory();lastDashboardSnapshot=dashboardDataSnapshot();restoreDashboardFocus(focused)}
 function refreshDashboardIfNeeded(){window.OcculertPilotReport?.update();let snapshot=dashboardDataSnapshot();if(snapshot!==lastDashboardSnapshot){render();return}refreshRelativeTimes()}
 function toast(msg){let el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1800)}
 /* dashboard-sharing:start */
-function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;try{navigator.clipboard.writeText(lastOpsSummary);toast('Action summary copied')}catch(e){alert(lastOpsSummary)}}
-function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;try{navigator.clipboard.writeText(text);toast('Driver summary copied')}catch(e){alert(text)}}
+let summaryCopyRevision=0;
+window.addEventListener('pagehide',()=>{summaryCopyRevision++});
+async function copySummary(text,done){
+  const revision=++summaryCopyRevision,owner=currentProtectedOwner(),mode=fleetMode;
+  const user=protectedUserId,fleet=protectedFleetId,generation=protectedFleetGeneration;
+  let copied=false;
+  try{await navigator.clipboard.writeText(text);copied=true}catch(error){/* Manual copy needs the same access as the original request. */}
+  // A permission prompt can outlive the account, fleet or snapshot that requested it.
+  if(revision!==summaryCopyRevision||owner!==currentProtectedOwner()||mode!==fleetMode||
+    user!==protectedUserId||fleet!==protectedFleetId||generation!==protectedFleetGeneration||
+    !allowDashboardShare())return;
+  if(copied)toast(done);
+  else alert(text);
+}
+function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;copySummary(lastOpsSummary,'Action summary copied')}
+function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;copySummary(text,'Driver summary copied')}
 function exportFleetCSV(){
   if(!allowDashboardShare())return;
   const rows=lastRows.length?lastRows:[];if(!rows.length){toast('No dashboard rows to export');return}
@@ -226,12 +288,31 @@ function clearDemoData(){demoRows=[];if(!fleetMode){cloudRows=[];sessionHistoryD
 function rowsFromFleet(summary){let sessions=Array.isArray(summary.sessions)?summary.sessions:[],latest=new Map();sessions.forEach(s=>{if(!latest.has(s.driver_id))latest.set(s.driver_id,s)});return (summary.drivers||[]).map(d=>{let s=latest.get(d.id),active=d.active!==false,hasSafetyScore=!!s&&s.safety_score!==null&&s.safety_score!==undefined&&s.safety_score!==''&&Number.isFinite(Number(s.safety_score)),score=hasSafetyScore?Number(s.safety_score):null,status=!active?'INACTIVE':!s||!hasSafetyScore?'NO DATA':score<50?'ALERT':score<75?'WATCH':'SAFE';return{name:d.name,driverId:d.id,route:d.vehicle_id||'Unassigned vehicle',status,safetyScore:score,hasSafetyScore,hasSession:!!s,active,sessionActive:!!s&&!s.ended_at,fatigue:s&&s.max_fatigue,alerts:s&&s.alert_count,lastUpdate:s&&(s.ended_at||s.started_at),cloudConsent:true,cloudSynced:true,detectorPipeline:s&&s.detector_pipeline}})}
 /* fleet-summary-projection:end */
 /* fleet-refresh-request:start */
+let protectedParkedChecks=null;
+async function loadProtectedParkedChecks(backend,auth,version,cancelled){
+  if(!backend.captureAuthContext||!backend.requireAuthContext||!backend.fetchWithDeadline)return null;
+  let abort=new AbortController();
+  cancelled.catch(()=>abort.abort());
+  try{
+    let context=backend.captureAuthContext();
+    if(version!==protectedFleetGeneration||window.OcculertBackend!==backend||!auth?.access_token
+      ||auth.user?.id!==currentProtectedOwner()||context.auth?.access_token!==auth.access_token
+      ||context.auth?.refresh_token!==auth.refresh_token||context.auth?.user?.id!==auth.user.id)return null;
+    backend.requireAuthContext(context);
+    let response=await backend.fetchWithDeadline('/api/parked-alert-checks',{method:'GET',credentials:'same-origin',cache:'no-store',signal:abort.signal,
+      headers:{Accept:'application/json',Authorization:'Bearer '+auth.access_token}});
+    let data=await response.json();
+    if(abort.signal.aborted||version!==protectedFleetGeneration||window.OcculertBackend!==backend)return null;
+    backend.requireAuthContext(context);
+    return response.ok&&parkedCheckState(data)?data:null;
+  }catch{return null}finally{abort.abort()}
+}
 function setProtectedFleetBusy(value){protectedFleetLoading=value;let button=document.getElementById('refreshNow');if(button){button.disabled=value;button.textContent=value?'Refreshing…':'Refresh now'}document.getElementById('cloudStatus')?.setAttribute('aria-busy',String(value))}
 function cancelProtectedFleetRefresh(){protectedFleetGeneration+=1;protectedFleetCancel?.()}
 async function boundedProtectedFleetRequest(work,cancelled){let timer;try{return await Promise.race([Promise.resolve().then(work),cancelled,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Protected request timed out')),PROTECTED_REQUEST_TIMEOUT_MS)})])}finally{clearTimeout(timer)}}
 function currentProtectedOwner(){let user=window.OcculertBackend?.currentUser?.();return typeof user?.id==='string'?user.id:''}
 function showSignedOutActions(show){document.getElementById('signedOutActions')?.classList.toggle('hidden',!show);document.getElementById('driverAppNav')?.classList.toggle('hidden',!show);document.getElementById('accountNav')?.classList.toggle('hidden',show);document.getElementById('refreshNow')?.classList.toggle('hidden',show);let primary=document.getElementById('fleetPrimaryNav');if(primary){primary.href=show?'/login.html':'/fleet-onboarding.html';primary.textContent=show?'Sign In':'Fleet setup'}}
-function clearProtectedFleetCache(){resetDriverDetail();protectedMonthlyActivity=null;resetDashboardPreferences();window.OcculertFollowups?.reset();window.OcculertPilotReport?.reset();protectedTelemetryTrust='';protectedReportPrivacy=null;protectedReportShape=false;cloudRows=[];protectedDrivers=[];protectedSessions=[];protectedEvents=[];protectedEventsRefreshPending=false;protectedFleetId='';protectedFleetName='';protectedFleetPlan='';protectedEventsLoadedAt=0;protectedLastSuccessfulAt=0;protectedRefreshFailures=0;sessionHistoryDirty=true;lastDashboardSnapshot=''}
+function clearProtectedFleetCache(){resetDriverDetail();protectedMonthlyActivity=null;protectedEntitlements=null;protectedParkedChecks=null;resetDashboardPreferences();window.OcculertFollowups?.reset();window.OcculertPilotReport?.reset();protectedTelemetryTrust='';protectedReportPrivacy=null;protectedReportShape=false;cloudRows=[];protectedDrivers=[];protectedSessions=[];protectedEvents=[];protectedEventsRefreshPending=false;protectedFleetId='';protectedFleetName='';protectedFleetPlan='';protectedEventsLoadedAt=0;protectedLastSuccessfulAt=0;protectedRefreshFailures=0;sessionHistoryDirty=true;lastDashboardSnapshot=''}
 function resetProtectedFleet(){cancelProtectedFleetRefresh();let localDemoRows=demoRows;fleetMode=false;protectedUserId='';protectedAccountRefreshPending=false;clearProtectedFleetCache();cloudRows=localDemoRows;showSignedOutActions(true);syncProtectedControls();document.getElementById('cloudStatus').textContent='Not signed in. Showing same-browser local data only; protected fleet data remains unavailable.';render()}
 function reconcileProtectedOwner(expectedUserId){let currentUserId=currentProtectedOwner();if(currentUserId===expectedUserId)return false;if(!currentUserId){resetProtectedFleet();return true}cancelProtectedFleetRefresh();clearProtectedFleetCache();protectedUserId=currentUserId;fleetMode=true;protectedAccountRefreshPending=true;showSignedOutActions(false);syncProtectedControls();document.getElementById('cloudStatus').textContent='Signed-in account changed. Loading the new account’s protected fleet data.';render();return true}
 function recordProtectedRefreshFailure(stage){lastDashboardSnapshot='';protectedRefreshFailures=Math.min(4,protectedRefreshFailures+1);let last=protectedLastSuccessfulAt?new Date(protectedLastSuccessfulAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';document.getElementById('cloudStatus').textContent=stage==='account'?'Account check unavailable or timed out. Sign-out was not confirmed. '+(last?'Showing the protected data last updated at '+last+'. ':'Protected fleet data is unavailable. '):last?'Connection interrupted or timed out. Showing the protected data last updated at '+last+'. ':'Protected fleet data is temporarily unavailable or the request timed out. ';document.getElementById('cloudStatus').textContent+='Use Refresh now to retry; automatic retries will slow down to reduce data use.';refreshDashboardIfNeeded();window.OcculertPilotReport?.update()}
@@ -253,11 +334,14 @@ async function loadProtectedFleet(options={}){
     if(reconcileProtectedOwner(expectedUserId))return false;
     if(session?.user?.id!==expectedUserId)throw new Error('Protected account could not be confirmed');
     stage='summary';
-    let result=await boundedProtectedFleetRequest(()=>backend.getFleetSummary({includeEvents}),cancelled);
+    let [result,parked]=await Promise.all([
+      boundedProtectedFleetRequest(()=>backend.getFleetSummary({includeEvents}),cancelled),
+      boundedProtectedFleetRequest(()=>loadProtectedParkedChecks(backend,session,version,cancelled),cancelled).catch(()=>null),
+    ]);
     if(version!==protectedFleetGeneration)return false;
     if(reconcileProtectedOwner(expectedUserId))return false;
     if(!result.ok&&result.status===401){backend.signOut();resetProtectedFleet();return false}
-    if(result.ok){protectedMonthlyActivity=result.body.monthly_activity||null;lastDashboardSnapshot='';protectedReportShape=Array.isArray(result.body.sessions)&&Array.isArray(result.body.drivers);protectedTelemetryTrust=String(result.body.telemetry_trust||'');protectedReportPrivacy=result.body.privacy||null;window.OcculertFollowups?.show();protectedFleetId=String(result.body.fleet.id||'');restoreDashboardPreferences();protectedFleetName=result.body.fleet.company_name||'your fleet';protectedFleetPlan=String(result.body.fleet.plan||'fleet').slice(0,40);protectedDrivers=Array.isArray(result.body.drivers)?result.body.drivers:[];protectedSessions=Array.isArray(result.body.sessions)?result.body.sessions:[];if(result.body.events_included!==false){protectedEvents=Array.isArray(result.body.events)?result.body.events:[];protectedEventsLoadedAt=Date.now()}cloudRows=rowsFromFleet(result.body);protectedLastSuccessfulAt=Date.now();protectedRefreshFailures=0;sessionHistoryDirty=true;document.getElementById('cloudStatus').textContent='Protected connection active for '+protectedFleetName+'. Active sessions refresh every 30 seconds; otherwise the dashboard uses a lower-cost 90-second refresh.'}
+    if(result.ok){protectedParkedChecks=parked?.fleet_id===result.body.fleet.id?parked:null;protectedMonthlyActivity=result.body.monthly_activity||null;protectedEntitlements=result.body.entitlements||null;lastDashboardSnapshot='';protectedReportShape=Array.isArray(result.body.sessions)&&Array.isArray(result.body.drivers);protectedTelemetryTrust=String(result.body.telemetry_trust||'');protectedReportPrivacy=result.body.privacy||null;window.OcculertFollowups?.show();protectedFleetId=String(result.body.fleet.id||'');restoreDashboardPreferences();protectedFleetName=result.body.fleet.company_name||'your fleet';protectedFleetPlan=String(result.body.fleet.plan||'fleet').slice(0,40);protectedDrivers=Array.isArray(result.body.drivers)?result.body.drivers:[];protectedSessions=Array.isArray(result.body.sessions)?result.body.sessions:[];if(result.body.events_included!==false){protectedEvents=Array.isArray(result.body.events)?result.body.events:[];protectedEventsLoadedAt=Date.now()}cloudRows=rowsFromFleet(result.body);protectedLastSuccessfulAt=Date.now();protectedRefreshFailures=0;sessionHistoryDirty=true;document.getElementById('cloudStatus').textContent='Protected connection active for '+protectedFleetName+'. Active sessions refresh every 30 seconds; otherwise the dashboard uses a lower-cost 90-second refresh.'}
     else if(result.body&&result.body.error==='fleet_not_found'){clearProtectedFleetCache();document.getElementById('cloudStatus').textContent='No owned fleet found. Use Fleet setup to create one and invite drivers.'}
     else{recordProtectedRefreshFailure(stage);return false}
     refreshDashboardIfNeeded();window.OcculertPilotReport?.update();return result.ok
@@ -300,7 +384,7 @@ function driverDetailSessions(body,driverId){
 function driverDetailSummaryText(sessions,hasMore){
   if(!sessions.length)return'No protected sessions are recorded for this driver.';
   let completed=sessions.filter(session=>sessionCompletionState(session)==='Completed').length,scored=sessions.filter(session=>session.score!==null),counted=sessions.filter(session=>session.alerts!==null),alerts=counted.reduce((sum,session)=>sum+session.alerts,0),average=scored.length?Math.round(scored.reduce((sum,session)=>sum+session.score,0)/scored.length):null;
-  return `${sessions.length} ${hasMore?'most recent ':''}${sessions.length===1?'session':'sessions'} loaded${hasMore?'; older sessions are in History':''}. ${completed} completed. Average score ${average===null?'not recorded':average+'/100 across '+scored.length+' scored'}. Reported alerts ${counted.length?alerts+' across '+counted.length+' with a recorded count':'not recorded'}.`;
+  return `${sessions.length} ${hasMore?'most recent ':''}${sessions.length===1?'session':'sessions'} loaded${hasMore?'; older sessions are in History':''}. ${completed} completed. Average score ${average===null?'not recorded':average+'/100 across '+scored.length+' scored'+scoreSourceNote(scored,' (',')')}. Reported alerts ${counted.length?alerts+' across '+counted.length+' with a recorded count':'not recorded'}.`;
 }
 function renderDriverDetail(elements,sessions,hasMore){
   elements.summary.textContent=driverDetailSummaryText(sessions,hasMore);

@@ -36,6 +36,48 @@ function harness(asset, initial = {}) {
   return { context, storage, elements, element, localStorage, alerts, timers, windowEvents };
 }
 
+test('a CSV result cannot restore cleared rows before another tab’s storage event arrives', async () => {
+  for (const success of [false, true]) {
+    const app = harness('session-history-page-2.js', {
+      'occulert-session-history': JSON.stringify([{ id: 'old', name: 'Previous driver' }]),
+    });
+    const pending = Promise.withResolvers(), commands = [];
+    app.context.navigator.clipboard = { writeText: () => pending.promise };
+    app.context.document.execCommand = command => { commands.push(command); return true; };
+    const copy = app.context.showCSV();
+    const box = app.element('csvBox');
+    assert.match(box.value, /Previous driver/);
+    app.storage.delete('occulert-session-history');
+    if (success) pending.resolve();
+    else pending.reject(new Error('permission denied'));
+    await copy;
+    assert.equal(box.value, '');
+    assert.equal(box.style.display, 'none');
+    assert.deepEqual(app.alerts, []);
+    assert.deepEqual(commands, []);
+  }
+});
+
+test('a late CSV failure cannot copy or hide a newer selection', async () => {
+  const app = harness('session-history-page-2.js', {
+    'occulert-session-history': JSON.stringify([{ id: 'old', name: 'Previous driver' }]),
+  });
+  const pending = Promise.withResolvers(), commands = [];
+  app.context.navigator.clipboard = { writeText: () => pending.promise };
+  app.context.document.execCommand = command => { commands.push(command); return true; };
+  const first = app.context.showCSV();
+  app.storage.set('occulert-session-history', JSON.stringify([{ id: 'new', name: 'New driver' }]));
+  app.context.navigator.clipboard.writeText = async () => {};
+  await app.context.showCSV();
+  pending.reject(new Error('permission denied'));
+  await first;
+  assert.equal(app.alerts.length, 1);
+  assert.match(app.alerts[0], /^CSV copied/);
+  assert.deepEqual(commands, []);
+  assert.match(app.element('csvBox').value, /New driver/);
+  assert.equal(app.element('csvBox').style.display, 'block');
+});
+
 test('driver profiles tolerate malformed saved values and members', () => {
   for (const value of ['"bad"', '{"length":2}', '[null,7,{"id":"bad","name":55}]']) {
     const app = harness('driver-profiles-page-2.js', { 'occulert-drivers': value });

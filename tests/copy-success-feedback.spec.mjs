@@ -57,6 +57,39 @@ test('session history falls back to the selected text box when the clipboard API
   })).toBe(true);
 });
 
+for (const where of ['this tab', 'another tab']) {
+  test('clearing history in ' + where + ' discards the CSV and cancels a delayed fallback', async ({ page }) => {
+    await openHistory(page, { writeText: 'resolve', execCommand: false });
+    await page.evaluate(() => {
+      window.attempts = [];
+      window.alert = message => window.attempts.push(message);
+      document.execCommand = command => { window.attempts.push(command); return true; };
+      navigator.clipboard.writeText = () => new Promise((resolve, reject) => {
+        window.denyCopy = () => reject(new DOMException('Denied', 'NotAllowedError'));
+      });
+    });
+    await page.getByRole('button', { name: 'Copy CSV' }).click();
+    const box = page.locator('#csvBox');
+    await expect(box).toHaveValue(/Driver A/);
+    if (where === 'this tab') {
+      page.once('dialog', dialog => dialog.accept());
+      await page.getByRole('button', { name: 'Clear local history' }).click();
+    } else {
+      const other = await page.context().newPage();
+      await other.goto('/manifest.json');
+      await other.evaluate(() => localStorage.removeItem('occulert-session-history'));
+      await other.close();
+    }
+    await expect(page.locator('#sessions')).toHaveText('0');
+    await expect(box).toBeHidden();
+    await expect(box).toHaveValue('');
+    await page.evaluate(() => window.denyCopy());
+    expect(await page.evaluate(() => window.attempts)).toEqual([]);
+    await expect(box).toBeHidden();
+    await expect(box).toHaveValue('');
+  });
+}
+
 test('fleet dashboard copy summaries confirm only accepted clipboard writes', async ({ page }) => {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {

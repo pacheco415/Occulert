@@ -256,7 +256,20 @@ function render(){let focused=captureDashboardFocus(),rows=cloudRows.map(normali
 function refreshDashboardIfNeeded(){window.OcculertPilotReport?.update();let snapshot=dashboardDataSnapshot();if(snapshot!==lastDashboardSnapshot){render();return}refreshRelativeTimes()}
 function toast(msg){let el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1800)}
 /* dashboard-sharing:start */
-function copySummary(text,done){let write;try{write=navigator.clipboard.writeText(text)}catch(e){alert(text);return}Promise.resolve(write).then(()=>toast(done),()=>alert(text))}
+let summaryCopyRevision=0;
+window.addEventListener('pagehide',()=>{summaryCopyRevision++});
+async function copySummary(text,done){
+  const revision=++summaryCopyRevision,owner=currentProtectedOwner(),mode=fleetMode;
+  const user=protectedUserId,fleet=protectedFleetId,generation=protectedFleetGeneration;
+  let copied=false;
+  try{await navigator.clipboard.writeText(text);copied=true}catch(error){/* Manual copy needs the same access as the original request. */}
+  // A permission prompt can outlive the account, fleet or snapshot that requested it.
+  if(revision!==summaryCopyRevision||owner!==currentProtectedOwner()||mode!==fleetMode||
+    user!==protectedUserId||fleet!==protectedFleetId||generation!==protectedFleetGeneration||
+    !allowDashboardShare())return;
+  if(copied)toast(done);
+  else alert(text);
+}
 function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;copySummary(lastOpsSummary,'Action summary copied')}
 function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;copySummary(text,'Driver summary copied')}
 function exportFleetCSV(){
