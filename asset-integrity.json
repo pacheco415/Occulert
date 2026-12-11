@@ -139,5 +139,6 @@
   "driver-startup-guard.v82.js": "d5631fc1947080e830d0b0698788be46f98126d2515ef7f8fe656310ff69fc51",
   "session-history-page-2.v68.js": "69e59eb017909ff4adc994f4e61e32be6706abb0b74335034b47b983919541c2",
   "session-history-page-2.v69.js": "59b55d31a99fecfe72c217edaa155a28eb420c9e16238b9e97d136be24a6b84c",
-  "fleet-dashboard.v25.js": "365e159dae3aca38f145ac0611b842a7a7e42c03bef97db0ad6e9932ed498652"
+  "fleet-dashboard.v25.js": "365e159dae3aca38f145ac0611b842a7a7e42c03bef97db0ad6e9932ed498652",
+  "fleet-dashboard.v26.js": "8d44393cd15f4c55e157b9908f74ce127723570d28a15f871621686b9d559de8"
 }

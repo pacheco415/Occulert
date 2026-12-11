@@ -261,11 +261,19 @@ window.addEventListener('pagehide',()=>{summaryCopyRevision++});
 async function copySummary(text,done){
   const revision=++summaryCopyRevision,owner=currentProtectedOwner(),mode=fleetMode;
   const user=protectedUserId,fleet=protectedFleetId,generation=protectedFleetGeneration;
+  // Local rows can disappear in another tab between dashboard refreshes.
+  const snapshot=mode?null:lastDashboardSnapshot;
+  if(!mode&&snapshot!==dashboardDataSnapshot()){
+    refreshDashboardIfNeeded();
+    toast('Dashboard updated. Review the current rows before copying.');
+    return;
+  }
   let copied=false;
   try{await navigator.clipboard.writeText(text);copied=true}catch(error){/* Manual copy needs the same access as the original request. */}
   // A permission prompt can outlive the account, fleet or snapshot that requested it.
   if(revision!==summaryCopyRevision||owner!==currentProtectedOwner()||mode!==fleetMode||
     user!==protectedUserId||fleet!==protectedFleetId||generation!==protectedFleetGeneration||
+    (!mode&&(snapshot!==lastDashboardSnapshot||snapshot!==dashboardDataSnapshot()))||
     !allowDashboardShare())return;
   if(copied)toast(done);
   else alert(text);
