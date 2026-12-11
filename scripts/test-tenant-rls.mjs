@@ -33,6 +33,19 @@ try {
     assert.equal((await db.query('select has_table_privilege($1,$2,$3) as ok', ['service_role', 'public.' + table, privilege])).rows[0].ok, true, `service_role ${privilege} on ${table}`);
   const executable = (await db.query("select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE')) order by 1")).rows;
   assert.deepEqual(executable, [], 'browser roles must not execute public functions');
+  // Production still carries the legacy defaults. After the full chain, a table
+  // or sequence created later (for example in the SQL editor) must not reach
+  // the browser roles even when its author forgets RLS and every revoke.
+  const defaults = (await db.query("select defaclobjtype::text as type, defaclacl::text as acl from pg_default_acl d join pg_namespace n on n.oid=d.defaclnamespace where n.nspname='public' and pg_get_userbyid(d.defaclrole)='postgres' order by 1")).rows;
+  assert.ok(defaults.length > 0 && defaults.every(row => !/\b(?:anon|authenticated)=/.test(row.acl) && /\bservice_role=/.test(row.acl)), 'public default privileges name only service_role');
+  await db.exec('create table public.later_unprotected (id bigserial primary key, note text)');
+  try {
+    for (const role of ['anon', 'authenticated']) {
+      for (const privilege of privileges) assert.equal((await db.query('select has_table_privilege($1,$2,$3) as ok', [role, 'public.later_unprotected', privilege])).rows[0].ok, false, `${role} ${privilege} on a later table`);
+      assert.equal((await db.query("select has_sequence_privilege($1,'public.later_unprotected_id_seq','USAGE') as ok", [role])).rows[0].ok, false, `${role} usage on a later sequence`);
+    }
+    assert.equal((await db.query("select has_table_privilege('service_role','public.later_unprotected','SELECT') as ok")).rows[0].ok, true, 'service_role keeps its default on a later table');
+  } finally { await db.exec('drop table public.later_unprotected'); }
   // Without the default-privilege fallback, the six tables still grant the API explicitly.
   const explicit = new PGlite();
   try {
