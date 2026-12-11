@@ -1,3 +1,4 @@
+import { getHost } from './lib/render-queries.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAlertSystemFixture } from './lib/alert-system-test-harness.mjs';
@@ -70,7 +71,7 @@ test('stopping an inline alert cancels delayed cues and ends the same Watch moni
     assert.equal(f.playCount, 1);
     assert.equal(f.watchStatuses.at(-1).running, true);
     await f.update({ isRunning: false });
-    assert.equal(f.root.findAllByType('Animated.View').length, 0);
+    assert.equal(f.root.queryAll(node => node.type === 'Animated.View').length, 0);
     const stoppedHaptics = f.haptics.length;
     await f.advance(2_000);
     assert.equal(f.playCount, 1);
@@ -148,7 +149,7 @@ test('floating banner follows safe areas and the measured header through resizin
       assert.equal(alert.clips.length, 1, 'header warning is outside the scrolling/clipping details');
       await f.scrollDetails(200);
       assert.deepEqual(measureLayout(f.tree, f.window).get('alert'), alert, 'details scrolling cannot move a viewport overlay');
-      const host = f.root.find(node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
+      const host = getHost(f.root, node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
       assert.equal(host.props.pointerEvents, 'box-none');
       assert.equal(f.banner.props.pointerEvents, 'none', 'the informational overlay passes taps through');
       assert.deepEqual(f.players, players);
@@ -199,13 +200,13 @@ test('a disappearing portal cannot clear a newer owner and removes its host cont
     const camera = f.cameraIdentity;
     const players = [...f.players];
     await f.update({ overlayProbe: true });
-    assert.equal(f.root.findAll(node => typeof node.type === 'string' && node.props.testID === 'fixture-overlay-probe').length, 1);
+    assert.equal(f.root.queryAll(node => typeof node.type === 'string' && node.props.testID === 'fixture-overlay-probe').length, 1);
     // The alert portal now unmounts while a newer owner occupies the same host.
     await f.update({ isRunning: false });
-    assert.equal(f.root.findAllByType('Animated.View').length, 0);
-    assert.equal(f.root.findAll(node => typeof node.type === 'string' && node.props.testID === 'fixture-overlay-probe').length, 1);
+    assert.equal(f.root.queryAll(node => node.type === 'Animated.View').length, 0);
+    assert.equal(f.root.queryAll(node => typeof node.type === 'string' && node.props.testID === 'fixture-overlay-probe').length, 1);
     await f.update({ overlayProbe: false });
-    const host = f.root.find(node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
+    const host = getHost(f.root, node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
     assert.equal(host.children.length, 0, 'current owner cleanup removes its content');
     assert.strictEqual(f.cameraIdentity, camera);
     assert.deepEqual(f.players, players);
@@ -222,13 +223,13 @@ test('header portal remains present through React Strict Mode effect replay and 
   const f = createAlertSystemFixture({ withLayout: true, inline: false, strictMode: true });
   await f.mount();
   try {
-    assert.equal(f.root.findAllByType('Animated.View').length, 1);
+    assert.equal(f.root.queryAll(node => node.type === 'Animated.View').length, 1);
     const frames = measureLayout(f.tree, f.window);
     const header = frames.get('monitor-header');
     assert.equal(frames.get('alert').y, header.y + header.height);
     await f.update({ isRunning: false });
-    assert.equal(f.root.findAllByType('Animated.View').length, 0);
-    const host = f.root.find(node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
+    assert.equal(f.root.queryAll(node => node.type === 'Animated.View').length, 0);
+    const host = getHost(f.root, node => typeof node.type === 'string' && node.props.testID === 'monitor-alert-overlay');
     assert.equal(host.children.length, 0);
   } finally { await f.unmount(); }
 });
