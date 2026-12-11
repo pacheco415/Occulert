@@ -62,6 +62,7 @@
     "test:supabase-transport",
     "test:native-async-reliability",
     "test:fleet-invitations",
+    "test:fleet-operations",
     "test:tenant-rls",
     "test:driver-observation-gaps",
     "test:eye-coverage",

@@ -142,11 +142,57 @@ Redeploy after adding these. Until they are set, `api/sessions.js`,
 `501 backend_not_configured` instead of touching a database.
 
 The Vercel Hobby deployment has a 12-function limit. This source keeps 12
-top-level `api/*.js` entry points: `api/[endpoint].js` dispatches seven named
+top-level `api/*.js` entry points: `api/[endpoint].js` dispatches the allowlisted named
 URLs to handlers in `api/_lib/routes/`. Keep those URLs and the route allowlist
 in sync when editing the API, and run `npm run test:vercel-function-budget`
 before deployment. The Stripe webhook must continue receiving its original
 request stream for signature verification.
+
+### Fleet work board (prepared, disabled by default)
+
+`GET /api/fleet-operations?mode=manager|driver` and
+`POST /api/fleet-operations` use the existing dynamic endpoint. They return
+`501 operations_disabled` unless the server-only
+`OCCULERT_FLEET_OPERATIONS_ENABLED` variable is exactly `1`. The flag must stay
+off until the project owner approves the rollout and the canonical migration
+`20261211050208_fleet_operations.sql` is applied and independently verified.
+Do not put this flag or service-role credentials in the native app.
+
+The migration adds trucks, check-ins, truck movements, fuel entries and a
+request ledger. All new tables have RLS and explicit service-role grants;
+browser roles have no direct table access or RPC execution. Verified identity
+and active membership are resolved again inside the database. The requested
+mode chooses a context, never grants a role. A manager sees their owned fleet;
+a driver sees their current joined fleet. An account can have different fleets
+in those two contexts. `expected_fleet_id`, `checkin_id` and location consent
+revision fields are stale-view preconditions, never identity claims.
+
+GET returns at most 200 trucks, roster members, check-ins and active trips,
+plus the latest 100 completed/closed trips and 100 fuel entries. Oversized
+current fleet data fails explicitly. Drivers can see the fleet's truck
+movements, their own check-in and their own fuel entries. Managers can see
+their fleet's check-ins and fuel entries. Location is a separate, explicit
+opt-in per check-in and manual point update: only the driver and their manager
+receive the last shared point. No route history is kept by these operations
+tables. Expired points leave responses after 15 minutes and are physically
+cleared on the next operations read or write; checkout, opt-out and membership
+changes clear the current point immediately. Already open screens refresh to
+observe another device's revocation.
+
+Writes use a UUID plus a hash of the normalized payload for idempotent
+receipts. The ledger stores no raw coordinates. The client never silently
+retries a write. An uncertain result blocks further writes until a refresh;
+the user can then explicitly retry the same command with its original UUID.
+Leaving the screen clears that in-memory pending command. Review the current
+activity before entering a replacement. Database locks prevent two active
+trips for one truck or driver, and revisions reject delayed GPS updates after
+consent changes. Existing safety summaries, AI inputs and fatigue-session
+sharing remain separate and exclude these coordinates.
+
+See [Fleet operations](docs/FLEET_OPERATIONS.md) for exact role boundaries,
+rollout order, quotas, recovery and device acceptance. Disabling the flag
+stops operations requests; it does not erase retained work records. Do not
+drop these tables as a routine rollback.
 
 `api/pilot-leads.js` will also store validated pilot requests in the
 `pilot_leads` table when the two server-side Supabase variables are present.

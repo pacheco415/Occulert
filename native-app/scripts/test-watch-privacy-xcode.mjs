@@ -7,6 +7,13 @@ import { createWatchPrivacyFixture, privacyMembership, repairWatchPrivacy, runRe
 // This test is an explicit macOS CI gate, not an optional/skipped Linux test.
 assert.equal(process.platform, 'darwin', 'Run the real Ruby/Xcode packaging gate on macOS.');
 
+const phoneLocationDisclosure = {
+  NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypePreciseLocation',
+  NSPrivacyCollectedDataTypeLinked: true,
+  NSPrivacyCollectedDataTypeTracking: false,
+  NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+};
+
 function buildWatch(fixture, suffix) {
   const output = join(fixture.root, suffix);
   fixture.run('xcodebuild', ['-project', dirname(fixture.projectPath), '-target', 'OcculertWatch',
@@ -37,6 +44,7 @@ function checkBuiltWatch(fixture, suffix) {
   const compiledManifest = JSON.parse(fixture.run('plutil', ['-convert', 'json', '-o', '-', copied]));
   assert.deepEqual(compiledManifest, parsePlist(fixture.originalWatch.toString()),
     'compiled Watch bundle must contain all and only its own source declarations, regardless of plist encoding');
+  assert.deepEqual(compiledManifest.NSPrivacyCollectedDataTypes, [], 'Watch must not inherit the phone location disclosure');
   assert.deepEqual(readFileSync(fixture.watchManifest), fixture.originalWatch);
   assert.deepEqual(compiledManifest.NSPrivacyAccessedAPITypes,
     [{ NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategorySystemBootTime', NSPrivacyAccessedAPITypeReasons: ['35F9.1'] }]);
@@ -93,12 +101,16 @@ test('clean and repeated Expo generation aggregate only the phone file and compi
     assert.equal(aggregation.aggregationPath, before.phone[0].path);
     assert.deepEqual(checkFixed(fixture), before);
     const phone = parsePlist(readFileSync(before.phone[0].path, 'utf8'));
+    assert.deepEqual(phone.NSPrivacyCollectedDataTypes, [phoneLocationDisclosure],
+      'actual RN aggregation must preserve precisely the reviewed phone location declaration');
+    assert.equal(phone.NSPrivacyTracking, false);
+    assert.deepEqual(phone.NSPrivacyTrackingDomains, []);
     assert.ok(phone.NSPrivacyAccessedAPITypes.some(api => api.NSPrivacyAccessedAPIType === 'NSPrivacyAccessedAPICategoryUserDefaults'),
       'the actual RN implementation must add its phone core API declarations');
     fixture.prebuild();
     const regenerated = checkFixed(fixture);
     assert.deepEqual(parsePlist(readFileSync(regenerated.phone[0].path, 'utf8')), {
-      NSPrivacyAccessedAPITypes: [], NSPrivacyCollectedDataTypes: [],
+      NSPrivacyAccessedAPITypes: [], NSPrivacyCollectedDataTypes: [phoneLocationDisclosure],
       NSPrivacyTracking: false, NSPrivacyTrackingDomains: [],
     }, 'clean prebuild recreates the phone manifest before CocoaPods aggregation');
     const reaggregation = runReactNativePrivacyAggregation(fixture);

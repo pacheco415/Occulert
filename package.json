@@ -55,6 +55,7 @@
     "test:supabase-transport": "node --test scripts/test-supabase-transport.mjs",
     "test:native-async-reliability": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-native-async-reliability.mjs",
     "test:fleet-invitations": "node scripts/test-fleet-invitations-db.mjs",
+    "test:fleet-operations": "node --test scripts/test-fleet-operations.mjs",
     "test:tenant-rls": "node scripts/test-tenant-rls.mjs",
     "test:watch-notification": "node --test scripts/test-watch-notification.mjs",
     "test:driver-observation-gaps": "node --test scripts/test-driver-observation-gaps.mjs",

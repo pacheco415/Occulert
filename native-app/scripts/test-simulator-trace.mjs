@@ -211,6 +211,8 @@ test('actual production prebuild preserves phone Info.plist bytes; simulator exc
       if (mode === 'production') {
         // Expo 58.0.23's reviewed bare template enables view-controller status bars.
         // Keep the complete generated file comparison; do not normalize this key away.
+        // The fleet-location review adds only its exact WhenInUse purpose to
+        // this production fixture; simulator isolation still preserves every byte.
         assert.match(plist.toString(), /<key>UIViewControllerBasedStatusBarAppearance<\/key>\s*<true\/>/);
         assert.deepEqual(plist, readFileSync(join(root, 'scripts/fixtures/production-info-plist-before-simulator.plist')), 'Generated production Info.plist must remain byte-identical');
         assert.ok(detector?.podspecPath, 'ordinary builds must retain the real ML Kit module');

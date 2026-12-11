@@ -13,6 +13,8 @@ import { SIMULATOR_TRACE } from './simulatorTrace';
 import { createNativeEventOutbox } from './nativeEventOutbox';
 import type { NativeEventAuthority, NativeEventResult } from './nativeEventOutbox';
 import type { PendingEvent, EventDelivery } from '../../lib/event-outbox.ts';
+import { FLEET_OPERATION_REJECTIONS, fleetOperationCommandFrom, fleetOperationReceiptFrom, fleetOperationsFrom } from './fleetOperationsModel';
+import type { FleetOperationCommand, FleetOperationReceipt, FleetOperationsMode, FleetOperationsResult, FleetOperationsSnapshot } from './fleetOperationsModel';
 
 const API_BASE = 'https://www.occulert.com';
 const AUTH_KEY = 'occulert.cloud.auth.v1';
@@ -680,6 +682,208 @@ export function getManagedFleet() {
 }
 export function getFleetSummary() {
   return readFleet('/api/fleet-summary?include_events=0', 403, summaryFrom);
+}
+
+export interface FleetInvitation {
+  id: string;
+  email: string;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+export interface FleetInvitationList { fleet: ManagedFleet; invitations: FleetInvitation[] }
+export interface CreatedFleetInvitation { id: string; email: string; expires_at: string; url: string }
+export type FleetInvitationResult<T> = { status: 'owner'; data: T } | { status:
+  'signed_out' | 'expired' | 'not_owner' | 'email_unverified' | 'invalid_email' | 'invalid_invitation'
+  | 'cannot_invite_self' | 'active_invitation_exists' | 'invitation_not_found' | 'too_soon'
+  | 'rate_limited' | 'unavailable' | 'uncertain' | 'account_changed' };
+type FleetInvitationFailure = Exclude<FleetInvitationResult<never>, { status: 'owner' }>;
+const INVITATION_PATH = '/api/fleet-invitations';
+const invitationIdIsValid = (value: unknown): value is string => typeof value === 'string'
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+function invitationEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (email.length > 240 || email.includes('\0') || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  // Reject unpaired UTF-16 surrogates without requiring String.isWellFormed in Hermes.
+  try { encodeURIComponent(email); } catch { return null; }
+  return email;
+}
+function invitationDate(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) throw Error('invalid_invitation_date');
+  return value;
+}
+function invitationFrom(value: unknown): FleetInvitation {
+  const row = record(value), email = invitationEmail(row.email);
+  if (!invitationIdIsValid(row.id) || !email) throw Error('invalid_invitation');
+  return { id: row.id, email, expires_at: invitationDate(row.expires_at),
+    accepted_at: row.accepted_at === null ? null : invitationDate(row.accepted_at),
+    revoked_at: row.revoked_at === null ? null : invitationDate(row.revoked_at),
+    created_at: invitationDate(row.created_at) };
+}
+function createdInvitationFrom(body: Record<string, unknown>): CreatedFleetInvitation {
+  const row = record(body.invitation), email = invitationEmail(row.email);
+  if (body.ok !== true || !invitationIdIsValid(row.id) || !email || typeof row.accept_path !== 'string'
+    || !/^\/accept-invite\.html#token=[A-Za-z0-9_-]{43}$/.test(row.accept_path)) throw Error('invalid_invitation');
+  return { id: row.id, email, expires_at: invitationDate(row.expires_at), url: API_BASE + row.accept_path };
+}
+function invitationFailure(status: number, body: Record<string, unknown>): FleetInvitationFailure | null {
+  if (status === 401) return { status: authCache ? 'expired' : 'signed_out' };
+  if (status === 403 && body.error === 'fleet_not_found') return { status: 'not_owner' };
+  if (status === 403 && body.error === 'email_not_verified') return { status: 'email_unverified' };
+  if (status === 400 && body.error === 'invalid_email') return { status: 'invalid_email' };
+  if (status === 400 && (body.error === 'invalid_invitation_id' || body.error === 'invalid_invitation')) return { status: 'invalid_invitation' };
+  if (status === 400 && body.error === 'cannot_invite_self') return { status: 'cannot_invite_self' };
+  if (status === 409 && body.error === 'active_invitation_exists') return { status: 'active_invitation_exists' };
+  if (status === 404 && body.error === 'invitation_not_found') return { status: 'invitation_not_found' };
+  if (status === 429 && body.error === 'resend_too_soon') return { status: 'too_soon' };
+  if (status === 429 && (body.error === 'too_many_pending_invitations' || body.error === 'invitation_rate_limited')) return { status: 'rate_limited' };
+  return null;
+}
+
+/** Listing is owner scoped and held only by the current view; raw tokens never appear here. */
+export async function getFleetInvitations(): Promise<FleetInvitationResult<FleetInvitationList>> {
+  if (SIMULATOR_TRACE) return { status: 'unavailable' };
+  const accountVersion = fleetAccountVersion;
+  try {
+    const auth = await loadAuth();
+    if (accountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (authCache === undefined) return { status: 'unavailable' };
+    if (!auth) return { status: 'signed_out' };
+    const result = await backendApi<Record<string, unknown>>('GET', INVITATION_PATH);
+    if (accountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (!result.ok) return invitationFailure(result.status, record(result.body)) ?? { status: 'unavailable' };
+    const body = record(result.body);
+    if (body.ok !== true || !Array.isArray(body.invitations) || body.invitations.length > 100) return { status: 'unavailable' };
+    const invitations = body.invitations.map(invitationFrom);
+    if (new Set(invitations.map(invitation => invitation.id.toLowerCase())).size !== invitations.length) return { status: 'unavailable' };
+    return { status: 'owner', data: { fleet: fleetFrom(body.fleet), invitations } };
+  } catch {
+    return { status: accountVersion !== fleetAccountVersion ? 'account_changed' : 'unavailable' };
+  }
+}
+
+/**
+ * A write sends at most one request. A lost response might hide a committed
+ * creation/replacement/revocation; never replay it or persist the one-time URL.
+ * The caller captures the account epoch before showing the form/confirmation.
+ */
+type FleetWriteCommonFailure = { status: 'signed_out' | 'expired' | 'unavailable' | 'uncertain' | 'account_changed' };
+async function mutateFleet<T, S extends 'owner' | 'ready', E extends { status: string }>(
+  path: '/api/fleet-invitations' | '/api/fleet-operations', method: 'POST' | 'DELETE', body: Record<string, unknown>,
+  expectedAccountVersion: number, select: (body: Record<string, unknown>) => T,
+  failure: (status: number, body: Record<string, unknown>) => E | null, success: S,
+): Promise<{ status: S; data: T } | E | FleetWriteCommonFailure> {
+  if (SIMULATOR_TRACE) return { status: 'unavailable' };
+  if (!Number.isSafeInteger(expectedAccountVersion) || expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+  let dispatched = false;
+  try {
+    const initialAuth = await loadAuth();
+    if (expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (authCache === undefined) return { status: 'unavailable' };
+    if (!initialAuth) return { status: 'signed_out' };
+    // Read-only refresh avoids changing the driver's sharing or saved login.
+    const auth = await refreshIfNeeded(false, true);
+    if (expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (!auth) return { status: authCache ? 'expired' : 'signed_out' };
+    if (auth.user.id !== initialAuth.user.id || !authIsCurrent(auth, authMutationVersion)) return { status: 'account_changed' };
+    dispatched = true;
+    const { response, body: resultBody } = await fetchJsonWithTimeout<Record<string, unknown>>(`${API_BASE}${path}`, {
+      method, headers: { Accept: 'application/json', Authorization: `Bearer ${auth.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    const result = record(resultBody);
+    if (!response.ok) return failure(response.status, result) ?? { status: 'uncertain' };
+    if (result.ok !== true) return { status: 'uncertain' };
+    return { status: success, data: select(result) };
+  } catch {
+    if (expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    return { status: dispatched ? 'uncertain' : 'unavailable' };
+  }
+}
+
+export function createFleetInvitation(email: string, expectedAccountVersion: number): Promise<FleetInvitationResult<CreatedFleetInvitation>> {
+  const normalized = invitationEmail(email);
+  if (!normalized) return Promise.resolve({ status: 'invalid_email' });
+  return mutateFleet(INVITATION_PATH, 'POST', { email: normalized }, expectedAccountVersion, body => {
+    const invitation = createdInvitationFrom(body);
+    if (invitation.email !== normalized) throw Error('invitation_recipient_changed');
+    return invitation;
+  }, invitationFailure, 'owner');
+}
+export function replaceFleetInvitation(invitationId: string, expectedAccountVersion: number): Promise<FleetInvitationResult<CreatedFleetInvitation>> {
+  if (!invitationIdIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
+  return mutateFleet(INVITATION_PATH, 'POST', { replace_invitation_id: invitationId }, expectedAccountVersion, body => {
+    const invitation = createdInvitationFrom(body);
+    if (invitation.id.toLowerCase() === invitationId.toLowerCase()) throw Error('invitation_not_replaced');
+    return invitation;
+  }, invitationFailure, 'owner');
+}
+export function revokeFleetInvitation(invitationId: string, expectedAccountVersion: number): Promise<FleetInvitationResult<FleetInvitation>> {
+  if (!invitationIdIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
+  return mutateFleet(INVITATION_PATH, 'DELETE', { invitation_id: invitationId }, expectedAccountVersion, body => {
+    const invitation = invitationFrom(body.invitation);
+    if (invitation.id.toLowerCase() !== invitationId.toLowerCase() || !invitation.revoked_at || invitation.accepted_at) throw Error('invitation_not_revoked');
+    return invitation;
+  }, invitationFailure, 'owner');
+}
+
+type FleetOperationsFailure = Exclude<FleetOperationsResult<never>, { status: 'ready' }>;
+const OPERATIONS_PATH = '/api/fleet-operations';
+function operationsFailure(status: number, body: Record<string, unknown>): FleetOperationsFailure | null {
+  if (status === 401) return { status: authCache ? 'expired' : 'signed_out' };
+  if (status === 501 && body.error === 'operations_disabled') return { status: 'disabled' };
+  if (status === 501 && body.error === 'backend_not_configured') return { status: 'unavailable' };
+  if (status === 403 && body.error === 'email_not_verified') return { status: 'email_unverified' };
+  if (status === 403 && body.error === 'fleet_not_found') return { status: 'not_owner' };
+  if (status === 403 && body.error === 'driver_not_in_active_fleet') return { status: 'not_in_fleet' };
+  const groups: Readonly<Record<number, readonly string[]>> = {
+    400: ['invalid_request', 'invalid_mode', 'invalid_query', 'invalid_location', 'invalid_odometer'],
+    403: ['manager_required', 'driver_required', 'location_sharing_off'],
+    404: ['truck_not_found', 'trip_not_found'],
+    409: ['already_checked_in', 'not_checked_in', 'driver_unavailable', 'truck_unavailable', 'trip_active', 'trip_not_active',
+      'request_conflict', 'request_scope_changed', 'membership_changed', 'fleet_changed', 'checkin_changed', 'location_changed', 'odometer_reversed', 'truck_limit', 'truck_exists', 'stale_location'],
+    429: ['operations_rate_limited'],
+    503: ['operations_not_ready', 'fleet_too_large'],
+  };
+  if (typeof body.error === 'string' && groups[status]?.includes(body.error)) {
+    const reason = FLEET_OPERATION_REJECTIONS.find(value => value === body.error);
+    if (reason) return { status: 'rejected', reason };
+  }
+  return null;
+}
+export function createFleetOperationRequestId(): string { return uuid.v4(); }
+
+/** The explicit mode chooses the verified server context; it grants no fleet authority. */
+export async function getFleetOperations(mode: FleetOperationsMode): Promise<FleetOperationsResult<FleetOperationsSnapshot>> {
+  if (SIMULATOR_TRACE) return { status: 'unavailable' };
+  if (mode !== 'manager' && mode !== 'driver') return { status: 'rejected', reason: 'invalid_mode' };
+  const accountVersion = fleetAccountVersion;
+  try {
+    const auth = await loadAuth();
+    if (accountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (authCache === undefined) return { status: 'unavailable' };
+    if (!auth) return { status: 'signed_out' };
+    const result = await backendApi<Record<string, unknown>>('GET', OPERATIONS_PATH + '?mode=' + mode);
+    if (accountVersion !== fleetAccountVersion) return { status: 'account_changed' };
+    if (!result.ok) return operationsFailure(result.status, record(result.body)) ?? { status: 'unavailable' };
+    const body = record(result.body);
+    if (body.ok !== true) return { status: 'unavailable' };
+    return { status: 'ready', data: fleetOperationsFrom(body.operations, mode) };
+  } catch {
+    return { status: accountVersion !== fleetAccountVersion ? 'account_changed' : 'unavailable' };
+  }
+}
+/** Retain one request UUID for the deliberate action; a lost response never triggers an automatic resend. */
+export function writeFleetOperation(command: FleetOperationCommand, expectedAccountVersion: number): Promise<FleetOperationsResult<FleetOperationReceipt>> {
+  let checked: FleetOperationCommand;
+  try { checked = fleetOperationCommandFrom(command); }
+  catch { return Promise.resolve({ status: 'rejected', reason: 'invalid_request' }); }
+  return mutateFleet(OPERATIONS_PATH, 'POST', checked, expectedAccountVersion,
+    body => fleetOperationReceiptFrom(body.result, checked), operationsFailure, 'ready');
 }
 
 async function ensureDriverProfile(syncContext?: { ownerId: string; consentVersion: number }): Promise<boolean> {

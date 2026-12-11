@@ -1,0 +1,214 @@
+# Fleet operations: manager work board and driver shifts
+
+## Delivery state
+
+This change prepares a working native fleet operations foundation for Richard's
+requested transfer-driver workflow. Build 65 has the earlier owner summary;
+this source does not update that installed binary. The new server endpoint is
+disabled unless `OCCULERT_FLEET_OPERATIONS_ENABLED=1`. No production migration,
+flag change, TestFlight build or real fleet-data change is part of source
+preparation. A review preview uses synthetic data only.
+
+The product is meant for quick updates while parked: check in, mark work
+availability, choose a truck, record where it is going, record arrival and add
+fuel or notes. Existing Occulert pre-drive checks, on-device detection, alerts,
+Watch delivery and deliberately shared session summaries remain separate.
+Availability is a driver's work status, never a computed safety clearance.
+
+## What each role can do
+
+| Workflow | Fleet manager | Driver |
+|---|---|---|
+| People | Read roster, check-in, availability and active trip | Read own check-in; set available or on break |
+| Check-in | See checked-in totals and individual state | Check in; check out with confirmation |
+| Trucks | Register truck/unit number and optional description; read current and latest movement | Choose an available truck while available |
+| Movements | Read fleet's active and recent from/to records, driver, times and notes | Read the same fleet movement board; start and finish own trip |
+| Fuel | Read fleet fuel entries | Record own fuel stop, optional amount, gallons/liters, USD cost, odometer and notes |
+| Location | Read a driver's voluntarily shared last point and its time/accuracy | Opt in per check-in; explicitly update one point; remove sharing |
+| Invitations | Create, share, replace or revoke one-time invitation links | Accept invitation using the existing website flow |
+| Safety | Read the existing protected session summary | Open Home's pre-drive path and use existing monitoring |
+
+The current manager role is the verified account that owns the fleet. It does
+not introduce delegated managers, dispatch assignments or an administrator
+role. An account's owned fleet and joined driver fleet may differ; manager and
+driver contexts are resolved independently by the server. Client-supplied
+mode and IDs cannot grant access. No account or test fleet is combined.
+
+### Trip and record semantics
+
+A driver must be checked in and available before starting a truck trip. The
+database permits only one active trip per driver and per truck. Another
+driver's occupied truck is unavailable. The trip records from/to text,
+server-timed departure, optional starting odometer and departure notes. The
+driver's display name is captured at departure. A later profile rename or
+move to another fleet cannot rewrite that historical name or expose the new
+fleet's profile through a former fleet's movement board.
+Finishing it records arrival time, optional ending odometer and arrival notes.
+An ending odometer cannot precede the starting reading. Odometer values retain
+the truck's displayed units; no conversion is implied.
+
+Checking out closes an open trip as **Arrival unconfirmed**. A membership
+change closes it with a different reason. Neither event invents an arrival.
+Drivers can record fuel for an active fleet truck while checked in. A matching
+own active trip is linked when present; a general truck fuel entry can exist
+without a trip. Fuel amount is optional: missing stays missing, never zero.
+When supplied, quantity must be positive. Cost is labeled USD. Notes do not
+upload a photograph, receipt, camera frame or audio recording.
+
+The initial release reads up to 200 trucks, roster drivers, current check-ins
+and active trips. If current fleet data exceeds the cap, it returns an
+explicit failure instead of showing partial availability totals. Recent
+history includes at most 100 ended/closed trips and 100 fuel entries. A
+manager receives fleet fuel entries; a driver receives only their own.
+The operations tables retain work history until the applicable driver/fleet
+deletion cascade; this version adds no scheduled retention purge or history
+export. The request receipt ledger is retained to support duplicate detection.
+
+## Location boundary
+
+Location is off at each new check-in. The driver must first read the sharing
+explanation and allow it for that check-in, then press **Update shared
+location** for each point. The app requests only foreground WhenInUse
+permission. It requests no background or Always access and does not observe
+a route. Denying permission leaves other work tools usable.
+
+The service retains one point per open check-in: latitude, longitude, accuracy
+and observation time. Only the driver and their fleet manager receive it.
+Other drivers receive no peer positions. Points older than 15 minutes are
+excluded from responses; the next operations read or write physically clears
+expired coordinates. Opt-out, checkout and membership changes clear the point
+immediately. Already open screens observe a remote removal when refreshed.
+Maps actions perform a fresh authorized read before opening a point and
+require the same check-in and consent revision. A read failure does not open
+cached coordinates. No point is added to fatigue-session summaries, AI input,
+invitation data, public aggregate TV views, or the request receipt ledger.
+
+The phone bridge discards readings if the account or foreground scope changes,
+the 30-second request deadline expires, or the result is mock, malformed,
+older than 60 seconds, or too inaccurate for the contract. A native permission
+sheet can temporarily hide the view while awaiting the same bounded request;
+actual backgrounding destroys it. The one-shot native position API does not
+expose cancellation of an already pending provider request. Cancellation here
+means discarding its result and preventing late submission, not claiming the
+provider stopped immediately.
+
+Each existing-shift mutation names the displayed check-in. Sharing changes and
+position updates also name its consent revision. An off/on transition advances
+that revision, so a delayed point prepared under previous consent cannot
+reappear. The server locks the actor/fleet and independently checks current
+ownership, membership, shift and truck state. A local mode switch never
+transfers a prepared update to another fleet.
+
+## Reliability and access controls
+
+`GET /api/fleet-operations?mode=manager|driver` reads the appropriate context.
+`POST /api/fleet-operations` accepts an allowlisted operation, a request UUID
+and `expected_fleet_id`, plus the action's fields. The fleet ID is a stale-view
+precondition, not authority. Verified bearer identity is rechecked server-side
+and active membership is resolved in the service-only database functions.
+New tables have RLS, explicit service-role CRUD grants and no direct anon or
+authenticated access. Functions have a fixed search path and revoked browser
+execution. Errors never expose service secrets or another fleet's records.
+
+The transaction records the UUID, normalized payload digest and resulting
+entity ID. A repeat with the same actor, context and body returns the original
+receipt; conflicting reuse is rejected. Receipt lookup precedes current-shift
+checks so a successful checkout can be acknowledged after the shift closes.
+The service allows 300 accepted new requests per actor in a rolling hour.
+Returning an existing receipt is free. Actual checkout and an enabled-to-off
+privacy exit remain possible when that budget is exhausted; repeatedly
+requesting an already-off state does not bypass the budget.
+
+The client keeps work data and pending receipts only in foreground memory.
+It never silently retries a write. An unknown response requires a fresh read
+before another action. Explicit retry sends the original command and UUID.
+Ordinary changes remain blocked while an uncertain receipt is unresolved;
+privacy exits can proceed after revalidation and retain their own uncertain
+receipts if necessary. Retry controls identify the affected action. Changing
+account, backgrounding or leaving clears the view and in-memory pending
+commands. After returning, inspect current activity before entering a
+replacement. This version has no offline work queue or automatic background
+sync, and does not claim to resolve a lost response across app termination.
+
+## Rollout and recovery
+
+1. Review the prepared source and exact-head required checks. Confirm the
+   operations flag is absent/off in the target environment.
+2. With project-owner approval, inspect the canonical migration ledger and
+   apply missing prerequisites in order, then
+   `20261211050208_fleet_operations.sql`. Do not replay an existing baseline.
+3. Independently verify tables, indexes, constraints, service grants, RLS,
+   function execution ACLs and the driver-membership cleanup trigger. Use
+   synthetic accounts to verify cross-fleet denial and receipt replay.
+4. Deploy reviewed routes with the flag still off. The existing twelve-function
+   deployment budget stays intact. A missing database function fails closed;
+   there is no direct-insert fallback.
+5. Review the new phone purpose text, public privacy copy and corresponding App
+   Store privacy answers. The schema-2 source/IPA gates require precisely the
+   reviewed foreground location capability. Watch receives no location access.
+6. Prepare and inspect a new iPhone/Watch build through the existing TestFlight
+   control. Approval to build or submit this feature must bind that exact
+   source and archive. Build 65's acceptance does not certify it.
+7. Enable the flag only for the approved testing environment/fleets and complete
+   the physical cases below. The flag applies to the environment, not an
+   individual fleet; restrict testing accounts and environment accordingly.
+
+Disabling the flag stops both reads and writes to these operations routes and
+leaves existing safety paths available. It does not delete retained work data
+or immediately run expiry cleanup. If the flag must be turned off urgently,
+remove current points through an authorized administrative cleanup as part of
+incident recovery; re-enable only after the cause is understood. Routine
+rollback leaves the schema in place, avoiding destructive history loss.
+
+## Local review preview
+
+After installing the root and native dependencies, run
+`node native-app/scripts/preview-fleet-manager.mjs` from the repository root.
+Open the generated `native-app/.cache/fleet-preview/index.html` in a local browser. It
+renders the actual native `FleetOperationsPanel` through React Native Web,
+with a manager/driver switch and synthetic records. Tabs and forms use the
+real component; mocked work updates affect only memory and reset on reload.
+
+The preview says **sample data** throughout. Its bundle excludes the real
+cloud, authentication and location modules, blocks network requests, and
+replaces Maps/navigation with explanatory notices. This is a review tool,
+not an iOS simulator, live account session or evidence of device acceptance.
+
+## Device acceptance
+
+Record exact build/source, device/iOS, tester, date and result. Use parked
+devices, synthetic drivers and an isolated approved fleet. All rows remain
+unverified until exercised on that binary.
+
+| Case | Expected behavior |
+|---|---|
+| Owner and driver accounts | Owner sees work board and invitations; joined driver sees My shift. An unjoined or signed-out account gets clear guidance. |
+| Two accounts/fleets | Switch accounts with open forms, dialogs and delayed responses; former data stays cleared and no prepared write reaches the new fleet. |
+| Check-in and availability | Check in once; manager refresh sees the driver. Available/break changes appear accurately. Check-out removes the open shift. |
+| Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
+| Departure and arrival | Both roles see from/to, unit, driver and notes. Arrival records an end; check-out without arrival remains unconfirmed. |
+| Fuel and missing values | Record amount/cost/odometer/notes; verify manager visibility, driver self-scope and absence of peer fuel. Omitted values stay missing. |
+| Lost write response | Interrupt transport after a possible accepted write, refresh, then explicitly retry its named action. The original UUID produces one record. Privacy exits remain accessible after the refresh. |
+| Location denied | Deny the OS prompt. Check-in, trip and fuel workflows remain available. No point is sent. |
+| Location approved | Opt in, update once, compare time/accuracy and last shared Maps action. No automatic refresh of location occurs while moving or backgrounded. |
+| Prompt interruptions | Switch accounts/background or leave a permission sheet unresolved. No stale GPS result is submitted. |
+| Revocation and expiry | Turn sharing off, check out, change membership, or wait past expiry. Manager's fresh read and Maps action cannot reuse the former point. Off/on rejects an older delayed update. |
+| Outage | Reads show unavailable; uncertain writes require review. Cached locations never open after failed revalidation. Local safety remains independent. |
+| Accessibility | VoiceOver, large text, long unit/names, keyboard, small screen and landscape: tabs, fields, status and actions remain reachable and labeled. |
+| Safety continuity | Use the existing pre-drive/recovery flow and monitoring, Watch and audio acceptance. Work records do not change thresholds or delivery. |
+
+Automated evidence includes real migration replay and role denial in PGlite,
+API/model projection tests, actual React hook/panel interaction tests, the
+foreground location bridge, Expo introspection/prebuild, and source/IPA fixture
+gates. A single-connection embedded database does not establish production
+multi-connection performance, and Linux signing fixtures do not substitute for
+the macOS archive inspection or physical device tests.
+
+## Deliberately later scope
+
+This foundation does not yet include an always-live map, background tracking,
+dispatcher-assigned work queues, push job offers, route optimization, a full
+truck maintenance/inspection workflow, fuel receipt photos, configurable
+currencies, payroll/timekeeping certification, or integration with U-Haul.
+These are future product choices. The current workflow is an independent
+Occulert design, with explicit work updates and the existing safety tools.

@@ -72,6 +72,14 @@ class Fixture:
                                    {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
                                     "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]}]}
 
+    def foreground_location(self):
+        self.contract["schema"] = 2
+        self.contract["foregroundLocation"] = {"mode": "foreground", "purpose": INSPECTOR.FOREGROUND_LOCATION_PROMPT}
+        self.contract["phone"]["permissions"][INSPECTOR.FOREGROUND_LOCATION_PERMISSION] = INSPECTOR.FOREGROUND_LOCATION_PROMPT
+        self.contract["phone"]["requiredPermissions"].append(INSPECTOR.FOREGROUND_LOCATION_PERMISSION)
+        self.infos["phone"][INSPECTOR.FOREGROUND_LOCATION_PERMISSION] = INSPECTOR.FOREGROUND_LOCATION_PROMPT
+        self.manifest["NSPrivacyCollectedDataTypes"] = [copy.deepcopy(INSPECTOR.PRECISE_LOCATION_DISCLOSURE)]
+
     def write(self, extras=None):
         entries = dict(self.entries)
         for role, path in (("phone", PHONE), ("watch", WATCH)):
@@ -170,6 +178,65 @@ class ArchiveTests(unittest.TestCase):
                 with self.subTest(role=role, key=key):
                     self.check_rejected(lambda f: f.infos[role].update({key: "unexpected"}))
         self.check_rejected(lambda f: f.infos["phone"].update(UIBackgroundModes=["audio", "location"]))
+
+    def test_reviewed_foreground_location_has_truthful_separate_permission_and_privacy_evidence(self):
+        self.fixture.foreground_location()
+        self.fixture.write()
+        report = self.fixture.inspect()
+        self.assertEqual(report["schema"], 2)
+        self.assertFalse(report["phone"]["locationAndMicrophoneAbsent"])
+        self.assertTrue(report["watch"]["locationAndMicrophoneAbsent"])
+        self.assertEqual(report["phone"]["permissionPrompts"][INSPECTOR.FOREGROUND_LOCATION_PERMISSION],
+                         INSPECTOR.FOREGROUND_LOCATION_PROMPT)
+        for role in ("phone", "watch"):
+            for key in ("locationPermissionsMatchSource", "microphoneAbsent", "backgroundLocationAbsent"):
+                self.assertTrue(report[role][key])
+        self.assertTrue(report["privacy"]["phonePreciseLocationDeclared"])
+        self.assertTrue(report["privacy"]["watchLocationAbsent"])
+        self.assertEqual(report["privacy"]["linkedDataEntries"], 1)
+
+    def test_foreground_location_requires_exact_source_contract_and_binary_purpose(self):
+        changes = [
+            lambda f: f.contract.pop("foregroundLocation"),
+            lambda f: f.contract["foregroundLocation"].update(mode="background"),
+            lambda f: f.contract["foregroundLocation"].update(purpose="different purpose"),
+            lambda f: f.contract.update(schema=1),
+            lambda f: f.contract["phone"]["permissions"].pop(INSPECTOR.FOREGROUND_LOCATION_PERMISSION),
+            lambda f: f.contract["phone"]["requiredPermissions"].remove(INSPECTOR.FOREGROUND_LOCATION_PERMISSION),
+            lambda f: f.infos["phone"].pop(INSPECTOR.FOREGROUND_LOCATION_PERMISSION),
+            lambda f: f.infos["phone"].update({INSPECTOR.FOREGROUND_LOCATION_PERMISSION: "different purpose"}),
+        ]
+        for role in ("phone", "watch"):
+            for key in ("NSLocationAlwaysUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription",
+                        "NSLocationTemporaryUsageDescriptionDictionary", "NSMicrophoneUsageDescription"):
+                changes.append(lambda f, role=role, key=key: f.infos[role].update({key: "unreviewed"}))
+            changes.append(lambda f, role=role: f.infos[role].update(UIBackgroundModes=["location"]))
+        changes.append(lambda f: f.infos["watch"].update({INSPECTOR.FOREGROUND_LOCATION_PERMISSION: INSPECTOR.FOREGROUND_LOCATION_PROMPT}))
+        for change in changes:
+            def invalid(f):
+                f.foreground_location()
+                change(f)
+            self.check_rejected(invalid)
+
+    def test_foreground_location_disclosure_is_linked_for_app_functionality_and_absent_on_watch(self):
+        for change in [
+            lambda f: f.manifest.update(NSPrivacyCollectedDataTypes=[]),
+            lambda f: f.manifest["NSPrivacyCollectedDataTypes"][0].update(NSPrivacyCollectedDataTypeLinked=False),
+            lambda f: f.manifest["NSPrivacyCollectedDataTypes"][0].update(NSPrivacyCollectedDataTypeTracking=True),
+            lambda f: f.manifest["NSPrivacyCollectedDataTypes"][0].update(NSPrivacyCollectedDataTypePurposes=["NSPrivacyCollectedDataTypePurposeAnalytics"]),
+            lambda f: f.manifest["NSPrivacyCollectedDataTypes"][0].update(NSPrivacyCollectedDataType="NSPrivacyCollectedDataTypeCoarseLocation"),
+            lambda f: f.watch_manifest.update(NSPrivacyCollectedDataTypes=[copy.deepcopy(INSPECTOR.PRECISE_LOCATION_DISCLOSURE)]),
+        ]:
+            def invalid(f):
+                f.foreground_location()
+                change(f)
+            self.check_rejected(invalid)
+        self.fixture.foreground_location()
+        self.fixture.entries[WATCH + "/Extra.bundle/PrivacyInfo.xcprivacy"] = plistlib.dumps({
+            "NSPrivacyTracking": False, "NSPrivacyCollectedDataTypes": [copy.deepcopy(INSPECTOR.PRECISE_LOCATION_DISCLOSURE)]})
+        self.fixture.write()
+        with self.assertRaisesRegex(ValueError, "watch-location-disclosure"):
+            self.fixture.inspect()
 
     def test_archive_detectable_experiments_and_feature_entitlements_rejected(self):
         self.check_rejected(lambda f: f.infos["phone"].update(OcculertSimulatorTrace=True))

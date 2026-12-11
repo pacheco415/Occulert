@@ -17,6 +17,14 @@ export const OFF_FLAGS = Object.freeze([
   'OCCULERT_SIMULATOR_TRACE',
 ]);
 export const ABSENT_FLAGS = Object.freeze(['OCCULERT_SIMULATOR_PROFILE', 'OCCULERT_SIMULATOR_PLATFORM']);
+export const FOREGROUND_LOCATION_PROMPT = 'Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift.';
+export const FOREGROUND_LOCATION_PERMISSION = 'NSLocationWhenInUseUsageDescription';
+const preciseLocationDisclosure = Object.freeze({
+  NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypePreciseLocation',
+  NSPrivacyCollectedDataTypeLinked: true,
+  NSPrivacyCollectedDataTypeTracking: false,
+  NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+});
 export const REQUIRED_WORKFLOWS = Object.freeze({
   'site-audit.yml': ['audit'],
   'browser-smoke.yml': ['browser (chromium)', 'browser (webkit)', 'smoke', 'offline-runtime-repeat'],
@@ -261,6 +269,36 @@ export function validateFlags(environment) {
   for (const key of ABSENT_FLAGS) assert.ok(!Object.hasOwn(environment, key), 'Simulator profile variables must be absent.');
 }
 
+export function sourceLocationPolicy(app) {
+  const plugins = (app?.plugins ?? []).filter(value => value === 'expo-location' || Array.isArray(value) && value[0] === 'expo-location');
+  const locationKeys = Object.keys(app?.ios?.infoPlist ?? {}).filter(key => key.startsWith('NSLocation'));
+  const manifest = app?.ios?.privacyManifests ?? {};
+  const locationData = (manifest.NSPrivacyCollectedDataTypes ?? []).filter(value => /Location$/.test(value?.NSPrivacyCollectedDataType ?? ''));
+  if (!plugins.length) {
+    assert.deepEqual(locationKeys, [], 'Location permission needs the reviewed foreground source configuration.');
+    assert.deepEqual(locationData, [], 'Location disclosure needs the reviewed foreground source configuration.');
+    return null;
+  }
+  assert.equal(plugins.length, 1, 'Exactly one foreground location plugin is allowed.');
+  const options = Array.isArray(plugins[0]) ? plugins[0][1] : null;
+  assert.ok(record(options), 'Location plugin options must be explicit.');
+  assert.deepEqual(options, {
+    locationAlwaysAndWhenInUsePermission: false, locationAlwaysPermission: false,
+    locationWhenInUsePermission: FOREGROUND_LOCATION_PROMPT,
+    motionUsagePermission: app.ios.infoPlist.NSMotionUsageDescription,
+    locationFullAccuracyPermission: false, isIosBackgroundLocationEnabled: false,
+    isAndroidBackgroundLocationEnabled: false, isAndroidForegroundServiceEnabled: false,
+    isAndroidMotionActivityEnabled: false,
+  }, 'Only the reviewed foreground location configuration may ship.');
+  assert.deepEqual(locationKeys, [FOREGROUND_LOCATION_PERMISSION], 'Always or additional location purposes require separate review.');
+  assert.equal(app.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION], FOREGROUND_LOCATION_PROMPT, 'The location purpose changed.');
+  assert.deepEqual(app.ios.infoPlist.UIBackgroundModes, ['audio'], 'Background location must remain disabled.');
+  assert.equal(manifest.NSPrivacyTracking, false, 'Location must not be used for tracking.');
+  assert.deepEqual(manifest.NSPrivacyTrackingDomains, [], 'Tracking domains require separate review.');
+  assert.deepEqual(locationData, [preciseLocationDisclosure], 'Foreground fleet location requires a linked app-functionality disclosure.');
+  return { mode: 'foreground', purpose: FOREGROUND_LOCATION_PROMPT };
+}
+
 export function validateSourceConfig(app, eas) {
   assert.equal(app?.name, 'Occulert', 'Unexpected app name.');
   assert.equal(app?.slug, RELEASE.slug, 'Unexpected app slug.');
@@ -271,6 +309,7 @@ export function validateSourceConfig(app, eas) {
   assert.equal(app?.extra?.eas?.projectId, RELEASE.projectId, 'Unexpected EAS project.');
   assert.ok(!app?.extra?.simulatorTrace && !app?.ios?.infoPlist?.OcculertSimulatorTrace, 'Simulator configuration cannot ship.');
   assert.ok(!Object.hasOwn(app.ios, 'buildNumber'), 'EAS must remain the remote build-number authority.');
+  sourceLocationPolicy(app);
   assert.equal(eas?.cli?.appVersionSource, 'remote', 'Remote version authority must remain enabled.');
   const profile = eas?.build?.production;
   assert.ok(record(profile) && !profile.extends, 'Production must be explicit and must not inherit another profile.');
@@ -378,7 +417,11 @@ export function buildSummary(build, { sourceSha, buildId, finished = true }) {
 
 export function validateArchiveReview(report, { source, build, artifact }) {
   assert.ok(record(report) && JSON.stringify(report).length <= 16384, 'Archive inspection report is missing or oversized.');
-  assert.equal(report.schema, 1, 'Unknown archive inspection schema.');
+  assert.ok(report.schema === 1 || report.schema === 2, 'Unknown archive inspection schema.');
+  const foregroundLocation = report.schema === 2;
+  if (foregroundLocation) assert.deepEqual(report.foregroundLocation,
+    { mode: 'foreground', purpose: FOREGROUND_LOCATION_PROMPT }, 'Foreground location inspection must match the reviewed source contract.');
+  else assert.ok(!Object.hasOwn(report, 'foregroundLocation'), 'Legacy inspection cannot claim foreground location.');
   assert.equal(report.reviewable, true, 'Archive inspection did not pass.');
   assert.equal(report.sourceSha, source.sourceSha, 'Inspection source differs.');
   assert.equal(report.nativeTree, source.nativeTree, 'Inspection native tree differs.');
@@ -388,17 +431,19 @@ export function validateArchiveReview(report, { source, build, artifact }) {
   assert.equal(report.appBuildVersion, build.appBuildVersion, 'Inspection build number differs.');
   assert.ok(isoDate(report.inspectedAt), 'Inspection timestamp is missing.');
   assert.ok(Number.isSafeInteger(report.archiveEntries) && report.archiveEntries > 0 && report.archiveEntries <= 30000, 'Invalid archive inventory.');
-  const output = { schema: 1, reviewable: true, sourceSha: report.sourceSha, nativeTree: report.nativeTree,
+  const output = { schema: report.schema, ...(foregroundLocation ? { foregroundLocation: report.foregroundLocation } : {}),
+    reviewable: true, sourceSha: report.sourceSha, nativeTree: report.nativeTree,
     buildIdSha256: report.buildIdSha256, artifactSha256: report.artifactSha256,
     appVersion: report.appVersion, appBuildVersion: report.appBuildVersion,
     inspectedAt: report.inspectedAt, archiveEntries: report.archiveEntries };
   const checks = ['bundleMatchesSource', 'versionMatchesSource', 'buildMatchesRemote',
     'devicePlatformMatches', 'signatureIntegrityVerified', 'storeProfileShapeMatched',
     'profileCurrentAtInspection', 'signerCertificateAllowedByProfile', 'entitlementsAllowedByProfile',
-    'sourceEntitlementsMatched', 'debuggingDisabled', 'locationAndMicrophoneAbsent',
+    'sourceEntitlementsMatched', 'debuggingDisabled',
     'healthBackgroundDisabled', 'multitaskingCameraDisabled'];
   const prompts = ['NSCameraUsageDescription', 'NSMotionUsageDescription', 'NSHealthShareUsageDescription',
-    'NSHealthUpdateUsageDescription', 'NSFaceIDUsageDescription', 'NSLocalNetworkUsageDescription'];
+    'NSHealthUpdateUsageDescription', 'NSFaceIDUsageDescription', 'NSLocalNetworkUsageDescription',
+    ...(foregroundLocation ? [FOREGROUND_LOCATION_PERMISSION] : [])];
   for (const role of ['phone', 'watch']) {
     assert.ok(record(report[role]), 'Inspection target is missing.');
     const target = {};
@@ -406,9 +451,19 @@ export function validateArchiveReview(report, { source, build, artifact }) {
       assert.equal(report[role][key], true, 'An archive target check did not pass.');
       target[key] = true;
     }
+    const locationAbsent = !foregroundLocation || role === 'watch';
+    assert.equal(report[role].locationAndMicrophoneAbsent, locationAbsent, 'Location absence report contradicts the inspected permissions.');
+    target.locationAndMicrophoneAbsent = locationAbsent;
+    if (foregroundLocation) for (const key of ['locationPermissionsMatchSource', 'microphoneAbsent', 'backgroundLocationAbsent']) {
+      assert.equal(report[role][key], true, 'Foreground-only location checks are missing.'); target[key] = true;
+    }
     const values = report[role].permissionPrompts;
     assert.ok(record(values) && Object.keys(values).every(key => prompts.includes(key)), 'Unexpected public permission inventory.');
-    if (role === 'phone') assert.ok(prompts.slice(0, 4).every(key => Object.hasOwn(values, key)), 'Required phone purposes are missing.');
+    if (role === 'phone') {
+      assert.ok(prompts.slice(0, 4).every(key => Object.hasOwn(values, key)), 'Required phone purposes are missing.');
+      if (foregroundLocation) assert.equal(values[FOREGROUND_LOCATION_PERMISSION], FOREGROUND_LOCATION_PROMPT,
+        'The source-reviewed foreground location purpose is missing or changed.');
+    }
     else assert.equal(Object.keys(values).length, 0, 'Watch purposes require separate review.');
     target.permissionPrompts = {};
     for (const key of prompts) if (Object.hasOwn(values, key)) {
@@ -448,6 +503,12 @@ export function validateArchiveReview(report, { source, build, artifact }) {
   output.privacy = { ...counts, phoneRootManifestPresent: true,
     watchRootManifestPresent: true, watchTimerReasonDeclared: true, schemasChecked: true, trackingDeclared: false,
     manifestSetSha256: privacy.manifestSetSha256, requiredReasons };
+  if (foregroundLocation) {
+    assert.ok(privacy.collectedDataEntries >= 1 && privacy.linkedDataEntries >= 1, 'Linked precise location must appear in the inventory.');
+    for (const key of ['phonePreciseLocationDeclared', 'watchLocationAbsent']) {
+      assert.equal(privacy[key], true, 'Foreground location privacy disclosure does not match the source.'); output.privacy[key] = true;
+    }
+  }
   for (const key of ['watchCompanionMatches', 'productionEnvironmentVerified', 'simulatorPlistDisabled']) {
     assert.equal(report[key], true, 'Archive production check is missing.'); output[key] = true;
   }

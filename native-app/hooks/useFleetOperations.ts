@@ -1,0 +1,306 @@
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import {
+  createFleetOperationRequestId, getFleetAccountVersion, getFleetOperations,
+  subscribeFleetAccount, writeFleetOperation,
+} from '../lib/cloudSync';
+import type {
+  FleetOperationCommand, FleetOperationsMode, FleetOperationsResult, FleetOperationsSnapshot,
+} from '../lib/fleetOperationsModel';
+import { strings } from '../lib/strings';
+
+const copy = strings.operations;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type FleetOperationDraft = DistributiveOmit<FleetOperationCommand, 'request_id' | 'expected_fleet_id'>;
+type Scope = { account: number; mode: FleetOperationsMode; generation: number };
+type View = { scope: Scope; result: FleetOperationsResult<FleetOperationsSnapshot> };
+type Prepared = { command: FleetOperationDraft } | { notice: string } | null;
+type Pending = { scope: Scope; command: FleetOperationCommand };
+
+const isPrivacyExit = (command: FleetOperationDraft) => command.mode === 'driver'
+  && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
+function actionLabel(command: FleetOperationCommand): string {
+  switch (command.action) {
+    case 'register_truck': return copy.addTruck;
+    case 'check_in': return copy.checkIn;
+    case 'check_out': return copy.checkOut;
+    case 'set_availability': return command.availability === 'break' ? copy.takeBreak : copy.markAvailable;
+    case 'set_location_sharing': return command.enabled ? copy.allowLocation : copy.stopLocation;
+    case 'update_location': return copy.updateLocation;
+    case 'start_trip': return copy.startTrip;
+    case 'end_trip': return copy.endTrip;
+    case 'add_fuel': return copy.addFuel;
+  }
+}
+function obsoleteLocationRequest(command: FleetOperationCommand, snapshot: FleetOperationsSnapshot): boolean {
+  if (command.action !== 'update_location'
+    && !(command.action === 'set_location_sharing' && command.enabled)) return false;
+  const checkin = snapshot.checkins.find(row => row.id === command.checkin_id && row.driver_id === snapshot.viewer.driver_id);
+  return !checkin || checkin.location_revision !== command.location_revision
+    || command.action === 'update_location' && !checkin.location_sharing;
+}
+function obsoletePrivacyExit(command: FleetOperationCommand, snapshot: FleetOperationsSnapshot): boolean {
+  if (command.action !== 'check_out'
+    && !(command.action === 'set_location_sharing' && !command.enabled)) return false;
+  const checkin = snapshot.checkins.find(row => row.id === command.checkin_id && row.driver_id === snapshot.viewer.driver_id);
+  return !checkin || command.action === 'set_location_sharing' && checkin.location_revision !== command.location_revision;
+}
+function samePrivacyExit(pending: FleetOperationCommand, next: FleetOperationDraft): boolean {
+  if (pending.action === 'check_out' && next.action === 'check_out') return pending.checkin_id === next.checkin_id;
+  return pending.action === 'set_location_sharing' && !pending.enabled
+    && next.action === 'set_location_sharing' && !next.enabled
+    && pending.checkin_id === next.checkin_id && pending.location_revision === next.location_revision;
+}
+function locationRetryBlocked(command: FleetOperationCommand, pending: Pending[]): boolean {
+  if (command.action !== 'update_location'
+    && !(command.action === 'set_location_sharing' && command.enabled)) return false;
+  return pending.some(entry => isPrivacyExit(entry.command)
+    && 'checkin_id' in entry.command && entry.command.checkin_id === command.checkin_id);
+}
+
+export function fleetOperationMessage(result: Exclude<FleetOperationsResult<unknown>, { status: 'ready' }>): string {
+  if (result.status === 'rejected') {
+    switch (result.reason) {
+      case 'checkin_changed': return copy.errors.shiftChanged;
+      case 'location_changed': return copy.errors.locationChanged;
+      case 'fleet_changed': case 'membership_changed': case 'request_scope_changed': return copy.errors.fleetChanged;
+      case 'not_checked_in': return copy.errors.notCheckedIn;
+      case 'already_checked_in': return copy.errors.alreadyCheckedIn;
+      case 'driver_unavailable': return copy.errors.unavailableDriver;
+      case 'truck_unavailable': return copy.errors.truckUnavailable;
+      case 'trip_active': return copy.errors.tripActive;
+      case 'trip_not_active': case 'trip_not_found': return copy.errors.tripNotActive;
+      case 'location_sharing_off': return copy.errors.locationOff;
+      case 'odometer_reversed': return copy.errors.odometerReversed;
+      case 'operations_rate_limited': return copy.errors.rateLimited;
+      case 'invalid_request': case 'invalid_location': case 'invalid_odometer': return copy.validation;
+      default: return copy.rejected;
+    }
+  }
+  return ({ disabled: copy.disabled, signed_out: copy.signedOut, expired: copy.expired,
+    email_unverified: copy.emailUnverified, not_owner: copy.notOwner, not_in_fleet: copy.notInFleet,
+    unavailable: copy.unavailable, uncertain: copy.uncertain, account_changed: copy.accountChanged })[result.status];
+}
+
+/** Work data and unresolved requests stay in foreground, account-scoped memory. Mutations are never retried automatically. */
+export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: string) {
+  const account = useSyncExternalStore(subscribeFleetAccount, getFleetAccountVersion, getFleetAccountVersion);
+  const context = useRef({ account, mode, expectedFleetId });
+  context.current = { account, mode, expectedFleetId };
+  const generation = useRef(0), focused = useRef(false), active = useRef(AppState.currentState === 'active');
+  const request = useRef<object | null>(null), needsRefresh = useRef(false);
+  // At most one original unresolved update plus one removal and one checkout.
+  // Repeating either privacy exit retries its exact UUID rather than adding work.
+  const uncertain = useRef<Pending[]>([]);
+  const permissionPause = useRef<object | null>(null);
+  const viewRef = useRef<View | null>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false), [message, setMessage] = useState<string | null>(null);
+
+  const capture = useCallback((): Scope => ({ account: context.current.account, mode: context.current.mode, generation: generation.current }), []);
+  const current = useCallback((scope: Scope) => focused.current && active.current
+    && scope.account === getFleetAccountVersion() && scope.account === context.current.account
+    && scope.mode === context.current.mode && scope.generation === generation.current, []);
+  const adopt = useCallback((scope: Scope, result: FleetOperationsResult<FleetOperationsSnapshot>) => {
+    if (!current(scope)) return;
+    const checked: FleetOperationsResult<FleetOperationsSnapshot> = result.status === 'ready'
+      && context.current.expectedFleetId && result.data.fleet.id !== context.current.expectedFleetId
+      ? { status: 'rejected', reason: 'fleet_changed' } : result;
+    const next = { scope, result: checked };
+    viewRef.current = next; setView(next);
+    if (checked.status === 'ready') {
+      if (uncertain.current.some(pending => pending.command.expected_fleet_id !== checked.data.fleet.id)) {
+        uncertain.current = []; setMessage(copy.errors.fleetChanged);
+      } else {
+        const retiredLocation = uncertain.current.some(pending => obsoleteLocationRequest(pending.command, checked.data));
+        const retiredExit = uncertain.current.some(pending => obsoletePrivacyExit(pending.command, checked.data));
+        if (retiredLocation || retiredExit) {
+          // The changed shift/revision fences the old mutation out. Retire its
+          // payload without resending it or claiming its earlier result.
+          uncertain.current = uncertain.current.filter(pending => !obsoleteLocationRequest(pending.command, checked.data)
+            && !obsoletePrivacyExit(pending.command, checked.data));
+          setMessage([retiredLocation ? copy.locationRequestRetired : '', retiredExit ? copy.privacyExitRetired : ''].filter(Boolean).join(' '));
+        }
+      }
+      needsRefresh.current = false; setBlocked(uncertain.current.length > 0);
+    } else if (['signed_out', 'expired', 'not_owner', 'not_in_fleet', 'email_unverified', 'account_changed'].includes(checked.status)
+      || checked.status === 'rejected' && checked.reason === 'fleet_changed') {
+      uncertain.current = []; needsRefresh.current = false; setBlocked(false);
+    }
+  }, [current]);
+  const clear = useCallback(() => {
+    generation.current++; request.current = null; viewRef.current = null; needsRefresh.current = false;
+    uncertain.current = []; permissionPause.current = null;
+    setView(null); setBusy(false); setBlocked(false); setMessage(null);
+  }, []);
+  const read = useCallback(async (scope: Scope) => {
+    try { return await getFleetOperations(scope.mode); }
+    catch { return { status: 'unavailable' } as const; }
+  }, []);
+  const refresh = useCallback(() => {
+    const scope = capture();
+    if (!current(scope) || request.current) return;
+    const token = {}; request.current = token;
+    viewRef.current = null; setView(null); setBusy(true); setMessage(null);
+    void read(scope).then(result => {
+      if (request.current === token) adopt(scope, result);
+    }).finally(() => {
+      if (request.current !== token) return;
+      request.current = null;
+      if (current(scope)) setBusy(false);
+    });
+  }, [adopt, capture, current, read]);
+
+  useFocusEffect(useCallback(() => {
+    focused.current = true; active.current = AppState.currentState === 'active';
+    const subscription = AppState.addEventListener('change', state => {
+      active.current = state === 'active';
+      if (state === 'inactive' && request.current && permissionPause.current === request.current) {
+        // Hide the view during the native permission sheet. Backgrounding or an
+        // account/mode change still destroys this bounded, explicitly requested operation.
+        setView(null);
+      } else if (active.current) {
+        if (request.current && permissionPause.current === request.current && viewRef.current && current(viewRef.current.scope)) {
+          setView(viewRef.current);
+        } else refresh();
+      } else clear();
+    });
+    refresh();
+    return () => { focused.current = false; subscription.remove(); clear(); };
+  }, [account, mode, expectedFleetId, clear, current, refresh]));
+
+  const remember = useCallback((scope: Scope, command: FleetOperationCommand) => {
+    if (!uncertain.current.some(pending => pending.command.request_id === command.request_id)) {
+      uncertain.current = [...uncertain.current, { scope, command }];
+    }
+    needsRefresh.current = true; setBlocked(true);
+  }, []);
+
+  const retryUncertain = useCallback(async (requestId: string) => {
+    const pending = uncertain.current.find(entry => entry.command.request_id === requestId);
+    const latest = viewRef.current;
+    if (!pending || request.current || needsRefresh.current || !current(pending.scope)
+      || locationRetryBlocked(pending.command, uncertain.current)
+      || latest?.result.status !== 'ready' || latest.result.data.fleet.id !== pending.command.expected_fleet_id) return;
+    const token = {}; request.current = token; setBusy(true); setMessage(null);
+    try {
+      // Only an explicit retry sends this original command and UUID. A receipt
+      // can resolve it after a privacy exit without applying the operation again.
+      const result = await writeFleetOperation(pending.command, pending.scope.account);
+      if (request.current !== token || !current(pending.scope)) return;
+      setMessage(result.status === 'ready' ? copy.saved : fleetOperationMessage(result));
+      if (result.status !== 'ready' && result.status !== 'rejected') {
+        needsRefresh.current = true; setBlocked(true);
+        if (['signed_out', 'expired', 'not_owner', 'not_in_fleet', 'email_unverified', 'account_changed', 'disabled'].includes(result.status)) {
+          adopt(pending.scope, result as FleetOperationsResult<FleetOperationsSnapshot>);
+        }
+        return;
+      }
+      uncertain.current = uncertain.current.filter(entry => entry.command.request_id !== requestId);
+      setBlocked(uncertain.current.length > 0);
+      const updated = await read(pending.scope);
+      if (request.current === token) adopt(pending.scope, updated);
+    } catch {
+      if (request.current === token && current(pending.scope)) {
+        needsRefresh.current = true; setBlocked(true); setMessage(copy.uncertain);
+      }
+    } finally {
+      if (request.current === token) { request.current = null; if (current(pending.scope)) setBusy(false); }
+    }
+  }, [adopt, current, read]);
+
+  const perform = useCallback(async (snapshot: FleetOperationsSnapshot,
+    prepare: (isCurrent: () => boolean) => Prepared | Promise<Prepared>,
+    options: { allowPermissionPause?: boolean; privacyExit?: boolean } = {}): Promise<boolean> => {
+    const scope = capture();
+    const sameView = () => current(scope) && viewRef.current?.result.status === 'ready'
+      && viewRef.current.result.data === snapshot;
+    if (!sameView() || request.current || needsRefresh.current || uncertain.current.length > 0 && !options.privacyExit) return false;
+    const token = {}; request.current = token; setBusy(true); setMessage(null);
+    if (options.allowPermissionPause) permissionPause.current = token;
+    let dispatched = false;
+    let sentCommand: FleetOperationCommand | null = null;
+    try {
+      const prepared = await prepare(sameView);
+      if (permissionPause.current === token) permissionPause.current = null;
+      if (!sameView() || request.current !== token || !prepared) return false;
+      if ('notice' in prepared) { setMessage(prepared.notice); return false; }
+      if (prepared.command.mode !== scope.mode) return false;
+      if (options.privacyExit && !isPrivacyExit(prepared.command)) return false;
+      if (uncertain.current.length > 0) {
+        if (!isPrivacyExit(prepared.command)) return false;
+        const pendingExit = uncertain.current.find(entry => samePrivacyExit(entry.command, prepared.command));
+        if (pendingExit) {
+          request.current = null; setBusy(false);
+          await retryUncertain(pendingExit.command.request_id);
+          return false;
+        }
+        if (uncertain.current.length >= 3) return false;
+      }
+      // The displayed fleet and shift are preconditions, never authority. The server resolves both independently.
+      const command = { ...prepared.command, expected_fleet_id: snapshot.fleet.id,
+        request_id: createFleetOperationRequestId() } as FleetOperationCommand;
+      if (!sameView()) return false;
+      sentCommand = command;
+      dispatched = true;
+      const result = await writeFleetOperation(command, scope.account);
+      if (!sameView() || request.current !== token) return false;
+      if (result.status === 'ready') {
+        setMessage(copy.saved);
+        const updated = await read(scope);
+        if (request.current === token) adopt(scope, updated);
+        return current(scope);
+      }
+      setMessage(fleetOperationMessage(result));
+      if (result.status === 'uncertain') {
+        remember(scope, command);
+      } else if (['signed_out', 'expired', 'not_owner', 'not_in_fleet', 'email_unverified', 'account_changed', 'disabled'].includes(result.status)) {
+        adopt(scope, result as FleetOperationsResult<FleetOperationsSnapshot>);
+      } else if (result.status === 'rejected') {
+        // A known rejection can refresh state, but never retries the mutation.
+        const updated = await read(scope);
+        if (request.current === token) adopt(scope, updated);
+      }
+      return false;
+    } catch {
+      if (current(scope) && request.current === token) {
+        setMessage(dispatched ? copy.uncertain : copy.unavailable);
+        if (dispatched && sentCommand) remember(scope, sentCommand);
+      }
+      return false;
+    } finally {
+      if (permissionPause.current === token) permissionPause.current = null;
+      if (request.current === token) { request.current = null; if (current(scope)) setBusy(false); }
+    }
+  }, [adopt, capture, current, read, remember, retryUncertain]);
+
+  const isCurrent = useCallback((snapshot: FleetOperationsSnapshot) => !!viewRef.current
+    && current(viewRef.current.scope) && viewRef.current.result.status === 'ready'
+    && viewRef.current.result.data === snapshot, [current]);
+
+  const revalidate = useCallback(async (snapshot: FleetOperationsSnapshot): Promise<FleetOperationsSnapshot | null> => {
+    const scope = capture();
+    if (!isCurrent(snapshot) || request.current) return null;
+    const token = {}; request.current = token; setBusy(true);
+    try {
+      const result = await read(scope);
+      if (request.current !== token || !current(scope)) return null;
+      const checked: FleetOperationsResult<FleetOperationsSnapshot> = result.status === 'ready'
+        && result.data.fleet.id !== snapshot.fleet.id ? { status: 'rejected', reason: 'fleet_changed' } : result;
+      adopt(scope, checked);
+      const updated = viewRef.current?.result;
+      return updated?.status === 'ready' && isCurrent(updated.data) ? updated.data : null;
+    } finally {
+      if (request.current === token) { request.current = null; if (current(scope)) setBusy(false); }
+    }
+  }, [adopt, capture, current, isCurrent, read]);
+
+  const result = view && current(view.scope) ? view.result : null;
+  const pendingRetries = !needsRefresh.current && result?.status === 'ready' ? uncertain.current.map(pending => ({
+    requestId: pending.command.request_id, label: copy.retrySame + ' · ' + actionLabel(pending.command),
+    disabled: locationRetryBlocked(pending.command, uncertain.current),
+  })) : [];
+  return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,
+    pendingRetries, privacyExitBlocked: needsRefresh.current, busy, blocked, message };
+}

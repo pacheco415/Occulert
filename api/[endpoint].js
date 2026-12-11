@@ -11,6 +11,7 @@ const handlers = Object.freeze({
   "/api/fleet-digest-preferences": require("./_lib/routes/fleet-digest-preferences"),
   "/api/fleet-digest-unsubscribe": require("./_lib/routes/fleet-digest-unsubscribe"),
   "/api/fleet-insights": require("./_lib/routes/fleet-insights"),
+  "/api/fleet-operations": require("./_lib/routes/fleet-operations"),
   "/api/fleet-period-report": require("./_lib/routes/fleet-period-report"),
   "/api/fleet-session-history": require("./_lib/routes/fleet-session-history"),
   "/api/fleet-time-of-day": require("./_lib/routes/fleet-time-of-day"),
