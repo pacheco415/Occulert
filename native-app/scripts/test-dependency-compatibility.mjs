@@ -37,7 +37,8 @@ test('Expo 58, React Native and the React renderer use matching supported versio
   }
   assert.ok(satisfies(react, supported.react), 'React must match Expo compatibility requirements');
   assert.equal(require('react-dom/package.json').version, react);
-  assert.equal(require('react-test-renderer/package.json').version, react);
+  const renderer = require('test-renderer/package.json');
+  assert.ok(satisfies(react, renderer.testRenderer.supportedReactRange), 'Test renderer must support the installed React version');
 });
 
 test('Expo compatibility overrides supersede the bundle and unavailable overrides preserve its fallback', () => {

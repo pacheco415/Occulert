@@ -1,10 +1,11 @@
+import { byType, getHost, renderedTree } from './render-queries.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import babel from '@babel/core';
 import { monitorStyles, monitorGuidanceSource } from './monitor-presentation.mjs';
@@ -194,27 +195,27 @@ export function createAlertSystemFixture({ inline = true, state = 'closed', clos
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   const fixture = {
     players, watchAlerts, watchStatuses, timings, haptics, calls, levelChanges, scrolls,
-    get root() { return renderer.root; },
-    get tree() { return renderer.toJSON(); },
+    get root() { return renderer.container; },
+    get tree() { return renderedTree(renderer.container); },
     get window() { return dimensions; },
     get safeArea() { return insets; },
-    get cameraIdentity() { return renderer.root.findByType('CameraFixture').props.identity; },
-    get banner() { return renderer.root.findByType('Animated.View'); },
+    get cameraIdentity() { return byType(renderer.container, 'CameraFixture').props.identity; },
+    get banner() { return byType(renderer.container, 'Animated.View'); },
     get playCount() { return players.reduce((sum, player) => sum + player.plays, 0); },
-    text() { return JSON.stringify(renderer.toJSON()); },
-    async mount() { await act(async () => { renderer = create(element()); await flush(); }); },
+    text() { return JSON.stringify(renderedTree(renderer.container)); },
+    async mount() { renderer = createRoot(); await act(async () => { renderer.render(element()); await flush(); }); },
     async update({ metrics, window: nextWindow, safeArea: nextInsets, ...next } = {}) {
       dimensions = { ...dimensions, ...nextWindow };
       insets = { ...insets, ...nextInsets };
       props = { ...props, ...next, metrics: { ...props.metrics, ...metrics } };
-      await act(async () => { renderer.update(element()); await flush(); });
+      await act(async () => { renderer.render(element()); await flush(); });
     },
     async resizeHeader(height) {
       headerHeight = height;
-      await act(async () => { renderer.update(element()); await flush(); });
+      await act(async () => { renderer.render(element()); await flush(); });
     },
     async scrollDetails(y) {
-      const details = renderer.root.find(node => typeof node.type === 'string' && node.props.testID === 'monitor-details');
+      const details = getHost(renderer.container, node => typeof node.type === 'string' && node.props.testID === 'monitor-details');
       await act(async () => { details.props.onScrollFixture(y); await flush(); });
     },
     async advance(ms) {
