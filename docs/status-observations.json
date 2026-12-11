@@ -18,5 +18,12 @@
   },
   "migrations": {
     "visibility": "private"
+  },
+  "releaseHandoff": {
+    "date": "2026-12-02",
+    "sourceCommit": "372142f73e2e2e4aed728daa47b269344cef7811",
+    "lastSubmittedCommit": "2959df42ce89de0099d327ac2c02cb06606e0d94",
+    "submitRun": 46336185477,
+    "pullRequest": 575
   }
 }
