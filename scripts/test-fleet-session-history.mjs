@@ -152,6 +152,42 @@ test('every protected CSV and copy action rechecks the owner, freshness, and pri
   assert.equal(fresh.copies.length, 2, 'same-tab account switch blocks cached protected copies');
 });
 
+test('a pending clipboard result stays with the original dashboard owner and fleet', async () => {
+  const changes = {
+    'account changed before storage event': app => app.user({ id: 'other' }),
+    'signed out to local mode': app => {
+      app.user(null);
+      Object.assign(app.context, { fleetMode: false, protectedUserId: '', protectedFleetId: '' });
+    },
+    'another signed-in owner': app => {
+      app.user({ id: 'other' });
+      app.context.protectedUserId = 'other';
+    },
+    'different fleet': app => { app.context.protectedFleetId = 'other-fleet'; },
+    'superseded refresh': app => { app.context.protectedFleetGeneration++; },
+    'sharing access expired': app => { app.context.protectedRefreshFailures = 1; },
+    'same snapshot': () => {},
+  };
+  for (const action of ['copyDriver', 'copyOpsSummary']) {
+    for (const [change, update] of Object.entries(changes)) {
+      for (const success of [true, false]) {
+        const app = dashboardShareHarness(), pending = Promise.withResolvers();
+        let written;
+        app.context.navigator.clipboard.writeText = text => { written = text; return pending.promise; };
+        app.context[action]('driver');
+        assert.match(written, /Private Driver/);
+        update(app);
+        if (success) pending.resolve();
+        else pending.reject(new Error('permission denied'));
+        await new Promise(resolve => setImmediate(resolve));
+        const current = change === 'same snapshot', label = [action, change, success].join(' / ');
+        assert.deepEqual(app.copies, current && !success ? [written] : [], label);
+        assert.equal(app.notices.some(message => message.endsWith(' copied')), current && success, label);
+      }
+    }
+  }
+});
+
 test('local fallback exports are explicitly labeled and never become a protected trial report', () => {
   const app = dashboardShareHarness({ fleetMode: false, protectedUserId: '', lastRows: [{ name: 'Local Demo Driver' }] });
   app.user(null);

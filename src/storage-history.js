@@ -120,7 +120,9 @@ export function exportCSV() {
     a.download = 'occulert-session-' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    a.remove();
+    // Safari can still be reading the blob after click() returns, and an
+    // immediate revoke can cancel the download. The dashboard waits too.
+    setTimeout(() => URL.revokeObjectURL(url), 15e3);
     log('CSV exported: ' + _sessionLog.length + ' events');
 }
