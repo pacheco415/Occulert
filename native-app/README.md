@@ -263,6 +263,20 @@ calculate medical or driving fitness, or use them to change fatigue scoring or
 alerts. Apple Health access is requested only when the user taps the connect
 button and can be changed later in iOS Health settings.
 
+An optional fatigue forecast card can sit below the Apple Health card. It ships
+switched off and appears only in builds made with
+`EXPO_PUBLIC_FATIGUE_FORECAST=1`. The driver picks a planned drive length, and
+the card combines that with the stored 24-hour sleep total (or hours slept the
+driver picks for this drive only) and the phone's local start time to show Low,
+Elevated or High drowsiness risk, one reason and a break plan for drives of two
+hours or more. It is a risk estimate built from published risk factors
+([AAA Foundation](https://newsroom.aaa.com/2016/12/missing-1-2-hours-sleep-doubles-crash-risk/),
+[NHTSA](https://www.nhtsa.gov/risky-driving/drowsy-driving)), not a
+fitness-to-drive check. It runs entirely on the phone, never blocks Continue,
+and is not saved, synced or added to History. Its thresholds are proposed values
+in `lib/fatigueForecast.ts` awaiting owner review, and its English copy lives in
+`lib/strings/fatigueForecast.ts` until translators review it.
+
 Drivers with an existing Occulert account can optionally sign in from Settings
 and separately enable cloud session sync. Access and refresh tokens are stored
 with Expo SecureStore. Synced data is limited to session timestamps, fatigue
