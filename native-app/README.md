@@ -263,6 +263,13 @@ calculate medical or driving fitness, or use them to change fatigue scoring or
 alerts. Apple Health access is requested only when the user taps the connect
 button and can be changed later in iOS Health settings.
 
+Drivers with an existing Occulert account can optionally sign in from Settings
+and separately enable cloud session sync. Access and refresh tokens are stored
+with Expo SecureStore. Synced data is limited to session timestamps, fatigue
+scores, safety score, alert counts, and drowsy alert events. Monitoring and
+local history continue to work when signed out or offline. Camera images,
+video, audio, GPS location, and structured alert ratings are not uploaded.
+
 ### Optional parked alertness check (iPhone, off by default)
 
 A development build with `EXPO_PUBLIC_ALERTNESS_CHECK=1` and the local iOS
@@ -286,13 +293,6 @@ stay in device-only SecureStore. No tap history, cloud sync or fleet reporting.
 Before enabling, review the comparison values and English wording and test the
 exact build while parked on an iPhone, including frame timing, incoming calls,
 screen lock, navigating away and clearing checks. Other languages await review.
-
-Drivers with an existing Occulert account can optionally sign in from Settings
-and separately enable cloud session sync. Access and refresh tokens are stored
-with Expo SecureStore. Synced data is limited to session timestamps, fatigue
-scores, safety score, alert counts, and drowsy alert events. Monitoring and
-local history continue to work when signed out or offline. Camera images,
-video, audio, GPS location, and structured alert ratings are not uploaded.
 
 ## PWA Parity Checklist
 

@@ -131,7 +131,8 @@ precondition(trial.ended && trial.progress == 1 && trial.onset == nil)
 precondition(trial.unansweredMs == 90000)
 precondition(trial.taps == [-1, 99, 100, 354, 355])
 `);
-    execFileSync('swiftc', ['-module-cache-path', join(dir, 'cache'), main, '-o', executable], { timeout: 60000 });
+    execFileSync('swiftc', ['-module-cache-path', join(dir, 'cache'), main, '-o', executable,
+      ...(process.platform === 'linux' ? ['-lm'] : [])], { timeout: 60000 });
     execFileSync(executable, [], { timeout: 5000 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
