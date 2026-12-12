@@ -6,7 +6,7 @@ import test from 'node:test';
 import React, { act } from 'react';
 import { createRoot } from 'test-renderer';
 import ts from 'typescript';
-import { strings, formatString } from '../lib/strings.ts';
+import { strings, formatString, spokenAlertStrings } from '../lib/strings.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -50,8 +50,15 @@ function fixture({ seekTo = () => Promise.resolve(), beforePlay = () => {} } = {
       this.playing = true;
       log.push(`play:${this.source}`);
     }
+    listeners = new Set();
+    addListener(name, callback) {
+      assert.equal(name, 'playbackStatusUpdate');
+      this.listeners.add(callback);
+      return { remove: () => this.listeners.delete(callback) };
+    }
     finish() {
       this.playing = false;
+      for (const fn of this.listeners) fn({ playing: false, didJustFinish: true });
       if (!this.keepActive) requestRelease();
     }
     release() {
@@ -200,10 +207,11 @@ function deferred() {
 // installed Expo player hooks. Only native bridges and the clock are fixtures.
 async function alertSystemFixture({
   preferences = {}, notification = () => Promise.resolve(), seekTo,
-  beforePlay, watchEnabled = false, onOutput, observe = true, metrics = {},
+  beforePlay, voiceFlag = false, watchEnabled = false, onOutput, observe = true, metrics = {},
 } = {}) {
   const f = fixture({ seekTo, beforePlay });
   const accepted = [], haptics = [], watchAlerts = [], timings = [];
+  const voice = { stops: 0, calls: [] };
   let now = 20_000, timerId = 0;
   const timers = new Map();
   const timeout = (callback, delay, repeat = 0) => {
@@ -225,7 +233,11 @@ async function alertSystemFixture({
   class AnimatedValue { stopAnimation() {} setValue() {} }
   const bridges = {
     react: React,
-    '../lib/strings.ts': { strings, formatString },
+    '../lib/strings.ts': { strings, formatString, spokenAlertStrings },
+    'expo-speech': {
+      speak(line, options) { voice.calls.push({ line, options, at: now }); },
+      async stop() { voice.stops++; },
+    },
     'react-native': { View: 'View', Text: 'Text', StyleSheet: { create: value => value },
       Animated: { Value: AnimatedValue, View: 'AnimatedView',
         timing: () => ({}), sequence: () => ({ start() {} }) } },
@@ -244,7 +256,7 @@ async function alertSystemFixture({
     '../lib/audioSession': { configureAlertAudioMode: () => Promise.resolve() },
     '../lib/watchPreferences': { getWatchAlertsEnabled: () => Promise.resolve(watchEnabled) },
     '../lib/inEarAlerts': { nextAlertAudioChannel },
-    '../lib/alertPreferences': { currentAlertPreferences: () => settings, loadAlertPreferences: () => Promise.resolve() },
+    '../lib/alertPreferences': { SPOKEN_ALERT_ENABLED: voiceFlag, currentAlertPreferences: () => settings, loadAlertPreferences: () => Promise.resolve() },
     '../lib/alertSound': { configureAlertSound },
     '../constants/thresholds': thresholds,
     '../lib/alertPolicy': { deriveAlertLevel, shouldDeliverAlert, SENSOR_LOSS_GRACE_MS },
@@ -279,7 +291,8 @@ async function alertSystemFixture({
   const renderer = createRoot();
   await act(async () => { renderer.render(React.createElement(AlertSystem, props)); });
   return {
-    ...f, accepted, haptics, watchAlerts, timings,
+    ...f, accepted, haptics, watchAlerts, timings, voice,
+    get sessionActive() { return f.sessionActive; },
     setNow(value) { now = value; },
     async update(next) {
       props = { ...props, ...next, metrics: { ...props.metrics, ...next.metrics } };
@@ -401,5 +414,90 @@ test('an absent or throwing observer cannot change actual critical phone output 
       assert.equal(f.log.filter(item => item.startsWith('play:')).length, 3);
       assert.equal(f.accepted.length, options.observe === false ? 0 : 6);
     } finally { await f.unmount(); }
+  }
+});
+
+const voiceOn = { voiceFlag: true, preferences: { voiceEnabled: true } };
+
+test('Voice is opt-in, remains local, and uses only the approved English line', async () => {
+  assert.doesNotMatch(Object.values(spokenAlertStrings).join(' '), /safe to drive|fit to drive|ok(?:ay)? to drive|you['’]re fine|guarantee/i);
+  assert.equal(spokenAlertStrings.line, "You're showing signs of drowsiness. Pull over safely.");
+  const { createAlertPreferenceStore, VOICE_ALERT_PREFERENCE_KEY: key } = await import('../lib/alertPreferenceStore.ts');
+  assert.equal(key, 'occulert-voice');
+  const values = new Map();
+  const storage = { getItem: async k => values.get(k) ?? null, setItem: async (k, v) => { values.set(k, v); } };
+  const store = createAlertPreferenceStore(storage, true);
+  assert.equal((await store.get()).voiceEnabled, false);
+  await store.storage.setItem(key, 'true');
+  assert.equal(store.current().voiceEnabled, true);
+  assert.equal((await createAlertPreferenceStore(storage, true).get()).voiceEnabled, true);
+  assert.ok(!(await createAlertPreferenceStore(storage, false).get()).voiceEnabled);
+  assert.match(read('../app/settings.tsx'), /SPOKEN_ALERT_ENABLED && [\s\S]*?saveBooleanSetting\(VOICE_ALERT_PREFERENCE_KEY/);
+});
+
+test('Voice waits for actual final completion, speaks once per episode and releases the audio session', async () => {
+  const f = await alertSystemFixture(voiceOn);
+  try {
+    const player = f.players.find(p => p.playing);
+    player.finish();
+    await f.advance(20_900);
+    player.finish();
+    await f.advance(22_500);
+    assert.equal(f.voice.calls.length, 0);
+    player.finish();
+    player.finish();
+    f.settleNativeRelease();
+    assert.equal(f.voice.calls.length, 1);
+    assert.equal(f.voice.calls[0].line, spokenAlertStrings.line);
+    assert.equal(f.voice.calls[0].options.language, 'en-US');
+    assert.equal(f.voice.calls[0].options.useApplicationAudioSession, false);
+    assert.equal(f.sessionActive, false);
+    f.setNow(28_001);
+    await f.update({ metrics: { perclos: 0.24 } });
+    assert.equal(f.voice.stops, 1);
+    await f.advance(29_801);
+    player.finish();
+    assert.equal(f.voice.calls.length, 1);
+    await f.update({ metrics: { state: 'open' } });
+    f.setNow(36_005);
+    await f.update({ metrics: { state: 'closed', perclos: 0.3 } });
+    await f.advance(37_805);
+    player.finish();
+    assert.equal(f.voice.calls.length, 2);
+    f.voice.calls[1].options.onDone();
+  } finally { await f.unmount(); }
+  assert.equal(f.voice.stops, 1);
+});
+
+test('Voice never runs for a noncritical level, disabled setting, muted audio or disabled build', async () => {
+  for (const config of [{ ...voiceOn, voiceFlag: false }, { voiceFlag: true },
+    { voiceFlag: true, preferences: { voiceEnabled: true, audioEnabled: false } },
+    { ...voiceOn, metrics: { closedDurationMs: 600, perclos: 0 } },
+    { ...voiceOn, metrics: { state: 'watch' } }, { ...voiceOn, metrics: { state: 'noFace' } }]) {
+    const f = await alertSystemFixture(config);
+    try {
+      await f.advance(24_000);
+      for (const player of f.players) player.finish();
+      assert.equal(f.voice.calls.length, 0);
+    } finally { await f.unmount(); }
+    assert.equal(f.voice.stops, 0);
+  }
+});
+
+test('recovery, stop and unmount cancel both armed and speaking cues, including late callbacks', async () => {
+  for (const boundary of ['open', 'stop', 'unmount']) for (const started of [false, true]) {
+    const f = await alertSystemFixture(voiceOn);
+    await f.advance(21_800);
+    const player = f.players.find(p => p.listeners.size);
+    const [late] = player.listeners;
+    if (started) player.finish();
+    if (boundary === 'open') await f.update({ metrics: { state: 'open' } });
+    else if (boundary === 'stop') await f.update({ isRunning: false });
+    else await f.unmount();
+    late({ didJustFinish: true, playing: false });
+    assert.equal(player.listeners.size, 0);
+    assert.equal(f.voice.calls.length, Number(started));
+    assert.equal(f.voice.stops, Number(started));
+    if (boundary !== 'unmount') await f.unmount();
   }
 });
