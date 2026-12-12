@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppState, View } from 'react-native';
 import { retryPendingCloudSessions } from '../lib/cloudSync';
+import { alertnessAvailable } from '../lib/alertnessAvailability';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -41,6 +42,9 @@ export default function RootLayout() {
             gestureEnabled: false,
           }}
         />
+        <Stack.Protected guard={alertnessAvailable}>
+          <Stack.Screen name="alertness-check" options={{ title: '', headerBackTitle: strings.navigation.safetyCheck }} />
+        </Stack.Protected>
         <Stack.Screen name="settings" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="fleet" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="history" options={{ title: '', headerBackTitle: strings.navigation.home }} />

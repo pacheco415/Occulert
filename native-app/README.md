@@ -263,6 +263,30 @@ calculate medical or driving fitness, or use them to change fatigue scoring or
 alerts. Apple Health access is requested only when the user taps the connect
 button and can be changed later in iOS Health settings.
 
+### Optional parked alertness check (iPhone, off by default)
+
+A development build with `EXPO_PUBLIC_ALERTNESS_CHECK=1` and the local iOS
+timing module offers a three-minute check from Pre-drive. Stay parked. Tap
+anywhere when the blue circle appears after a random 1–4 second wait. Leaving
+the screen, a call that interrupts the app or switching apps cancels the check.
+This is not a fitness-to-drive test. Rest if tired regardless of the result.
+It never changes Continue, monitoring, alert sensitivity or Watch cues.
+
+Phone display and touch delay vary. Compare only your own checks on the same
+phone. Clear checks before another person uses it. The view pairs the target
+frame's scheduled presentation time with the native touch timestamp. Early
+taps (before the target or under 100 ms) are excluded from the median, and
+responses of 355 ms or more count as lapses. A check with no valid responses or a final
+target left unanswered for at least 355 ms is discarded without a comparison.
+The proposed comparison uses the median of the previous 5–10 checks for each
+metric. At least 15% slower or three additional lapses prompts a rest suggestion.
+
+Only the newest 20 dates, median times, lapse counts and early tap counts
+stay in device-only SecureStore. No tap history, cloud sync or fleet reporting.
+Before enabling, review the comparison values and English wording and test the
+exact build while parked on an iPhone, including frame timing, incoming calls,
+screen lock, navigating away and clearing checks. Other languages await review.
+
 Drivers with an existing Occulert account can optionally sign in from Settings
 and separately enable cloud session sync. Access and refresh tokens are stored
 with Expo SecureStore. Synced data is limited to session timestamps, fatigue
