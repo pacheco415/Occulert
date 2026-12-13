@@ -64,3 +64,38 @@ necessary. If it is, this restores the previous exposure exactly:
 grant all on table public.fleets, public.drivers, public.fleet_invitations,
   public.sessions, public.events, public.pilot_leads to anon, authenticated;
 ```
+
+## Default privileges for later objects
+
+The production project was created before Supabase's 2026-10-30
+default-privilege change. A read-only catalog check on 2026-12-10 found its
+`public` schema defaults still granted `anon` and `authenticated` every
+privilege on new tables and sequences, and `EXECUTE` on new functions, created
+by the `postgres` role. That role owns every object a migration or the
+dashboard SQL editor creates.
+
+No existing object was exposed: every migration revokes the browser roles.
+The risk was the next object. A table created in the SQL editor starts without
+row-level security, so with those defaults it was immediately readable and
+writable through the Data API with the public anon key.
+
+`supabase/migrations/20261211040000_revoke_browser_default_privileges.sql`
+removes `anon` and `authenticated` from those defaults and keeps
+`service_role`. It changes no existing object or data and needs no deploy.
+`npm run test:tenant-rls` replays the chain under the legacy defaults and
+checks that a later, unprotected table and its sequence stay closed.
+
+PostgreSQL's own `EXECUTE` grant to `PUBLIC` on new functions is global and is
+not changed, so a new function is still callable by every role until its
+migration revokes it. Keep revoking each function from `public`, `anon` and
+`authenticated` explicitly.
+
+Verify in the SQL editor afterwards:
+
+```sql
+select pg_get_userbyid(defaclrole) as owner, defaclobjtype as type, defaclacl
+from pg_default_acl d join pg_namespace n on n.oid = d.defaclnamespace
+where n.nspname = 'public' and pg_get_userbyid(defaclrole) = 'postgres';
+```
+
+Expected result: three rows that name `service_role` and neither browser role.
