@@ -31,8 +31,13 @@ function response() {
 
 test('preview requires a separate hosted HTTPS origin and ignores caller-controlled environment hints', () => {
   assert.equal(PRODUCTION_REF + '.supabase.co', SUPABASE_HOST);
+  // Encode the first hostname byte explicitly so this case still exercises
+  // URL normalization if the configured project ref changes.
+  const encodedLive = 'https://%' + SUPABASE_HOST.charCodeAt(0).toString(16) + SUPABASE_HOST.slice(1);
+  assert.notEqual(encodedLive, live);
+  assert.equal(new URL(encodedLive).origin, live);
   for (const url of [live, live + '/', live.toUpperCase() + ':443/', live + '.', '  ' + live + '  ',
-    live + '/rest/v1', live + '?test=1', live.replace('https:', 'http:'), live.replace('w', '%77'),
+    live + '/rest/v1', live + '?test=1', live.replace('https:', 'http:'), encodedLive,
     live.replace('https://', 'https://user@'), live + '.invalid', '', undefined, 'broken', 'http://localhost']) {
     assert.equal(previewDatabaseBlocked({ VERCEL_ENV: 'preview', SUPABASE_URL: url }), true, String(url));
   }
