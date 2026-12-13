@@ -9,7 +9,13 @@ import { SIMULATOR_TRACE } from '../lib/simulatorTrace';
 import { SimulatorTraceBanner } from '../components/SimulatorTraceBanner';
 import { nativeDirection, strings } from '../lib/strings';
 
+import { CameraLab, cameraLabBuild } from '../components/CameraLab';
+
 export default function RootLayout() {
+  return cameraLabBuild ? <CameraLab /> : <AppLayout />;
+}
+
+function AppLayout() {
   useEffect(() => {
     void retryPendingCloudSessions();
     const listener = AppState.addEventListener('change', state => {
