@@ -43,8 +43,8 @@ per folder on Monday morning. It skips Playwright, which moves with the
 browser-smoke image digest, and esbuild, which compiles the committed driver.
 Later on Monday, the owner's scheduled Claude maintenance task runs
 `asset:retire -- --write` in a full-history checkout. It opens the cleanup PR and
-enables auto-merge on it. It also enables auto-merge on the website-tooling
-Dependabot bundle once that bundle is green, and reports anything that needs
+enables auto-merge on it. It also enables auto-merge on the `website-tooling`
+and `weekly-actions` Dependabot bundles once they are green, and reports anything that needs
 the owner. Native dependency bundles wait for owner review, because they reach
 phones only through a TestFlight build. The read-only
 Weekly Asset Retirement Check stays as the backstop. If the maintenance task

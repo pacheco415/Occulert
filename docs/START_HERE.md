@@ -47,9 +47,9 @@ All times are Pacific.
   are close to their removal deadline. If they pass it, the website check
   fails on every PR.
 - **Monday 10:37 AM:** a scheduled Claude task removes those old files in a
-  cleanup PR and merges it once it's green. It also merges the website
-  dependency bundle if it passed, and sends you a short list of anything that
-  needs you.
+  cleanup PR and merges it once it's green. It also merges the website and
+  GitHub Actions dependency bundles if they passed, and sends you a short list
+  of anything that needs you. iPhone app dependency bundles wait for you.
 - **Security:** CodeQL scans the code, and a dependency audit runs whenever
   packages change.
 
