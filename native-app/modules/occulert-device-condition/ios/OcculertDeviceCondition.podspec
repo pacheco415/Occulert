@@ -16,9 +16,9 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'AVFoundation'
+  s.frameworks = 'AVFoundation', 'AVKit'
   s.source_files = '**/*.{h,m,mm,swift}'
-  s.public_header_files = 'OcculertFrontCameraTypes.h'
+  s.public_header_files = 'OcculertFrontCameraTypes.h', 'OcculertDirectionCoordinator.h'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
