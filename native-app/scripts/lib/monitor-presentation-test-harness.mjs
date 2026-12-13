@@ -1,9 +1,10 @@
+import { byProps, renderedTree } from './render-queries.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,11 +50,11 @@ export async function createMonitorPresentationFixture({ sourceOverride = null, 
     ...Object.fromEntries(['handleCaptureConfiguration', 'handleCameraError', 'setVisibleAlertLevel', 'recordAlertTiming', 'setSafeStopOpen', 'handleSafeStopChoice',
       'handleStart', 'handleStop', 'toggleSetupPreview', 'onHome', 'onSettings', 'onRecoveryHome'].map(name => [name, (...args) => { events.push({ name, args }); }])),
   };
-  let renderer; await act(async () => { renderer = create(React.createElement(MonitorPresentation, props)); });
-  return { calls, events, get root() { return renderer.root; },
-    get tree() { return renderer.toJSON(); },
-    async update(next) { props = { ...props, ...next }; await act(async () => renderer.update(React.createElement(MonitorPresentation, props))); },
-    async press(label) { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); },
+  const renderer = createRoot(); await act(async () => { renderer.render(React.createElement(MonitorPresentation, props)); });
+  return { calls, events, get root() { return renderer.container; },
+    get tree() { return renderedTree(renderer.container); },
+    async update(next) { props = { ...props, ...next }; await act(async () => renderer.render(React.createElement(MonitorPresentation, props))); },
+    async press(label) { await act(async () => byProps(renderer.container, { accessibilityLabel: label }).props.onPress()); },
     async close() { await act(async () => renderer.unmount()); },
   };
 }

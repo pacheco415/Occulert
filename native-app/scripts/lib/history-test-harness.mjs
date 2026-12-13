@@ -1,9 +1,10 @@
+import { byProps, renderedTree } from './render-queries.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import babel from '@babel/core';
 import { createRequire } from 'node:module';
@@ -106,6 +107,12 @@ export function createHistoryFixture({ sessions = [], sourceOverride = null, fai
     // module's execution deadline. Nested compilation is harness work, not UI work.
     for (const [, , specifier] of code.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)) localRequire(specifier);
     vm.runInNewContext(code, { module, exports: module.exports, require: localRequire, Date: ClockDate, console, setTimeout, clearTimeout, URL, URLSearchParams }, { filename, timeout: 1000 });
+    // Give the test tree a session identity while mounting the real card and its descendants.
+    if (filename.endsWith('/components/history/HistorySessionCard.tsx')) {
+      const Card = module.exports.HistorySessionCard;
+      module.exports.HistorySessionCard = props => React.createElement('HistoryCardFixture',
+        { sessionId: props.item.sessionId }, React.createElement(Card, props));
+    }
     return module.exports;
   }
   const Screen = load(path.join(nativeRoot, 'app/history.tsx')).default;
@@ -115,24 +122,23 @@ export function createHistoryFixture({ sessions = [], sourceOverride = null, fai
   };
   const api = {
     stored, writes, alerts, shares, feedback, routes, scrolls, load, flush,
-    get root() { return renderer.root; },
+    get root() { return renderer.container; },
     get renderer() { return renderer; },
-    async mount() { await act(async () => { renderer = create(React.createElement(Screen)); }); await flush(); },
+    async mount() { renderer = createRoot(); await act(async () => { renderer.render(React.createElement(Screen)); }); await flush(); },
     async unmount() { await act(async () => { renderer.unmount(); }); },
     async invoke(node, name = 'onPress', ...args) {
       let result;
       await act(async () => { result = node.props[name](...args); for (let i = 0; i < 20; i++) await Promise.resolve(); });
       return { result };
     },
-    button(label) { return renderer.root.findByProps({ accessibilityLabel: label }); },
-    text() { return JSON.stringify(renderer.toJSON()); },
+    button(label) { return byProps(renderer.container, { accessibilityLabel: label }); },
+    text() { return JSON.stringify(renderedTree(renderer.container)); },
     records() {
       const value = JSON.parse(stored.get(HISTORY_KEY));
       return Array.isArray(value) ? value : value.sessions;
     },
     card(id) {
-      const { HistorySessionCard } = load(path.join(nativeRoot, 'components/history/HistorySessionCard.tsx'));
-      return renderer.root.findAllByType(HistorySessionCard).find(node => node.props.item.sessionId === id);
+      return renderer.container.queryAll(node => node.type === 'HistoryCardFixture' && node.props.sessionId === id)[0];
     },
     holdHistoryWrite() {
       assert.equal(writeGate, null);
