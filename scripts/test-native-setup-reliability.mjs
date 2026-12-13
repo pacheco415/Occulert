@@ -494,7 +494,7 @@ test('parked dual-camera probe measures an Apple capture graph without starting 
   const probeFunction = nativeProbe.slice(probeStart, probeEnd);
 
   assert.ok(probeStart >= 0 && probeEnd > probeStart, 'configuration probe must be present');
-  assert.match(probeFunction, /buildMultiCamGraph\(\)/);
+  assert.match(probeFunction, /buildMultiCamGraph\(directions: directions\)/);
   assert.match(probeFunction, /session\.hardwareCost/);
   assert.match(probeFunction, /session\.systemPressureCost/);
   assert.doesNotMatch(probeFunction, /startRunning\(\)/);
