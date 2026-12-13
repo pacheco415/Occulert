@@ -72,7 +72,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
-    "@babel/plugin-transform-react-jsx": "7.29.7",
+    "@babel/plugin-transform-react-jsx": "7.29.17",
     "@types/react": "~19.3.0",
     "test-renderer": "1.3.0",
     "typescript": "~6.0.3",
