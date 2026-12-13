@@ -555,3 +555,170 @@ test('CLI rejects ambiguous flags and preserves an existing output byte for byte
     }
   });
 });
+
+// All consent, clearance and timing values below are invented. Nothing is
+// captured, recorded or inferred. Keep these rows out of device reports.
+const importer = fileURLToPath(new URL('../benchmark/import-road-predictions.mjs', import.meta.url));
+
+function exampleExport() {
+  const { predictions, ...manifest } = bundle();
+  manifest.kind = 'road-label-manifest';
+  manifest.dataset = { id: 'test-labels', version: '1', origin: 'independent-road-labels', license: 'test-data' };
+  for (const clip of manifest.clips) {
+    clip.consent = { status: 'granted', recordId: 'test-consent-' + clip.id };
+    clip.license = { id: 'test-license', recordId: 'test-license-' + clip.id, commercialEvaluation: true };
+  }
+  for (const [index, model] of manifest.models.entries()) {
+    const artifactSha256 = sha256('example-' + model.id);
+    Object.assign(model, { origin: 'device-export', artifactSha256, license: index ? 'AGPL-3.0-only' : 'MIT',
+      clearance: { recordId: 'test-clearance-' + model.id, artifactSha256, commercialEvaluation: true,
+        ...(index ? { basis: 'owner-agreement', commercialLicense: 'LicenseRef-Commercial-TestVendor' } : { basis: 'standard' }) } });
+  }
+  const data = {
+    schemaVersion: 1, kind: 'road-device-export', manifestSha256: sha256(JSON.stringify(manifest)),
+    run: { purpose: 'contract-test', deviceClass: 'lab', osVersion: '1', build: 'test-build',
+      runtime: 'test-runtime', timingScope: 'monotonic-inference-us' },
+    frames: predictions.map(({ modelId, clipId, frameId, result }, index) => {
+      const artifactSha256 = manifest.models.find(model => model.id === modelId).artifactSha256;
+      const atMs = manifest.clips.find(clip => clip.id === clipId).frames.find(frame => frame.id === frameId).atMs;
+      const startedUs = index * 100_000;
+      return { modelId, artifactSha256, clipId, frameId, result, atMs, startedUs, finishedUs: startedUs + 1250 + index * 500 };
+    }),
+  };
+  return { manifest, data };
+}
+
+function invokeImport(directory, { manifest, data }, extra = []) {
+  writeFileSync(join(directory, 'labels.json'), JSON.stringify(manifest));
+  writeFileSync(join(directory, 'export.json'), JSON.stringify(data));
+  return spawnSync(process.execPath, [importer, '--manifest', 'labels.json', '--export', 'export.json',
+    '--json', 'bundle.json', ...extra], { cwd: directory, encoding: 'utf8', timeout: 10000 });
+}
+
+function importedExample(directory, sample = exampleExport()) {
+  const result = invokeImport(directory, sample);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  return JSON.parse(readFileSync(join(directory, 'bundle.json'), 'utf8'));
+}
+
+test('import and score both tasks using frozen labels, timestamps and measured timing fields', () => withTemporaryDirectory(directory => {
+  const sample = exampleExport();
+  const input = importedExample(directory, sample);
+  assert.equal(input.kind, 'authorized-road-clips');
+  assert.equal(input.run.manifestSha256, sha256(JSON.stringify(sample.manifest)));
+  assert.equal(input.run.exportSha256, sha256(JSON.stringify(sample.data)));
+  assert.equal(input.run.importerSha256, sha256(readFileSync(importer)));
+  assert.equal(input.predictions[0].measuredLatencyMs, 1.25);
+  assert.equal(input.predictions[5].lighting, 'night');
+  assert.equal(input.predictions[5].weather, 'rain');
+  assert.ok(!JSON.stringify(input).includes('simulatedLatencyMs'));
+  const result = cli(['--input', 'bundle.json', '--split', 'test', '--json', 'report.json'], directory);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Contract test only/);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.kind, 'road-import-contract-report');
+  assert.equal(report.evidence.syntheticFixtureOnly, true);
+  assert.equal(report.evidence.timingSource, 'fictional-test-input');
+  assert.equal(report.evidence.appIntegrationAuthorized, false);
+  assert.equal(report.provenance.inputSha256, sha256(readFileSync(join(directory, 'bundle.json'))));
+  assert.deepEqual(report.provenance.run, input.run);
+  assert.doesNotMatch(result.stdout, /test-consent-|test-clearance-|test-license-/);
+  const [laneModel, leadModel] = report.modelResults;
+  assert.deepEqual(laneModel.overall.measuredLatencyMs, { samples: 5, missing: 0, mean: 2.25, median: 2.25, p95: 3.15 });
+  assert.equal(laneModel.overall.falseNegatives, 4);
+  assert.equal(laneModel.overall.unavailablePredictions, 1);
+  assert.equal(laneModel.overall.missingPredictions, 1);
+  assert.equal(laneModel.slices.lighting.find(slice => slice.value === 'day').truePositives, 1);
+  assert.equal(laneModel.slices.weather.find(slice => slice.value === 'rain').measuredLatencyMs.p95, null);
+  assert.equal(leadModel.overall.measuredLatencyMs.median, 6.75);
+  assert.equal(leadModel.metadata.commercialLicense, 'LicenseRef-Commercial-TestVendor');
+  assert.equal(leadModel.metadata.verifiedArtifactSha256, null);
+  const previous = readFileSync(join(directory, 'bundle.json'));
+  assert.notEqual(invokeImport(directory, sample).status, 0);
+  assert.deepEqual(readFileSync(join(directory, 'bundle.json')), previous);
+}));
+
+test('device report describes supplied evidence without asserting verification or integration', () => withTemporaryDirectory(directory => {
+  const sample = exampleExport();
+  sample.data.run.purpose = 'device-evaluation';
+  const input = importedExample(directory, sample);
+  const report = createRoadReport(input);
+  assert.equal(report.kind, 'authorized-road-clips-report');
+  assert.equal(report.evidence.timingSource, 'supplied-device-export');
+  for (const field of ['rightsIndependentlyVerified', 'realModelsExecuted', 'realRoadAccuracyEstablished',
+    'appIntegrationAuthorized', 'onDeviceLatencyMeasured']) assert.equal(report.evidence[field], false);
+  assert.equal(report.modelResults[0].slices.weather.find(slice => slice.value === 'rain').measuredLatencyMs.samples, 4);
+  assert.equal(report.modelResults[0].metadata.declaredArtifactSha256, input.models[0].artifactSha256);
+  assert.equal(report.modelResults[0].metadata.measuredModelSizeBytes, null);
+}));
+
+test('rights and device rows are checked again before any split is selected', t => withTemporaryDirectory(async directory => {
+  const original = importedExample(directory);
+  const cases = [
+    ['missing consent', b => { delete b.clips[1].consent; }],
+    ['withdrawn consent', b => { b.clips[1].consent.status = 'withdrawn'; }],
+    ['no consent record', b => { b.clips[1].consent.recordId = ''; }],
+    ['no commercial clip rights', b => { b.clips[1].license.commercialEvaluation = false; }],
+    ['unknown clip rights', b => { b.clips[1].license.id = 'NOASSERTION'; }],
+    ['missing clip license record', b => { delete b.clips[1].license.recordId; }],
+    ['model clearance denied', b => { b.models[0].clearance.commercialEvaluation = false; }],
+    ['approval for different weights', b => { b.models[0].clearance.artifactSha256 = sha256('other'); }],
+    ['AGPL without owner record', b => { b.models[0].license = 'AGPL-3.0-only'; }],
+    ['noncommercial terms', b => { b.models[0].license = 'CC-BY-NC-4.0'; }],
+    ['unknown terms', b => { b.models[0].license = 'NOASSERTION'; }],
+    ['missing agreement', b => { delete b.models[1].clearance.commercialLicense; }],
+    ['owner record without a name', b => { b.models[1].clearance.commercialLicense = 'LicenseRef-Commercial-'; }],
+    ['same license as override', b => { b.models[1].clearance.commercialLicense = b.models[1].license; }],
+    ['no owner record', b => { b.models[1].clearance.recordId = 'pending'; }],
+    ['missing run hash', b => { delete b.run.exportSha256; }],
+    ['mixed timing fields', b => { b.predictions[5].simulatedLatencyMs = 10; }],
+    ['missing timing', b => { b.predictions[5].measuredLatencyMs = null; }],
+    ['zero timing', b => { b.predictions[5].measuredLatencyMs = 0; }],
+    ['wrong condition', b => { b.predictions[5].weather = 'dry'; }],
+    ['wrong lighting', b => { b.predictions[5].lighting = 'day'; }],
+    ['wrong timestamp', b => { b.predictions[5].atMs++; }],
+    ['model artifact changed', b => { b.predictions[5].artifactSha256 = sha256('wrong'); }],
+    ['cross-split leakage', b => { b.clips[1].sourceGroup = b.clips[0].sourceGroup; }],
+    ['kind relabeling', b => { b.kind = 'synthetic-road-fixture'; }],
+  ];
+  for (const [name, mutate] of cases) await t.test(name, () => {
+    const input = clone(original);
+    mutate(input);
+    assert.throws(() => scoreRoadModels(input, { split: 'test' }));
+    assert.throws(() => createRoadReport(input, { split: 'test' }));
+  });
+}));
+
+test('invalid exports fail atomically without printing inputs', async t => {
+  const cases = [
+    ['manifest drift', ({ manifest }) => { manifest.dataset.version = '2'; }],
+    ['withdrawn consent', ({ manifest, data }) => {
+      manifest.clips[1].consent.status = 'withdrawn';
+      data.manifestSha256 = sha256(JSON.stringify(manifest));
+    }],
+    ['no frames', ({ data }) => { data.frames = []; }],
+    ['extra data', ({ data }) => { data.frames[0].location = 'private-field'; }],
+    ['duplicate row', ({ data }) => { data.frames.push(data.frames[0]); }],
+    ['wrong model', ({ data }) => { data.frames[0].artifactSha256 = sha256('wrong'); }],
+    ['unknown clip', ({ data }) => { data.frames[0].clipId = 'other'; }],
+    ['frame misalignment', ({ data }) => { data.frames[0].atMs++; }],
+    ['unmeasured timing', ({ data }) => { delete data.frames[0].startedUs; }],
+    ['negative time', ({ data }) => { data.frames[0].startedUs = -1; }],
+    ['reversed time', ({ data }) => { data.frames[1].finishedUs = 0; }],
+    ['unsafe clock', ({ data }) => { data.frames[1].finishedUs = 2 ** 53; }],
+    ['oversized interval', ({ data }) => { data.frames[0].finishedUs = 60_000_001; }],
+    ['wrong timing scope', ({ data }) => { data.run.timingScope = 'wall-clock'; }],
+    ['duplicate flag', () => {}, ['--json', 'new.json']],
+  ];
+  for (const [name, mutate, extra] of cases) await t.test(name, () => withTemporaryDirectory(directory => {
+    const sample = exampleExport();
+    mutate(sample);
+    const result = invokeImport(directory, sample, extra);
+    assert.equal(result.error, undefined);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /private-field|test-consent-|test-clearance-/);
+    for (const file of ['bundle.json', 'new.json']) assert.equal(existsSync(join(directory, file)), false);
+  }));
+});
