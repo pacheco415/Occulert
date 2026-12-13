@@ -6,7 +6,8 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { openFeedbackWithFallback, type AlertAssessment, type SessionDeviceImpact, type SessionTestConditions } from '../lib/feedback';
 import { loadSessionHistory, updateSessionHistory } from '../lib/sessionHistory';
-import { getPendingCloudSummaryState, pendingCloudSummaryStateIsCurrent, retryPendingCloudSessions, type PendingCloudSummaryState } from '../lib/cloudSync';
+import { DriverRecapCard } from '../components/history/DriverRecapCard';
+import { DRIVER_RECAP_ENABLED, getPendingCloudSummaryState, pendingCloudSummaryStateIsCurrent, retryPendingCloudSessions, type PendingCloudSummaryState } from '../lib/cloudSync';
 import { commitSessionHistoryEdit, removeMatchingSessionRecord, updateMatchingSessionRecord, type SessionRecordMutation } from '../lib/sessionHistoryEdits';
 import { AmbientBackground } from '../components/GlassSurface';
 import { filterIndexedSessionsByPeriod, filterIndexedSessionsByAssessment, filterIndexedSessionsByRecordedConditions, DEFAULT_HISTORY_VIEW, normalizeHistoryAssessmentFilter, normalizeHistoryFilter, normalizeHistoryPeriod, normalizeHistoryViewPreferences, sortIndexedSessions, validateHistoryDateRange, type HistoryFilter, type HistoryAssessmentFilter, type HistoryPeriod, type HistorySort, type HistoryViewPreferences } from '../lib/historyPreferences';
@@ -542,6 +543,9 @@ export default function HistoryScreen() {
           pendingCloud={pendingCloud} pendingCloudSummaryStateIsCurrent={pendingCloudSummaryStateIsCurrent}
           load={load} retrySavedCloudSummaries={retrySavedCloudSummaries} />
 
+        {DRIVER_RECAP_ENABLED && loaded && !historyLoadError && sessions.length >= 2 && (
+          <DriverRecapCard sessions={sessions} />
+        )}
         {loaded && sessions.length > 0 && (
           <HistoryFilters model={model} sessionCount={sessions.length} historyPeriod={historyPeriod} historyFilter={historyFilter}
             historyAssessment={historyAssessment} historyView={historyView} showCustomDates={showCustomDates}

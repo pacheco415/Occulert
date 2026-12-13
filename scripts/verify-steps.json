@@ -12,6 +12,7 @@
     "test:high-fixes",
     "test:remaining-fixes",
     "test:pilot-insights",
+    "test:driver-recap",
     "test:head-nod",
     "test:headphone-motion",
     "test:sensor-fusion",

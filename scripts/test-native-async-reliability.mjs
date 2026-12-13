@@ -540,7 +540,7 @@ function monitorCameraStartFixture(stage, { simulator = false, autorun = false, 
     ...cameraSetup, ...cameraResilience, ...captureLoadPolicy, ...monitorThresholds, ...eyeBaselineModel,
     ...sensorFusion, ...sessionCompletion, ...monitorAlertPolicy, HeadNodDetector,
     stopNativeCloudEvents() {}, queueNativeCloudAlert: () => null,
-    EYE_BASELINE_EXPERIMENT: !simulator, SIMULATOR_TRACE: simulator, useSimulatorTrace,
+    DRIVER_RECAP_ENABLED: true, EYE_BASELINE_EXPERIMENT: !simulator, SIMULATOR_TRACE: simulator, useSimulatorTrace,
     UNANSWERED_ALERT_OBSERVATION_ENABLED: unansweredObservation,
     MOTION_ACTIVITY_OBSERVATION_ENABLED: motionActivity,
     createUnansweredAlertObservation: (_enabled, _clocks, motionCategory) => {

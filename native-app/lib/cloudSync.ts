@@ -2,6 +2,7 @@ import { strings } from './strings.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
+import type { RecapCounts } from './driverRecap';
 import { uuid } from 'expo-modules-core';
 import { createAsyncMutationQueue } from './asyncMutationQueue';
 import { createCachedBooleanPreference } from './cachedBooleanPreference';
@@ -19,6 +20,7 @@ const AUTH_KEY = 'occulert.cloud.auth.v1';
 const CONSENT_KEY = 'occulert-cloud-sync-enabled';
 const REQUEST_TIMEOUT_MS = 8_000;
 const NATIVE_EVENT_RETRY_ENABLED = !SIMULATOR_TRACE && typeof process !== 'undefined' && process.env.EXPO_PUBLIC_EVENT_OUTBOX === '1';
+export const DRIVER_RECAP_ENABLED = !SIMULATOR_TRACE && typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DRIVER_RECAP === '1';
 const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainService: 'com.occulert.app.cloud-auth',
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -136,6 +138,7 @@ async function withCloudReadDeadline<T>(read: () => Promise<T>): Promise<T> {
 async function fetchJsonWithTimeout<T>(
   url: string,
   init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<{ response: Response; body: T }> {
   if (SIMULATOR_TRACE) throw new Error('Cloud transport is disabled for synthetic simulator input.');
   const controller = new AbortController();
@@ -144,7 +147,7 @@ async function fetchJsonWithTimeout<T>(
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error('Cloud request timed out.'));
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
   });
   try {
     return await Promise.race([
@@ -574,7 +577,7 @@ async function backendApi<T>(
         ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }),
       },
       ...(method === 'GET' ? { cache: 'no-store' as const } : { body: JSON.stringify(body) }),
-    });
+    }, path === '/api/driver-recap' ? 15_000 : REQUEST_TIMEOUT_MS);
     if (!authIsCurrent(auth, requestVersion)) return sessionChanged<T>();
     if (response.status === 401 && retry) {
       const refreshed = await refreshIfNeeded(true, method === 'GET');
@@ -593,6 +596,30 @@ async function backendApi<T>(
     if (!authIsCurrent(auth, requestVersion)) return sessionChanged<T>();
     return { ok: false, status: 503, body: { error: 'cloud_unavailable' } as T & { error: string } };
   }
+}
+
+// The random tag is only for matching local records after a new login.
+// Keep the account-to-tag mapping in the device keychain, outside History.
+const recapScopeQueue = createAsyncMutationQueue();
+export async function getDriverRecapScope(version: number): Promise<string | null> {
+  if (!DRIVER_RECAP_ENABLED || version !== getFleetAccountVersion()) return null;
+  return recapScopeQueue.run(async () => {
+    const auth = await loadAuth();
+    if (!auth || version !== getFleetAccountVersion() || signOutIncomplete) return null;
+    const key = 'occulert.recap.scope.' + auth.user.id;
+    const saved = await withCloudReadDeadline(() => SecureStore.getItemAsync(key, SECURE_OPTIONS));
+    const scope = saved || uuid.v4();
+    if (!saved) await SecureStore.setItemAsync(key, scope, SECURE_OPTIONS);
+    return version === getFleetAccountVersion() && authCache?.user.id === auth.user.id && !signOutIncomplete ? scope : null;
+  }).catch(() => null);
+}
+
+type DriverRecapReply = { eligible?: boolean; recap?: string };
+export async function requestDriverRecap(version: number, counts?: RecapCounts): Promise<ApiResult<DriverRecapReply>> {
+  if (!DRIVER_RECAP_ENABLED || version !== getFleetAccountVersion() || signOutIncomplete) return sessionChanged();
+  // Never automatically repeat a generation. The server may have reserved its slot.
+  const result = await backendApi<DriverRecapReply>(counts ? 'POST' : 'GET', '/api/driver-recap', counts, !counts);
+  return version === getFleetAccountVersion() && !signOutIncomplete ? result : sessionChanged();
 }
 
 export interface ManagedFleet { id: string; company_name: string; plan: string }

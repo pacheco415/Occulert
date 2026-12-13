@@ -188,6 +188,17 @@ The new period route reports `period_report_not_enabled` when its SQL function
 is absent. Do not present a bounded recent-session snapshot as a complete
 period report in that case.
 
+## Private driver recaps
+
+Keep both switches off until the separate privacy, release and provider budget decisions. Apply and verify `supabase/migrations/20261212235500_driver_recap_quota.sql` **before enabling the server flag**. Use the same server-only `ANTHROPIC_API_KEY`, optional `OCCULERT_INSIGHTS_MODEL`, Stripe read key, eligible recurring prices and Supabase configuration as the paid fleet features below. A pilot or preview grant does not qualify.
+
+| Variable | Where | Behavior |
+| --- | --- | --- |
+| `OCCULERT_DRIVER_RECAP_ENABLED` | Server only | Exactly `1` allows eligibility checks and driver-initiated recaps. Otherwise the route returns 501. |
+| `EXPO_PUBLIC_DRIVER_RECAP` | Native build | Exactly `1` enables local time-block counts and the eligible driver's History action. Never bundle provider keys. |
+
+See [private driver recaps](docs/DRIVER_RECAP.md) for the input contract, failure handling and rollback.
+
 ## Fleet AI summaries
 
 Fleet summaries and questions are off by default. Configure these server-side Vercel variables only in the intended environment.

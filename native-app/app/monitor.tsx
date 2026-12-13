@@ -29,6 +29,7 @@ import { type SensitivityLevel } from '../constants/thresholds';
 import { updateSessionHistory } from '../lib/sessionHistory';
 import { saveCompletedNativeSession, markCompletedNativeSessionSynced, finalizeCompletedNativeSession, completeNativeSessionStop } from '../lib/sessionCompletion';
 import {
+  DRIVER_RECAP_ENABLED, getDriverRecapScope, getFleetAccountVersion,
   beginCloudSession,
   finishCloudSession,
   logCloudAlert,
@@ -217,6 +218,7 @@ export default function MonitorScreen() {
   const lastCameraSetupUiAtRef = useRef(0);
   const activeSessionIdRef = useRef<string | null>(null);
   const alertCountRef = useRef(0);
+  const recapRef = useRef<{ version: number; scope: string | null; blocks: number[] } | null>(null);
 
   const [metrics, setMetrics] = useState<EyeMetrics>({
     ear: 0.3,
@@ -317,7 +319,7 @@ export default function MonitorScreen() {
   }, [isRunning, safeStopBusy]);
 
   const recordCloudAlertTransition = useMonitorCloudAlerts({
-    prevAlertingRef, alertCountRef, setAlertCount,
+    prevAlertingRef, alertCountRef, setAlertCount, recapRef,
     cloudSessionRef, cloudEventQueueRef, logCloudAlert, queueNativeCloudAlert,
   });
 
@@ -467,6 +469,11 @@ export default function MonitorScreen() {
       cloudSessionRef.current = EYE_BASELINE_EXPERIMENT || SIMULATOR_TRACE ? Promise.resolve(null) : beginCloudSession();
       setAlertCount(0);
       alertCountRef.current = 0;
+      if (DRIVER_RECAP_ENABLED && !SIMULATOR_TRACE && !EYE_BASELINE_EXPERIMENT) {
+        const candidate = { version: getFleetAccountVersion(), scope: null as string | null, blocks: [0, 0, 0, 0, 0, 0] };
+        recapRef.current = candidate;
+        void getDriverRecapScope(candidate.version).then(scope => { candidate.scope = scope; });
+      }
       hasCameraSampleRef.current = false;
       lastSampleAtRef.current = nextSessionStartedAt;
       sessionStartedAtRef.current = nextSessionStartedAt;
@@ -543,6 +550,7 @@ export default function MonitorScreen() {
     unansweredAlerts?: UnansweredAlertSnapshot,
   ): Promise<string | null> => {
     if (durationSec <= 0) return null;
+    const recap = recapRef.current;
     return saveCompletedNativeSession({
       sessionId, durationSec, alerts,
       fatigueSum: fatigueSumRef.current,
@@ -556,6 +564,8 @@ export default function MonitorScreen() {
       ...(unansweredAlerts === undefined ? {} : { unansweredAlerts }),
       sensitivity: sessionSensitivityRef.current,
       extra: {
+        ...(recap?.scope && getFleetAccountVersion() === recap.version
+          ? { driverRecap: { scope: recap.scope, blocks: [...recap.blocks] } } : {}),
         ...(EYE_BASELINE_EXPERIMENT ? {eyeBaselineExperiment:{version:1,baseline:sessionEyeBaselineRef.current}} : {}),
         ...currentAppBuildInfo(),
       },

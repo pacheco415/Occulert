@@ -13,6 +13,7 @@
     "test:high-fixes": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-high-security-fixes.mjs",
     "test:remaining-fixes": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-remaining-security-fixes.mjs",
     "test:pilot-insights": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-pilot-insights.mjs",
+    "test:driver-recap": "node --test scripts/test-driver-recap.mjs scripts/test-driver-recap-db.mjs",
     "test:head-nod": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-head-nod-detector.mjs",
     "test:headphone-motion": "node --test scripts/test-headphone-motion.mjs",
     "test:sensor-fusion": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test scripts/test-sensor-fusion-observation.mjs",
