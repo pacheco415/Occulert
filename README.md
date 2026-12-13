@@ -6,6 +6,9 @@ Occulert is a prototype real-time AI drowsiness detection platform that uses you
 
 🌐 **Live at [occulert.com](https://www.occulert.com)**
 
+**Working on Occulert?** Start with the one-page [Start here](docs/START_HERE.md)
+guide: how a change ships, what runs by itself, and copy-paste prompts.
+
 Current source, deployment and native build facts are in
 [Status](docs/STATUS.md). Product scope and evidence requirements are in the
 [app roadmap](docs/APP_ROADMAP.md).
