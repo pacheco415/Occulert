@@ -30,8 +30,13 @@ function summaryRows(rows, fields, limit) {
     for (const key of keys) {
       if (!Object.hasOwn(row, key)) continue;
       const value = row[key];
-      if (value !== null && typeof value === "object") throw new Error("invalid_summary_field");
-      result[key] = value;
+      // The SQL adapter returns Date for timestamps. PostgREST returns text.
+      if (value instanceof Date && ["started_at", "ended_at", "created_at"].includes(key)) {
+        result[key] = value.toISOString();
+      } else {
+        if (value !== null && typeof value === "object") throw new Error("invalid_summary_field");
+        result[key] = value;
+      }
     }
     return result;
   });
