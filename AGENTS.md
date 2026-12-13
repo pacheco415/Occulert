@@ -27,6 +27,13 @@
 - Preserve consent and account boundaries during asynchronous operations.
 - Keep detection experiments behind flags until benchmark evidence supports them.
 - Merge only after required checks pass; follow the release guide's main checks.
+- The owner ships PRs with auto-merge. Open each PR with two plain-English
+  sentences on what changes for drivers or fleets, then an "Owner actions"
+  list (migrations, dashboard settings, device tests, or "None").
+- Flag PRs that change alert timing or detection, privacy or consent, billing,
+  or the database so the owner reviews them before enabling auto-merge.
+
+The owner's one-page guide is [docs/START_HERE.md](docs/START_HERE.md).
 
 Read [BACKEND_SETUP.md](BACKEND_SETUP.md) for backend configuration and
 [docs/APP_ROADMAP.md](docs/APP_ROADMAP.md) for product scope and validation gates.

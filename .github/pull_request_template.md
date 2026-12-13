@@ -1,3 +1,9 @@
+## For the owner
+Two plain-English sentences: what changes for drivers or fleet managers.
+
+Owner actions: list migrations, dashboard settings or device tests, or write "None".
+Needs owner review before auto-merge: yes if this changes alert timing or detection, privacy or consent, billing or the database; otherwise no.
+
 ## Problem and resulting behavior
 Describe the concrete trigger and what changes for the user.
 
