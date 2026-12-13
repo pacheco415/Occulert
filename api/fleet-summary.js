@@ -100,13 +100,13 @@ module.exports = async function handler(request, response) {
       },
     })]);
     const drivers = summaryRows(rosterResults[0], DRIVER_FIELDS, ROSTER_LIMIT);
-    const sessions = summaryRows(rosterResults[1], SESSION_FIELDS, 50);
+    // An unusable session ID cannot identify a dashboard row or authorize
+    // an event lookup. Discard those rows before bounding the usable snapshot.
+    const sessions = summaryRows(rosterResults[1].filter(row => isUuid(row?.id)), SESSION_FIELDS, 50);
     const rosterLookupMs = Date.now() - rosterStartedAt;
 
     const includeEvents = shouldIncludeEvents(request);
-    const sessionIds = sessions
-      .map(function (session) { return session.id; })
-      .filter(isUuid);
+    const sessionIds = sessions.map(session => session.id);
     let events = [];
     const eventsStartedAt = Date.now();
     if (includeEvents && sessionIds.length) {
