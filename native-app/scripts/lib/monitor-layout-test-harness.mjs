@@ -1,9 +1,10 @@
+import { byType, getHost, renderedTree } from './render-queries.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import babel from '@babel/core';
 
@@ -90,21 +91,21 @@ export function createMonitorLayoutFixture(catalog) {
   }, React.createElement('Text', { testID: 'fixture-detail' }, props.detail));
   const fixture = {
     events, scrolls,
-    get root() { return renderer.root; },
-    get tree() { return renderer.toJSON(); },
+    get root() { return renderer.container; },
+    get tree() { return renderedTree(renderer.container); },
     get window() { return dimensions; },
     get safeArea() { return insets; },
-    get cameraIdentity() { return renderer.root.findByType('CameraFixture').props.identity; },
-    host(id) { return renderer.root.find(node => typeof node.type === 'string' && node.props.testID === id); },
-    async mount() { await act(async () => { renderer = create(element()); }); },
+    get cameraIdentity() { return byType(renderer.container, 'CameraFixture').props.identity; },
+    host(id) { return getHost(renderer.container, node => typeof node.type === 'string' && node.props.testID === id); },
+    async mount() { renderer = createRoot(); await act(async () => { renderer.render(element()); }); },
     async update({ window: nextWindow, safeArea: nextInsets, ...nextProps } = {}) {
       dimensions = { ...dimensions, ...nextWindow };
       insets = { ...insets, ...nextInsets };
       props = { ...props, ...nextProps };
-      await act(async () => { renderer.update(element()); });
+      await act(async () => { renderer.render(element()); });
     },
     async pressPrimary() {
-      const button = fixture.host('monitor-primary-action').findByType('TouchableOpacity');
+      const button = byType(fixture.host('monitor-primary-action'), 'TouchableOpacity');
       await act(async () => { button.props.onPress(); });
     },
     async unmount() { await act(async () => { renderer.unmount(); }); },

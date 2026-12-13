@@ -38,6 +38,25 @@ delivery acknowledgment is not a physical perception test.
 | Large text, VoiceOver/TalkBack, contrast and reduced motion | ____ |
 | No setup control requires unsafe interaction while moving | ____ |
 
+## Parked camera direction checks
+
+Use the exact candidate binary, while parked. Open **Pre-drive → Show camera details**.
+For each posture record the two direction lists and each supported camera set
+separately in the private test notes. Keep IDs out of public reports. Do not
+treat supported hardware, a short probe or a simulated fixture as proof of
+live dual capture. The Live dual-camera test remains a separate, explicit action.
+
+| Condition | Expected evidence | Actual result |
+|---|---|---|
+| Folded Duo in the day and at night | Outer faces you. A rear wide or ultra-wide faces away. Record the supported logical front/rear combinations and the chosen probe types. | ____ |
+| Open to inner display | Inner faces you. Prior pair result clears. No eligible road pair. | ____ |
+| Open and turn around | Rear cameras face you beside the outer lens. They cannot be selected as road inputs. | ____ |
+| Refold, switch app, lock and return, or change active window | No prior result survives. Unknown until a fresh map arrives. Verify the local details update on each change. | ____ |
+| Change posture during an explicitly started parked test | The prior pair cannot pass. Check rear shutdown, driver continuity and a fresh probe after returning to folded. | ____ |
+| Single-display iPhone on 27.1 or newer | Compare exact forward and backward IDs to supported sets. Prefer rear wide where available. | ____ |
+| Earlier iOS, no key view, or missing coordinator | Direction unknown. Only earlier iOS can still run the position-based hardware probe. | ____ |
+| Normal monitoring after closing diagnostics | Existing driver camera selection, baseline reset, one switch notice and alerts remain unchanged. No road monitor starts. | ____ |
+
 ## Alert perception while parked
 
 Use the app's deliberate parked test control or safe development fixture.

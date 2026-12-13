@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v311';
+const CACHE = 'occulert-v318';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -56,7 +56,13 @@ function selectedRuntimeAssets() {
   });
 }
 const SELECTED_RUNTIME_ASSETS = selectedRuntimeAssets();
+const THEME_STARTUP = { url: '/theme-startup.v2.js', integrity: "sha256-vVuxLcf2FUlZxvPKZAh2q2rpk58hgbEosVk8w3yb6/I=" };
+RUNTIME_INTEGRITY.set(THEME_STARTUP.url, THEME_STARTUP.integrity);
+const THEME_STARTUP_STYLE = { url: '/theme-startup.v2.css', integrity: "sha256-4moIx5ghFUXXIgGXYjpoHppZHOohgSD9rrXh2xSJKXA=" };
+RUNTIME_INTEGRITY.set(THEME_STARTUP_STYLE.url, THEME_STARTUP_STYLE.integrity);
 const STATIC_ASSETS = [
+  '/theme-startup.v2.css',
+  '/theme-startup.v2.js',
   '/driver-overview.v3.js',
   '/driver-overview.v1.css',
   ...STARTUP_GUARD_ASSETS.map(asset => asset.url),
@@ -66,7 +72,7 @@ const STATIC_ASSETS = [
 
   ...SELECTED_RUNTIME_ASSETS.map(asset => asset.url),
   ...ALERT_AUDIO_ASSETS.map(asset => asset.url),
-  '/',
+  // The root navigation already falls back to this canonical homepage.
   '/index.html',
   '/base.v47.css',
   '/inter-fonts.v2.css',
@@ -419,7 +425,10 @@ self.addEventListener('fetch', event => {
     if (typeof event.waitUntil === 'function') event.waitUntil(cacheUpdate);
     event.respondWith((async () => {
       const networkResponse = await networkAttempt;
-      if (networkResponse && networkResponse.ok) return networkResponse;
+      // Preserve client errors such as a missing page without discarding a
+      // cached document on a failed request or a bodyless 304 response.
+      if (networkResponse && (networkResponse.ok ||
+          (networkResponse.status >= 400 && networkResponse.status < 500))) return networkResponse;
       const cachedResponse = await matchOfflineResponse(req) || await caches.match('/index.html');
       return cachedResponse || networkResponse || Response.error();
     })());

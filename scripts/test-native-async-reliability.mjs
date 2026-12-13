@@ -1015,7 +1015,7 @@ test('unmounted Health screen ignores delayed refresh failure and busy completio
 
 function parkedFixture() {
   const h = hookFixture(), queries = [], subscriptions = [];
-  let focusCallback, focusCleanup;
+  let focusCallback, focusCleanup, directionChanged;
   const source = read('native-app/components/ParkedReadinessCard.tsx');
   const component = source.slice(0, source.indexOf('  return (\n    <View')) + '\nreturn {runStabilityTest,controlsBusy,stabilityBusy,stabilityResult};\n}';
   const appState = { currentState: 'active', addEventListener: (_name, callback) => {
@@ -1029,6 +1029,10 @@ function parkedFixture() {
       refresh: () => publish({ snapshot: { camera: { multiCamProbe: { state: 'withinBudget' } } }, busy: false, now: Date.now() }),
       invalidate: () => publish({ snapshot: null, busy: false, now: Date.now() }), dispose() {},
     }),
+    observeParkedCameraDirection: callback => {
+      directionChanged = callback;
+      return { remove() { directionChanged = undefined; } };
+    },
     collectDeviceReadiness() {}, deviceReadinessSources: {}, describeDeviceReadiness: () => [],
     runMultiCamStabilityTest: () => { const query = deferred(); queries.push(query); return query.promise; },
   });
@@ -1036,13 +1040,37 @@ function parkedFixture() {
   render();
   const focus = () => { focusCleanup = focusCallback(); return render(); };
   const blur = () => { focusCleanup(); };
-  return { ...h, queries, render, focus, blur, background() {
+  return { ...h, queries, render, focus, blur, changeDirection() {
+    directionChanged?.(null);
+  }, observing() { return !!directionChanged; }, background() {
     appState.currentState = 'background'; subscriptions.forEach(callback => callback('background'));
   }, foreground() {
     appState.currentState = 'active'; subscriptions.forEach(callback => callback('active'));
   } };
 }
 const stabilityResult = { state: 'passed', elapsedMs: 5000, frontFrames: 20, roadFrames: 20 };
+
+test('a camera direction change clears old pair evidence and invalidates an unfinished parked test', async () => {
+  const f = parkedFixture();
+  const first = f.focus().runStabilityTest();
+  f.queries[0].resolve(stabilityResult);
+  await first;
+  assert.equal(f.render().stabilityResult.state, 'passed');
+  f.changeDirection();
+  assert.equal(f.render().stabilityResult, null);
+  const pending = f.render().runStabilityTest();
+  f.changeDirection();
+  f.queries[1].resolve(stabilityResult);
+  await pending;
+  assert.equal(f.render().stabilityResult, null);
+  assert.equal(f.render().controlsBusy, false);
+  f.background();
+  assert.equal(f.observing(), false);
+  f.foreground();
+  assert.equal(f.observing(), true);
+  f.blur();
+  assert.equal(f.observing(), false);
+});
 
 test('parked camera result settling while blurred cannot leave controls stuck on return', async () => {
   const f = parkedFixture(), card = f.focus();

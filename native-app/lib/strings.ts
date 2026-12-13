@@ -77,3 +77,5 @@ function selectDeviceCatalog() {
 const selected = selectDeviceCatalog();
 export const nativeDirection = nativeLocaleReviews[selected.locale].direction;
 export const strings: StringCatalog = selected.catalog;
+
+export { cameraDirectionStrings } from './strings/cameraDirection.ts';

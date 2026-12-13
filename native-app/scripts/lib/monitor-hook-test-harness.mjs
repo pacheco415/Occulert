@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -16,7 +16,8 @@ export function createMonitorHookFixture({ experiment = false, running = false, 
   const intervals = new Map(), cache = new Map();
   const events = { counts: [], logs: [], checkpoints: [], faults: [], cues: 0, stops: [], identities: [], messages: [], metrics: [], proofs: [], clears: 0 };
   const observations = { camera: [], identity: [] };
-  let clock = 1_000, timer = 0, renderer, latest;
+  let clock = 1_000, timer = 0, latest;
+  let renderer;
   const ref = current => ({ current });
   const f = { events, observations, intervals, cloudWait: null, checkpointWait: null, clearWait: null, baselineWait: null, interruptionWait: null,
     authorized: true, faces: [], detections: 0, bridgeCalls: [], pendingBridge: [], queueBridge };
@@ -123,8 +124,8 @@ export function createMonitorHookFixture({ experiment = false, running = false, 
   }
   return Object.defineProperties(Object.assign(f, { owner, load,
     async at(time, action = () => {}) { clock = time; await act(async () => { await action(); }); },
-    async mount() { await act(async () => { renderer = create(React.createElement(Probe)); }); },
-    async update(values = {}) { Object.assign(owner, values); await act(async () => { renderer.update(React.createElement(Probe)); }); },
+    async mount() { renderer = createRoot(); await act(async () => { renderer.render(React.createElement(Probe)); }); },
+    async update(values = {}) { Object.assign(owner, values); await act(async () => { renderer.render(React.createElement(Probe)); }); },
     async run(action) { await act(async () => { await action(); }); },
     async flushBridge() { await act(async () => { for (const callback of f.pendingBridge.splice(0)) callback(); }); },
     async tick(delay) { await act(async () => { for (const interval of [...intervals.values()]) if (interval.delay === delay) await interval.work(); }); },

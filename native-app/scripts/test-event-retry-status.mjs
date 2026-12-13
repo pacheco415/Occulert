@@ -1,9 +1,10 @@
+import { byProps } from './lib/render-queries.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import { createSingleFlightActionRunner } from '../lib/singleFlightAction.ts';
 import { strings, formatString } from '../lib/strings.ts';
@@ -35,9 +36,9 @@ async function mount(status, options = {}) {
     if (name === '../constants/theme') return { colors: {}, radii: {} };
     assert.fail('Unexpected UI dependency: ' + name);
   } });
-  let renderer;
-  await act(async () => { renderer = create(React.createElement(module.exports.CloudSyncCard)); });
-  const text = () => renderer.root.findAllByType('Text').map(node => node.children.join('')).join('\n');
+  const renderer = createRoot();
+  await act(async () => { renderer.render(React.createElement(module.exports.CloudSyncCard)); });
+  const text = () => renderer.container.queryAll(node => node.type === 'Text').map(node => node.children.join('')).join('\n');
   return { renderer, text, alerts, close: () => act(async () => renderer.unmount()) };
 }
 
@@ -71,15 +72,15 @@ test('failed local sign-out stays visibly incomplete and offers a guarded retry'
     },
   });
   try {
-    const signOut = f.renderer.root.findByProps({ accessibilityLabel: 'Sign out of cloud account' });
+    const signOut = byProps(f.renderer.container, { accessibilityLabel: 'Sign out of cloud account' });
     await act(async () => { signOut.props.onPress(); signOut.props.onPress(); });
     assert.equal(attempts, 1);
     assert.match(f.text(), /SIGN-OUT INCOMPLETE/);
     assert.match(f.text(), /may return after restarting/);
     assert.equal(f.alerts.length, 1);
     assert.equal(f.alerts[0][0], 'Sign-out incomplete');
-    assert.equal(f.renderer.root.findAllByType('TextInput').length, 0, 'an incomplete sign-out must not look like a clean login form');
-    const retry = f.renderer.root.findByProps({ accessibilityLabel: 'Retry incomplete cloud sign-out' });
+    assert.equal(f.renderer.container.queryAll(node => node.type === 'TextInput').length, 0, 'an incomplete sign-out must not look like a clean login form');
+    const retry = byProps(f.renderer.container, { accessibilityLabel: 'Retry incomplete cloud sign-out' });
     assert.equal(retry.props.disabled, false);
   } finally { await f.close(); }
 });
@@ -93,11 +94,11 @@ test('an incomplete sign-out survives a fresh card mount and a successful retry 
   });
   try {
     assert.match(f.text(), /SIGN-OUT INCOMPLETE/);
-    const retry = f.renderer.root.findByProps({ accessibilityLabel: 'Retry incomplete cloud sign-out' });
+    const retry = byProps(f.renderer.container, { accessibilityLabel: 'Retry incomplete cloud sign-out' });
     await act(async () => { retry.props.onPress(); });
     assert.equal(attempts, 1);
     assert.doesNotMatch(f.text(), /SIGN-OUT INCOMPLETE|Retry sign-out/);
-    assert.equal(f.renderer.root.findAllByType('TextInput').length, 2);
+    assert.equal(f.renderer.container.queryAll(node => node.type === 'TextInput').length, 2);
     assert.equal(f.alerts.length, 0);
   } finally { await f.close(); }
 });
@@ -116,17 +117,17 @@ for (const completedBeforeRefresh of [false, true]) {
     });
     try {
       await act(async () => {
-        f.renderer.root.findByProps({ accessibilityLabel: 'Sign out of cloud account' }).props.onPress();
+        byProps(f.renderer.container, { accessibilityLabel: 'Sign out of cloud account' }).props.onPress();
       });
-      assert.equal(f.renderer.root.findByProps({ accessibilityLabel: 'Signing out of cloud account' }).props.disabled, true);
+      assert.equal(byProps(f.renderer.container, { accessibilityLabel: 'Signing out of cloud account' }).props.disabled, true);
       if (completedBeforeRefresh) state = { ...state, signOutIncomplete: undefined };
       await act(async () => { rejectWait(Error('Sign-out could not be fully saved')); });
       if (completedBeforeRefresh) {
         assert.equal(f.alerts.length, 0, 'do not claim incomplete cleanup after a fresh status confirms completion');
-        assert.equal(f.renderer.root.findAllByType('TextInput').length, 2);
+        assert.equal(f.renderer.container.queryAll(node => node.type === 'TextInput').length, 2);
       } else {
         assert.match(f.text(), /SIGN-OUT INCOMPLETE/);
-        assert.equal(f.renderer.root.findByProps({ accessibilityLabel: 'Retry incomplete cloud sign-out' }).props.disabled, false);
+        assert.equal(byProps(f.renderer.container, { accessibilityLabel: 'Retry incomplete cloud sign-out' }).props.disabled, false);
         assert.equal(f.alerts[0][0], 'Sign-out incomplete');
       }
     } finally { await f.close(); }

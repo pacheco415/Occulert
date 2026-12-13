@@ -1,3 +1,4 @@
+import { byProps, byType } from './lib/render-queries.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMonitorLayoutFixture, flattenStyle } from './lib/monitor-layout-test-harness.mjs';
@@ -12,23 +13,23 @@ test('monitor controls remain outside scrolling details through preparation, mon
       const primary = f.host('monitor-primary-action');
       const scroll = f.host('monitor-details');
       assert.equal(scroll.type, 'ScrollView');
-      assert.equal(primary.findAll(node => node === scroll).length, 0);
-      assert.equal(scroll.findAll(node => node === primary).length, 0);
-      assert.ok(scroll.findByProps({ testID: 'fixture-detail' }));
+      assert.equal(primary.queryAll(node => node === scroll).length, 0);
+      assert.equal(scroll.queryAll(node => node === primary).length, 0);
+      assert.ok(byProps(scroll, { testID: 'fixture-detail' }));
     };
     assertSeparateControls();
     await f.pressPrimary();
     assert.equal(f.events.starts, 1);
     await f.update({ preparing: true, detail: 'Preparing sensors. Not monitoring.' });
     assertSeparateControls();
-    assert.equal(f.host('monitor-primary-action').findByType('TouchableOpacity').props.disabled, true);
+    assert.equal(byType(f.host('monitor-primary-action'), 'TouchableOpacity').props.disabled, true);
     await f.update({ preparing: false, running: true, detail: 'Tracking · elapsed 00:01' });
     assertSeparateControls();
     await f.pressPrimary();
     assert.equal(f.events.stops, 1);
     await f.update({ running: false, attentionKey: 'camera-stopped', detail: 'Camera stopped. Return home to recover.' });
     assertSeparateControls();
-    assert.match(f.host('monitor-details').findByType('Text').children.join(''), /Return home to recover/);
+    assert.match(byType(f.host('monitor-details'), 'Text').children.join(''), /Return home to recover/);
   } finally { await f.unmount(); }
 });
 
@@ -47,7 +48,7 @@ test('window and large-text adaptations preserve the mounted camera instance', a
     assert.strictEqual(f.cameraIdentity, camera);
     assert.equal(f.events.cameraMounts, 1);
     assert.equal(f.events.cameraUnmounts, 0);
-    assert.equal(f.host('monitor-camera-pane').findAllByType('CameraFixture').length, 1);
+    assert.equal(f.host('monitor-camera-pane').queryAll(node => node.type === 'CameraFixture').length, 1);
   } finally { await f.unmount(); }
   assert.equal(f.events.cameraUnmounts, 1);
 });
@@ -140,7 +141,7 @@ test('Arabic draft at large text preserves the stop control and scrolling guidan
       const frames = measureLayout(f.tree, f.window, direction);
       const stop = f.host('fixture-stop');
       assert.equal(stop.props.accessibilityLabel, ar.monitor.controls.stopAccessibilityLabel);
-      assert.equal(stop.findByType('Text').children.join(''), ar.monitor.controls.stop);
+      assert.equal(byType(stop, 'Text').children.join(''), ar.monitor.controls.stop);
       assertVisible(frames.get('fixture-stop'), fixture.name + ' RTL stop');
       assertVisible(frames.get('camera'), fixture.name + ' RTL camera');
       assert.ok(frames.get('monitor-details').height > 0);

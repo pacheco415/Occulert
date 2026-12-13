@@ -1,3 +1,4 @@
+import { byProps, getHost, withProps } from './lib/render-queries.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHistoryFixture, mixedSessions, COMPLETE_REVIEW } from './lib/history-test-harness.mjs';
@@ -15,7 +16,7 @@ function acceptedHistoryFixture(sessions) {
 }
 
 function renderedText(node) {
-  return node.findAllByType('Text').map(text => text.children.join(''));
+  return node.queryAll(node => node.type === 'Text').map(text => text.children.join(''));
 }
 
 test('legacy build fields keep JSX text behavior without rewriting accepted History records', async () => {
@@ -50,9 +51,9 @@ test('overflow from accepted finite fusion counters remains visible in actual Hi
   const { fixture: f, raw } = acceptedHistoryFixture(sessions);
   await f.mount();
   try {
-    await f.invoke(f.root.findByProps({ accessibilityHint: 'Shows local aggregate camera, headphone, and Apple Watch observation coverage' }));
+    await f.invoke(byProps(f.root, { accessibilityHint: 'Shows local aggregate camera, headphone, and Apple Watch observation coverage' }));
     assert.ok(renderedText(f.root).includes('Camera + headphone head-nod overlap: Infinity across 2 sessions · Infinity during elevated camera observations'));
-    await f.invoke(f.card('large-0').findByProps({ accessibilityLabel: 'Show session review details' }));
+    await f.invoke(byProps(f.card('large-0'), { accessibilityLabel: 'Show session review details' }));
     assert.ok(renderedText(f.card('large-0')).includes('Head-nod overlap: 1e+308 camera + headphone · 1e+308 during elevated camera observations'));
     assert.deepEqual(f.records(), sessions);
     assert.equal(f.stored.get('occulert-session-history'), raw);
@@ -75,7 +76,7 @@ test('legacy diagnostic fields retain JSX suppression and template interpolation
   const { fixture: f, raw } = acceptedHistoryFixture(sessions);
   await f.mount();
   try {
-    await f.invoke(f.card('legacy-diagnostics').findByProps({ accessibilityLabel: 'Show session review details' }));
+    await f.invoke(byProps(f.card('legacy-diagnostics'), { accessibilityLabel: 'Show session review details' }));
     const text = renderedText(f.card('legacy-diagnostics'));
     for (const expected of [
       'First camera sample: true ms',
@@ -101,10 +102,10 @@ test('actual History TSX distinguishes unknown/zero metrics and exposes accessib
     assert.match(f.text(), /Not recorded/);
     assert.match(f.text(), /Recovered local checkpoint/);
     const card = f.card('long');
-    const toggle = card.findByProps({ accessibilityLabel: 'Show session review details' });
+    const toggle = byProps(card, { accessibilityLabel: 'Show session review details' });
     assert.deepEqual(structuredClone(toggle.props.accessibilityState), { expanded: false });
     await f.invoke(toggle);
-    assert.deepEqual(structuredClone(f.card('long').findByProps({ accessibilityLabel: 'Hide session review details' }).props.accessibilityState), { expanded: true });
+    assert.deepEqual(structuredClone(byProps(f.card('long'), { accessibilityLabel: 'Hide session review details' }).props.accessibilityState), { expanded: true });
     assert.match(f.text(), /Lighting: Low light/);
     assert.match(f.text(), /This alert rating stays only on this iPhone/);
   } finally { await f.unmount(); }
@@ -115,15 +116,15 @@ test('sorting and filters keep rating and deletion actions on their original sav
   await f.mount();
   try {
     await f.invoke(f.button('Longest first'));
-    assert.equal(f.root.findAll(node => node.props.item?.sessionId).find(node => node.type.name === 'HistorySessionCard')?.props.item.sessionId, 'long');
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Unnecessary' }));
+    assert.equal(f.root.queryAll(node => node.type === 'HistoryCardFixture')[0]?.props.sessionId, 'long');
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Unnecessary' }));
     await f.flush();
     assert.equal(f.records().find(item => item.sessionId === 'long').alertAssessment, 'false_alert');
     assert.equal(f.records().find(item => item.sessionId === 'short').alertAssessment, 'accurate');
     await f.invoke(f.button('Unnecessary alert, 1 sessions'));
     assert.ok(f.card('long'));
     assert.equal(f.card('short'), undefined);
-    const deletion = f.card('long').find(node => node.props.accessibilityLabel?.startsWith('Delete session from '));
+    const deletion = getHost(f.card('long'), node => node.props.accessibilityLabel?.startsWith('Delete session from '));
     await f.invoke(deletion);
     const confirmation = f.alerts.at(-1);
     assert.equal(confirmation[0], 'Delete this session?');
@@ -139,16 +140,16 @@ test('pending save disables row actions and sharing and a failed write keeps the
   try {
     const before = f.records();
     const gate = f.holdHistoryWrite();
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Felt right' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Felt right' }));
     assert.match(f.text(), /Saving changes…/);
-    const rating = f.card('long').findByProps({ accessibilityLabel: 'Unnecessary' });
+    const rating = byProps(f.card('long'), { accessibilityLabel: 'Unnecessary' });
     assert.equal(rating.props.disabled, true);
     assert.deepEqual(structuredClone(rating.props.accessibilityState), { selected: false, disabled: true, busy: true });
     assert.equal(f.button('Wait for session changes before sharing summaries').props.disabled, true);
     gate.reject(Error('simulated failed write'));
     await f.flush();
     assert.deepEqual(f.records(), before);
-    assert.equal(f.card('long').findByProps({ accessibilityLabel: 'Felt right' }).props.disabled, false);
+    assert.equal(byProps(f.card('long'), { accessibilityLabel: 'Felt right' }).props.disabled, false);
     assert.match(f.text(), /Needs review/);
   } finally { await f.unmount(); }
 });
@@ -161,7 +162,7 @@ test('date drafts leave applied filters alone until Apply dates and shown export
     await f.invoke(f.button('From date, YYYY-MM-DD'), 'onChangeText', '2026-10-04');
     await f.invoke(f.button('To date, YYYY-MM-DD'), 'onChangeText', '2026-10-04');
     assert.ok(f.card('long'));
-    const apply = f.root.find(node => node.type === 'TouchableOpacity' && node.findAll(child => child.type === 'Text' && child.children.includes('Apply dates')).length === 1);
+    const apply = getHost(f.root, node => node.type === 'TouchableOpacity' && node.queryAll(child => child.type === 'Text' && child.children.includes('Apply dates')).length === 1);
     await f.invoke(apply);
     assert.ok(f.card('short'));
     assert.equal(f.card('long'), undefined);
@@ -176,12 +177,12 @@ test('continue review expands the same shown record and keeps its ScrollView lay
   const f = createHistoryFixture({ sessions: mixedSessions() });
   await f.mount();
   try {
-    const button = f.root.find(node => node.props.accessibilityLabel?.startsWith('Continue reviewing the next shown unfinished session'));
+    const button = getHost(f.root, node => node.props.accessibilityLabel?.startsWith('Continue reviewing the next shown unfinished session'));
     await f.invoke(button);
     assert.ok(f.card('long'));
     assert.equal(f.card('short'), undefined);
-    assert.equal(f.card('long').findByProps({ accessibilityLabel: 'Hide session review details' }).props.accessibilityState.expanded, true);
-    const cardView = f.card('long').find(node => node.type === 'View' && typeof node.props.onLayout === 'function');
+    assert.equal(byProps(f.card('long'), { accessibilityLabel: 'Hide session review details' }).props.accessibilityState.expanded, true);
+    const cardView = getHost(f.card('long'), node => node.type === 'View' && typeof node.props.onLayout === 'function');
     await f.invoke(cardView, 'onLayout', { nativeEvent: { layout: { y: 240 } } });
     assert.deepEqual(structuredClone(f.scrolls), [{ y: 228, animated: true }]);
     await f.invoke(cardView, 'onLayout', { nativeEvent: { layout: { y: 480 } } });
@@ -218,10 +219,10 @@ test('local review observations invoke the original-index condition callbacks', 
   const f = createHistoryFixture({ sessions: mixedSessions() });
   await f.mount();
   try {
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Show session review details' }));
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Lighting: Daylight' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Show session review details' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Lighting: Daylight' }));
     await f.flush();
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Phone heat: Warm, tester-reported' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Phone heat: Warm, tester-reported' }));
     await f.flush();
     const long = f.records().find(item => item.sessionId === 'long');
     assert.equal(long.testConditions.lighting, 'daylight');
@@ -238,14 +239,14 @@ test('Review Next is offered only after a successful save and rejects a stale se
   await f.mount();
   try {
     const gate = f.holdHistoryWrite();
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Felt right' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Felt right' }));
     assert.equal(f.alerts.some(args => args[0] === 'Review complete'), false);
     gate.resolve();
     await f.flush();
     const next = f.alerts.find(args => args[0] === 'Review complete')[2].find(button => button.text === 'Review Next');
     await f.invoke(f.button('Oldest first'));
     await f.invoke({ props: { onPress: next.onPress } });
-    assert.equal(f.card('next').findByProps({ accessibilityLabel: 'Show session review details' }).props.accessibilityState.expanded, false);
+    assert.equal(byProps(f.card('next'), { accessibilityLabel: 'Show session review details' }).props.accessibilityState.expanded, false);
     assert.equal(f.records().find(item => item.sessionId === 'long').alertAssessment, 'accurate');
   } finally { await f.unmount(); }
 });
@@ -264,7 +265,7 @@ test('a stale cloud owner cannot retry from an already-rendered History control'
     await f.flush();
     assert.equal(calls, 0);
     assert.ok(f.card('short'));
-    assert.equal(f.root.findAllByProps({ accessibilityLabel: 'Retry 1 pending cloud summaries' }).length, 0);
+    assert.equal(f.root.queryAll(withProps({ accessibilityLabel: 'Retry 1 pending cloud summaries' })).length, 0);
   } finally { await f.unmount(); }
 });
 
@@ -297,7 +298,7 @@ test('feedback opens the actual local record draft and preserves its existing pr
   const f = createHistoryFixture({ sessions });
   await f.mount();
   try {
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Send feedback about this session' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Send feedback about this session' }));
     await f.flush();
     assert.equal(f.feedback.length, 1);
     const url = new URL(f.feedback[0]);
@@ -313,7 +314,7 @@ test('actual expanded History shows optional local observation counts and exclud
   const f = createHistoryFixture({ sessions }); await f.mount();
   try {
     assert.doesNotMatch(f.text(), /Unanswered-alert candidates/);
-    await f.invoke(f.card('long').findByProps({ accessibilityLabel: 'Show session review details' }));
+    await f.invoke(byProps(f.card('long'), { accessibilityLabel: 'Show session review details' }));
     assert.match(f.text(), /Unanswered-alert candidates \(experimental\)/);
     assert.match(f.text(), /Motion context: Unknown/); assert.match(f.text(), /Reported stationary/); assert.match(f.text(), /Reported automotive activity/);
     assert.match(f.text(), /software acceptance of critical output/); assert.match(f.text(), /whether a person heard or felt it is unverified/);

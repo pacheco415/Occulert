@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import { strings, formatString } from '../lib/strings.ts';
 
@@ -96,12 +96,12 @@ async function mount(f, sources) {
   }
   const element = values => React.createElement(React.Fragment, null,
     ...values.map(source => React.createElement(Cue, { key: source, source })));
-  let renderer;
-  await act(() => { renderer = create(element(sources)); });
+  const renderer = createRoot();
+  await act(async () => { renderer.render(element(sources)); });
   return {
     handles,
-    async update(next) { await act(() => renderer.update(element(next))); },
-    async unmount() { await act(() => renderer.unmount()); },
+    async update(next) { await act(async () => renderer.render(element(next))); },
+    async unmount() { await act(async () => renderer.unmount()); },
   };
 }
 
@@ -177,8 +177,8 @@ test('a pending monitoring-paused seek cannot play after unmount', async () => {
     deliver = loaded.deliverMonitoringPausedCue;
     return null;
   }
-  let callbackView;
-  await act(() => { callbackView = create(React.createElement(Callback)); });
+  const callbackView = createRoot();
+  await act(async () => { callbackView.render(React.createElement(Callback)); });
   deliver();
   assert.equal(typeof finishSeek, 'function');
   await view.unmount();
@@ -187,7 +187,7 @@ test('a pending monitoring-paused seek cannot play after unmount', async () => {
   assert.equal(f.log.includes('play:monitoring-paused'), false);
   f.settleNativeRelease();
   assert.equal(f.sessionActive, false);
-  await act(() => callbackView.unmount());
+  await act(async () => callbackView.unmount());
 });
 
 function deferred() {
@@ -276,14 +276,14 @@ async function alertSystemFixture({
       onOutput?.(event);
     } } : {}),
   };
-  let renderer;
-  await act(async () => { renderer = create(React.createElement(AlertSystem, props)); });
+  const renderer = createRoot();
+  await act(async () => { renderer.render(React.createElement(AlertSystem, props)); });
   return {
     ...f, accepted, haptics, watchAlerts, timings,
     setNow(value) { now = value; },
     async update(next) {
       props = { ...props, ...next, metrics: { ...props.metrics, ...next.metrics } };
-      await act(async () => renderer.update(React.createElement(AlertSystem, props)));
+      await act(async () => renderer.render(React.createElement(AlertSystem, props)));
     },
     async advance(to) {
       while (true) {
