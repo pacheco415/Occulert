@@ -22,6 +22,34 @@
    Typecheck are all green on that PR; confirm they ran on the resulting `main`
    commit too.
 
+### Required checks and auto-merge
+
+The **Protect green main** ruleset requires a pull request and these checks
+before anything reaches `main`: `Reject CI skip tokens`, `audit`, `smoke`,
+`typecheck`, `eas-install` and `Watch notification freshness`. Branches must be
+up to date with `main`. The owner enables **auto-merge** on a reviewed PR, and
+GitHub merges it once every required check passes. Vercel then deploys `main`.
+An out-of-date PR needs **Update branch** first; a release-file conflict needs
+the rebase described under Prepared branch asset names.
+
+Merge PRs under the owner's GitHub identity, as a person or the Claude GitHub
+app does. Pull requests or merges made with an Actions `GITHUB_TOKEN` start no
+`pull_request`, `pull_request_target` or `push` workflows. The required checks
+would never report, and the TestFlight control would find no `push` runs on
+the resulting `main`.
+
+Weekly chores run on a schedule. Dependabot opens one bundled minor/patch PR
+per folder on Monday morning. It skips Playwright, which moves with the
+browser-smoke image digest, and esbuild, which compiles the committed driver.
+Later on Monday, the owner's scheduled Claude maintenance task runs
+`asset:retire -- --write` in a full-history checkout. It opens the cleanup PR and
+enables auto-merge on it. It also enables auto-merge on the website-tooling
+Dependabot bundle once that bundle is green, and reports anything that needs
+the owner. Native dependency bundles wait for owner review, because they reach
+phones only through a TestFlight build. The read-only
+Weekly Asset Retirement Check stays as the backstop. If the maintenance task
+did not run, do the cleanup by hand as described below.
+
 The browser workflow runs its existing onboarding probe and complete browser
 suites through `scripts/run-browser-check.mjs`. The wrapper enables only
 `DEBUG=pw:browser`, streams test output, and preserves the test process's exit
