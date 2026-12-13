@@ -4,6 +4,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { performance } = require('node:perf_hooks');
 const { randomUUID } = require('node:crypto');
+const { rejectUnsafePreview } = require('./preview-database');
 const context = new AsyncLocalStorage();
 const REQUEST_PROVIDER_BUDGET_MS = 12000;
 function remainingProviderMs(perCallMs) {
@@ -24,7 +25,11 @@ function withProviderBudget(handler) {
     return context.run(scope, async () => {
       response.setHeader('X-Occulert-Request-ID', scope.id);
       let unhandled = false;
-      try { return await handler(request, response); }
+      try {
+        // All deployed API entry points pass here before auth or side effects.
+        if (rejectUnsafePreview(response)) return;
+        return await handler(request, response);
+      }
       catch (error) { unhandled = true; throw error; }
       finally {
         const status = Number.isInteger(response.statusCode) ? response.statusCode : null;

@@ -247,7 +247,7 @@ for (const route of ['profile', 'fleets']) test(`${route} shares the remaining p
   const budget = { exports: {} };
   vm.runInNewContext(readFileSync(new URL('../api/_lib/provider-budget.js', import.meta.url), 'utf8'), {
     module: budget, console: { error: value => logs.push(value) },
-    require: name => name === 'node:async_hooks' ? { AsyncLocalStorage }
+    require: name => name === './preview-database' ? require('../api/_lib/preview-database') : name === 'node:async_hooks' ? { AsyncLocalStorage }
       : name === 'node:perf_hooks' ? { performance: { now: () => now } }
       : name === 'node:crypto' ? { randomUUID: () => 'quota-request-fixture' } : require(name),
   });
