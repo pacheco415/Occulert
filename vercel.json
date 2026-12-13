@@ -718,7 +718,7 @@
       ]
     },
     {
-      "source": "/(.*)\\.v49\\.(js|css)",
+      "source": "/(.*)\\.v10\\.(js|css)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -727,7 +727,7 @@
       ]
     },
     {
-      "source": "/(.*)\\.v10\\.(js|css)",
+      "source": "/(.*)\\.v49\\.(js|css)",
       "headers": [
         {
           "key": "Cache-Control",

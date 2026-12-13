@@ -1,8 +1,10 @@
 # Road-camera architecture decision
 
-**Status:** Proposed implementation direction; documentation only.
+**Status** — Parked direction diagnostics implemented in source. Live dual capture remains a proposal.
 
-**Reviewed:** November 1, 2026 against `main` at
+**Direction update** — December 12, 2026 against `0986887`.
+
+**Original architecture review** — November 1, 2026 against `main` at
 `72f5f0e809b263aa7f6aa3d5ada3b1cde0d83f50`.
 
 **Scope:** [Task 3.1](VISION_ROADMAP.md#task-31--dual-capture-architecture-decision).
@@ -56,12 +58,13 @@ resolution does not establish the exact native Pods in a candidate binary.
 | [Camera lifecycle](../native-app/hooks/useMonitorCameraLifecycle.ts) | Ten-second startup grace, five-second stall deadline, one shared automatic restart budget, bounded interruption query and owner/epoch guards. A road reconfiguration cannot repeatedly renew grace or fabricate a healthy driver sample. |
 | [Device-condition module](../native-app/modules/occulert-device-condition/ios/OcculertDeviceConditionModule.swift) | Its parked `buildMultiCamGraph` creates two outputs with explicit connections. The 3–10-second stability test only counts frames and drops the rear connection under load. It performs no driver inference, preview integration or road analysis. |
 
-The parked graph selects a generic supported front/back pair using default
-formats. It does not bind the monitor's actual driver device/active physical
-constituent or include the separate Duo discovery rules. A passing probe is
-neither proof of the intended driver-plus-road topology nor sustained thermal
-or ML Kit evidence. Reuse its configuration/fallback patterns, not its result
-as acceptance. Never run that diagnostic graph beside the monitoring owner.
+The parked graph selects a supported logical input pair with default formats.
+On iOS 27.1 and later it matches the direction map below, including the physical
+lens behind a virtual front camera. A rear wide input takes priority over
+ultra-wide across supported sets. Below 27.1 the existing position-based
+hardware check remains available. Its result never qualifies as direction
+evidence. Neither probe binds the live monitor or proves sustained thermal
+performance or ML Kit parity. Never run the diagnostic graph beside monitoring.
 
 ## Options considered
 
@@ -242,12 +245,37 @@ a stable virtual front ID does not establish a stable physical camera. Keep
 SDK/runtime availability guards and owner/revision/sequence rejection.
 
 The [Duo policy](DEVICE_ROADMAP_2026_2028.md#iphone-duo-driving-mode-policy-and-acceptance)
-permits road operation only while folded. Outer/inner camera identity is not
-independently measured hinge posture. A reliable folded-state evidence source
-and its freshness/loss behavior remain **unresolved prerequisites**; no new
-hinge API is assumed here. Until demonstrated, Duo road eligibility stays
-unavailable even if a generic front/back probe passes. Unknown identity,
-unfolding or unproven posture disables road availability.
+permits road operation only while folded. The source for this check is
+[Apple’s direction coordinator](https://developer.apple.com/documentation/avkit/choosing-a-camera-by-the-direction-it-faces)
+in AVKit on iOS 27.1 and later. It reports camera direction relative to a view.
+It cannot measure hinge angle, the phone’s aim or visibility through a mount.
+
+Pre-drive has no mounted preview. The [observer](../native-app/modules/occulert-device-condition/ios/OcculertCameraDirections.swift)
+holds the coordinator on the main actor relative to the only foreground app
+key window’s loaded root view. Ambiguous or absent views, older SDKs and
+systems, inactive scenes, initial empty maps and invalid descriptors mean
+unknown. Each binding invalidates the previous map. The callback reads only
+AVKit descriptors. AVFoundation discovery and probing happen separately.
+Scope the observer to the focused parked screen. It clears obsolete results
+and drops the rear connection at the existing stability check’s next load
+sample when a direction change invalidates the tested pair.
+
+The [direction gate](../native-app/lib/cameraDirection.ts) requires the current
+owner, revision and sequence plus an exact forward physical streaming ID and
+type. On Duo the active lens must be outer. An inner descriptor in either
+list disqualifies the pair. An open phone turned around can show the outer
+lens and rear cameras facing the driver together. The chosen road input
+must itself appear in the backward list. A single-display iPhone requires a
+matched standard forward lens and backward rear as well. The parked check
+can match a virtual front’s *possible* constituent before streaming. That is
+only for configuration diagnostics. A future live owner must bind its own
+preview and active constituent, validate exact simultaneous input support,
+and independently check load before enabling any road output.
+
+In **Pre-drive → Show camera details**, record forward and backward device
+types and IDs and each group in `supportedMultiCamDeviceSets` locally. No
+automatic logging, uploads or persistence. See the [physical checks](DEVICE_ACCEPTANCE.md#parked-camera-direction-checks).
+No direction result enables road mode in this change.
 
 Preserve driver behavior on a confirmed physical switch: clear the optional eye
 baseline, reset parked setup as appropriate and issue one notice; retain

@@ -1,12 +1,15 @@
 import { strings, formatString } from '../lib/strings.ts';
 import React, { useCallback, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { colors, radii } from '../constants/theme';
 import {
   collectDeviceReadiness,
   describeDeviceReadiness,
 } from '../lib/deviceReadiness';
+import { CameraDirectionDiagnostics } from './CameraDirectionDiagnostics';
+import { observeParkedCameraDirection } from '../lib/parkedCameraDirection';
+import type { CameraDirection } from '../lib/cameraDirection';
 import { deviceReadinessSources } from '../lib/deviceReadinessSources';
 import { createReadinessSession, type ReadinessViewState } from '../lib/deviceReadinessSession';
 import {
@@ -40,6 +43,8 @@ export function ParkedReadinessCard() {
   const [{ snapshot, busy, now }, setState] = useState<ReadinessViewState>(() => ({ snapshot: null, busy: false, now: Date.now() }));
   const [stabilityBusy, setStabilityBusy] = useState(false);
   const [stabilityResult, setStabilityResult] = useState<MultiCamStabilityResult | null>(null);
+  const [direction, setDirection] = useState<CameraDirection | null>(null);
+  const directionGeneration = useRef(0);
   const refreshRef = useRef<() => void>(() => {});
   const mountedRef = useRef(true);
   const stabilityRequestRef = useRef(0);
@@ -55,11 +60,28 @@ export function ParkedReadinessCard() {
     const refresh = () => {
       if (AppState.currentState === 'active') void session.refresh();
     };
+    let observation: ReturnType<typeof observeParkedCameraDirection> = null;
+    const observe = () => {
+      if (!observation && AppState.currentState === 'active') {
+        observation = observeParkedCameraDirection(map => {
+          directionGeneration.current += 1;
+          setDirection(map);
+          setStabilityResult(null);
+          session.invalidate();
+          // Never build a second graph alongside a running stability test.
+          if (!stabilityPendingRef.current) refresh();
+        });
+      }
+      refresh();
+    };
     refreshRef.current = refresh;
-    refresh();
+    observe();
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') refresh();
+      if (state === 'active') observe();
       else {
+        observation?.remove();
+        observation = null;
+        setDirection(null);
         stabilityRequestRef.current += 1;
         stabilityPendingRef.current = false;
         setStabilityBusy(false);
@@ -68,7 +90,9 @@ export function ParkedReadinessCard() {
       }
     });
     return () => {
+      observation?.remove();
       mountedRef.current = false;
+      setDirection(null);
       stabilityRequestRef.current += 1;
       stabilityPendingRef.current = false;
       session.dispose();
@@ -84,13 +108,14 @@ export function ParkedReadinessCard() {
   const runStabilityTest = async () => {
     if (!mountedRef.current || !stabilityEligible || stabilityPendingRef.current || AppState.currentState !== 'active') return;
     const request = ++stabilityRequestRef.current;
+    const generation = directionGeneration.current;
     stabilityPendingRef.current = true;
     setStabilityResult(null);
     setStabilityBusy(true);
     try {
       const result = await runMultiCamStabilityTest();
       if (!mountedRef.current || request !== stabilityRequestRef.current) return;
-      setStabilityResult(result);
+      if (directionGeneration.current === generation) setStabilityResult(result);
       refreshRef.current();
     } finally {
       if (mountedRef.current && request === stabilityRequestRef.current) {
@@ -115,6 +140,7 @@ export function ParkedReadinessCard() {
         ))}
         {snapshot ? <Text style={styles.note}>{strings.preDrive.readiness.snapshotLimit}</Text> : null}
       </View>
+      {Platform.OS === 'ios' && <CameraDirectionDiagnostics map={direction} probe={snapshot?.camera?.multiCamProbe} />}
       {stabilityEligible ? (
         <View style={styles.row} accessibilityLiveRegion="polite">
           <Text style={styles.rowTitle}>{strings.preDrive.readiness.stability.title}</Text>

@@ -1,11 +1,12 @@
+import { byType } from './render-queries.mjs';
 import assert from 'node:assert/strict';
 import { readNativeMonitorSourceOwners } from './monitor-source-owners.mjs';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import babel from '@babel/core';
 import * as capturePolicy from '../../lib/captureLoadPolicy.ts';
@@ -64,9 +65,9 @@ export function createCaptureCameraFixture({ device, onCaptureConfiguration = ()
   const element = () => React.createElement(MonitorCaptureCamera, props);
   return {
     calls,
-    get camera() { return renderer.root.findByType('CameraFixture'); },
-    async mount() { await act(async () => { renderer = create(element()); }); },
-    async update(next) { props = { ...props, ...next }; await act(async () => { renderer.update(element()); }); },
+    get camera() { return byType(renderer.container, 'CameraFixture'); },
+    async mount() { renderer = createRoot(); await act(async () => { renderer.render(element()); }); },
+    async update(next) { props = { ...props, ...next }; await act(async () => { renderer.render(element()); }); },
     async unmount() { await act(async () => { renderer.unmount(); }); },
   };
 }
