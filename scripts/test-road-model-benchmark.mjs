@@ -563,6 +563,7 @@ const importer = fileURLToPath(new URL('../benchmark/import-road-predictions.mjs
 function exampleExport() {
   const { predictions, ...manifest } = bundle();
   manifest.kind = 'road-label-manifest';
+  manifest.purpose = 'contract-test';
   manifest.dataset = { id: 'test-labels', version: '1', origin: 'independent-road-labels', license: 'test-data' };
   for (const clip of manifest.clips) {
     clip.consent = { status: 'granted', recordId: 'test-consent-' + clip.id };
@@ -623,6 +624,8 @@ test('import and score both tasks using frozen labels, timestamps and measured t
   assert.equal(report.evidence.appIntegrationAuthorized, false);
   assert.equal(report.provenance.inputSha256, sha256(readFileSync(join(directory, 'bundle.json'))));
   assert.deepEqual(report.provenance.run, input.run);
+  assert.match(input.importSha256, /^[0-9a-f]{64}$/);
+  assert.equal(report.provenance.importSha256, input.importSha256);
   assert.doesNotMatch(result.stdout, /test-consent-|test-clearance-|test-license-/);
   const [laneModel, leadModel] = report.modelResults;
   assert.deepEqual(laneModel.overall.measuredLatencyMs, { samples: 5, missing: 0, mean: 2.25, median: 2.25, p95: 3.15 });
@@ -641,7 +644,8 @@ test('import and score both tasks using frozen labels, timestamps and measured t
 
 test('device report describes supplied evidence without asserting verification or integration', () => withTemporaryDirectory(directory => {
   const sample = exampleExport();
-  sample.data.run.purpose = 'device-evaluation';
+  sample.manifest.purpose = sample.data.run.purpose = 'device-evaluation';
+  sample.data.manifestSha256 = sha256(JSON.stringify(sample.manifest));
   const input = importedExample(directory, sample);
   const report = createRoadReport(input);
   assert.equal(report.kind, 'authorized-road-clips-report');
@@ -685,13 +689,72 @@ test('rights and device rows are checked again before any split is selected', t 
   for (const [name, mutate] of cases) await t.test(name, () => {
     const input = clone(original);
     mutate(input);
-    assert.throws(() => scoreRoadModels(input, { split: 'test' }));
-    assert.throws(() => createRoadReport(input, { split: 'test' }));
+    // A stale checksum must never mask a missing rights or schema check.
+    const validationError = error => error instanceof Error && !error.message.includes('importSha256');
+    assert.throws(() => scoreRoadModels(input, { split: 'test' }), validationError);
+    assert.throws(() => createRoadReport(input, { split: 'test' }), validationError);
   });
+}));
+
+test('read-only check compares a valid import with the exact retained originals', () => withTemporaryDirectory(directory => {
+  const sample = exampleExport();
+  const input = importedExample(directory, sample);
+  const path = join(directory, 'bundle.json');
+  const pretty = JSON.stringify(input, null, 2);
+  writeFileSync(path, pretty);
+  const check = () => spawnSync(process.execPath, [importer, '--manifest', 'labels.json', '--export', 'export.json',
+    '--check', 'bundle.json'], { cwd: directory, encoding: 'utf8', timeout: 10000 });
+  const match = check();
+  assert.equal(match.status, 0, match.stderr);
+  assert.match(match.stderr, /matches the supplied original/);
+  assert.equal(match.stdout, '');
+  assert.notEqual(invokeImport(directory, sample, ['--check', 'bundle.json']).status, 0);
+  sample.data.frames[0].finishedUs++;
+  writeFileSync(join(directory, 'export.json'), JSON.stringify(sample.data));
+  const mismatch = check();
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /differs from the supplied original/);
+  assert.equal(mismatch.stdout, '');
+  assert.equal(readFileSync(path, 'utf8'), pretty);
+}));
+
+test('valid-looking edits after import cannot change evidence before scoring a split', t => withTemporaryDirectory(async directory => {
+  const original = importedExample(directory);
+  const cases = [
+    ['test relabeled as device', b => { b.run.purpose = 'device-evaluation'; }],
+    ['another consent record', b => { b.clips[1].consent.recordId = 'different'; }],
+    ['another commercial agreement', b => { b.models[1].clearance.commercialLicense = 'LicenseRef-Commercial-Other'; }],
+    ['relabeled truth', b => { b.clips[0].frames[0].lane = absent(); }],
+    ['changed timing', b => { b.predictions[0].measuredLatencyMs = 999; }],
+    ['edited output', b => { b.predictions[0].result = absent(); }],
+    ['omission in another split', b => { b.predictions.pop(); }],
+    ['changed scoring rule', b => { b.evaluation.laneTolerance = 0.9; }],
+    ['replaced source digest', b => { b.run.exportSha256 = sha256('other'); }],
+    ['deleted checksum', b => { delete b.importSha256; }],
+  ];
+  for (const [name, mutate] of cases) await t.test(name, () => {
+    const changed = clone(original);
+    mutate(changed);
+    assert.throws(() => validateRoadBundle(changed), /importSha256/);
+    assert.throws(() => scoreRoadModels(changed, { split: 'test' }), /importSha256/);
+    assert.throws(() => createRoadReport(changed, { split: 'test' }), /importSha256/);
+  });
+  const reordered = Object.fromEntries(Object.entries(original).reverse());
+  reordered.run = Object.fromEntries(Object.entries(original.run).reverse());
+  assert.deepEqual(scoreRoadModels(reordered), scoreRoadModels(original));
+  const changed = clone(original);
+  changed.run.purpose = 'device-evaluation';
+  writeFileSync(join(directory, 'edited.json'), JSON.stringify(changed));
+  const result = cli(['--input', 'edited.json', '--json', 'report.json'], directory);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /importSha256/);
+  assert.equal(result.stdout, '');
+  assert.equal(existsSync(join(directory, 'report.json')), false);
 }));
 
 test('invalid exports fail atomically without printing inputs', async t => {
   const cases = [
+    ['purpose differs from frozen manifest', ({ data }) => { data.run.purpose = 'device-evaluation'; }],
     ['manifest drift', ({ manifest }) => { manifest.dataset.version = '2'; }],
     ['withdrawn consent', ({ manifest, data }) => {
       manifest.clips[1].consent.status = 'withdrawn';

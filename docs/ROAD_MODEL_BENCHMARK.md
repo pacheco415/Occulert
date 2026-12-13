@@ -26,6 +26,9 @@ rejects overwrites and sends no prediction rows to the console.
 node benchmark/import-road-predictions.mjs \
   --manifest "$ROAD_DIR/labels.json" --export "$ROAD_DIR/device.json" \
   --json "$ROAD_DIR/bundle.json"
+node benchmark/import-road-predictions.mjs \
+  --manifest "$ROAD_DIR/labels.json" --export "$ROAD_DIR/device.json" \
+  --check "$ROAD_DIR/bundle.json"
 node benchmark/run-road-model-benchmark.mjs \
   --input "$ROAD_DIR/bundle.json" --split test --json "$ROAD_DIR/report.json"
 ```
@@ -33,8 +36,10 @@ node benchmark/run-road-model-benchmark.mjs \
 ### Freeze the labels and reviews
 
 Start with the [scalar fields below](#synthetic-input-contract). Use
-`schemaVersion: 1`, `kind: "road-label-manifest"`, `dataset`, `evaluation`,
-`models` and `clips` only. Freeze source groups, split, labels, conditions and
+`schemaVersion: 1`, `kind: "road-label-manifest"`, `purpose`, `dataset`,
+`evaluation`, `models` and `clips` only. Set `purpose` to `contract-test` for
+software checks or `device-evaluation` for measurements. The export must use
+the same purpose. Freeze source groups, split, labels, conditions and
 alignment before exporting predictions. Set the dataset origin to
 `independent-road-labels` and its license to the reviewed agreement ID.
 Record IDs and license IDs use 1–64 ASCII letters, digits, dots, underscores
@@ -105,6 +110,20 @@ plus `manifestSha256`, `exportSha256` and `importerSha256`. The scorer rechecks
 the entire bundle before selecting a split. Each file, including the combined
 bundle, must fit within 2 MiB. Use smaller batches when necessary, retaining
 the same source-group split across every batch.
+
+### Verify a saved import
+
+The importer adds `importSha256` to the bundle and the scorer records it in
+provenance. It covers every other field, including the run purpose, original
+hashes, consent references, labels and timing values. The scorer recomputes
+it before selecting a split. Whitespace and JSON object key order may change.
+Changes to values or array order require a fresh import. Reimport any draft
+bundles created before this field was added.
+
+Anyone can recompute a checksum. For an independent comparison, retain the
+original files separately and use `--check` with the same importer revision.
+It rebuilds the expected bundle in memory, compares the two validated
+checksums and exits with a failure on mismatch. It writes no files.
 
 ### Read the results
 

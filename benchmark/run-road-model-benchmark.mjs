@@ -120,7 +120,7 @@ function validateRun(run) {
   digest(run.importerSha256, 'run.importerSha256');
 }
 
-export function validateRoadBundle(input) {
+function validatePayload(input) {
   const authorized = input?.kind === AUTHORIZED;
   const fields = ['schemaVersion', 'kind', 'dataset', 'evaluation', 'models', 'clips', 'predictions'];
   if (authorized) fields.push('run');
@@ -215,6 +215,32 @@ export function validateRoadBundle(input) {
       number(prediction.measuredLatencyMs, 'prediction.measuredLatencyMs', 0, 60_000, { exclusiveMinimum: true });
     } else if (prediction.simulatedLatencyMs !== null) number(prediction.simulatedLatencyMs, 'prediction.simulatedLatencyMs', 0, 60_000);
   }
+  return input;
+}
+
+// Detect stale edits even when each changed value still passes schema checks.
+// Sorting object keys permits JSON reformatting. Array order remains significant.
+// This checksum is reproducible by anyone with the data, not a signature.
+function importDigest(payload) {
+  return contentSha256(JSON.stringify(payload, (_, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  }));
+}
+
+export function prepareRoadImport(manifest, run, predictions) {
+  const { purpose, ...labels } = manifest;
+  if (purpose !== run.purpose) fail('Run purpose must match the frozen manifest');
+  const payload = validatePayload({ ...labels, kind: AUTHORIZED, run, predictions });
+  return { ...payload, importSha256: importDigest(payload) };
+}
+
+export function validateRoadBundle(input) {
+  if (input?.kind !== AUTHORIZED) return validatePayload(input);
+  const { importSha256, ...payload } = input;
+  validatePayload(payload);
+  digest(importSha256, 'importSha256');
+  if (importSha256 !== importDigest(payload)) fail('importSha256 mismatch. Reimport the original labels and device export.');
   return input;
 }
 
@@ -368,7 +394,7 @@ export function createRoadReport(input, { inputBytes, split = 'all', ranAt = new
         rightsIndependentlyVerified: false, clipsWithDeclarations: parsed.clips.length }) },
     dataset: { ...parsed.dataset }, evaluation: config,
     provenance: { ...sourceSnapshot(['run-road-model-benchmark.mjs']),
-      ...(authorized ? { run: parsed.run } : { fixtureId: parsed.dataset.id, fixtureVersion: parsed.dataset.version }),
+      ...(authorized ? { run: parsed.run, importSha256: parsed.importSha256 } : { fixtureId: parsed.dataset.id, fixtureVersion: parsed.dataset.version }),
       inputSha256: contentSha256(bytes), inputBytes: Buffer.byteLength(bytes),
       configSha256: contentSha256(JSON.stringify(config)), split, nodeVersion: process.version, ranAt },
     modelResults };
