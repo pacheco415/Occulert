@@ -17,6 +17,9 @@
 - Grant service_role explicitly on every new table and sequence; from
   2026-10-30 Supabase gives new objects no default grants. Grant anon or
   authenticated nothing unless a client truly reads the table directly.
+- Revoke every new function from public, anon and authenticated explicitly.
+  PostgreSQL grants EXECUTE to PUBLIC by default, and the production project
+  predates the 2026-10-30 change (see docs/DIRECT_TABLE_ACCESS.md).
 - Apply required migrations before deploying code that depends on them.
 - Derive server identity from verified bearer tokens; ignore client claims of
   owner, driver or fleet authority. Keep service-role credentials server-only.
