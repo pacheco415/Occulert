@@ -18,6 +18,7 @@ const externalRewrites = new Map(
     .filter(({ source, destination }) => typeof source === "string" && /^https:\/\//.test(destination || ""))
     .map(({ source, destination }) => [source, destination]),
 );
+const notFoundPage = await readFile(join(root, "404.html")).catch(() => null);
 const types = {
   ".wasm": "application/wasm",
   ".css": "text/css; charset=utf-8",
@@ -61,7 +62,13 @@ createServer(async (req, res) => {
     res.end(await readFile(file));
   } catch {
     res.statusCode = 404;
-    res.end("Not found");
+    for (const [name, value] of Object.entries(globalHeaders)) res.setHeader(name, value);
+    if (notFoundPage && req.headers.accept?.includes("text/html") && !req.url.startsWith("/api/")) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end(notFoundPage);
+    } else {
+      res.end("Not found");
+    }
   }
 }).listen(port, "127.0.0.1", () => {
   console.log(`Occulert test server listening on ${port}`);
