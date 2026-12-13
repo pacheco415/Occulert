@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import React, { act } from 'react';
-import { create } from 'react-test-renderer';
+import { createRoot } from 'test-renderer';
+import { byProps, byType, withProps } from './lib/render-queries.mjs';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
 
@@ -40,16 +41,17 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
   const Component = page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
     : load(page === 'home' ? '../app/index.tsx' : '../app/fleet.tsx', deps).default;
-  let renderer;
-  await act(async () => { renderer = create(React.createElement(Component)); });
+  const renderer = createRoot();
+  const { container } = renderer;
+  await act(async () => { renderer.render(React.createElement(Component)); });
   return { urls, routes, alerts, link,
-    props: label => renderer.root.findByProps({ accessibilityLabel: label }).props,
-    text: () => renderer.root.findAllByType('Text').map(node => node.children.join('')),
-    press: label => act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()),
+    props: label => byProps(container, { accessibilityLabel: label }).props,
+    text: () => container.queryAll(node => node.type === 'Text').map(node => node.children.join('')),
+    press: label => act(async () => byProps(container, { accessibilityLabel: label }).props.onPress()),
     changeAccount: () => act(async () => { version++; accounts.forEach(cb => cb()); }),
     state: next => act(async () => { app.currentState = next; listeners.forEach(cb => cb(next)); }),
-    refresh: () => act(async () => renderer.root.findByType('ScrollView').props.refreshControl.props.onRefresh()),
-    loading: () => renderer.root.findAllByProps({ accessibilityLabel: copy.loading }).length > 0,
+    refresh: () => act(async () => byType(container, 'ScrollView').props.refreshControl.props.onRefresh()),
+    loading: () => container.queryAll(withProps({ accessibilityLabel: copy.loading })).length > 0,
     close: () => act(async () => renderer.unmount()),
   };
 }

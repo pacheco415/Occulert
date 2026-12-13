@@ -1,9 +1,10 @@
+import { byProps, renderedTree, withProps } from './lib/render-queries.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
+import React, { act } from 'react';
+import { createRoot } from 'test-renderer';
 import ts from 'typescript';
 import { EMERGENCY_READINESS_COPY, EMERGENCY_READINESS_GUIDES } from '../lib/emergencyReadiness.ts';
 import { strings, formatString } from '../lib/strings.ts';
@@ -22,7 +23,8 @@ const deferred = () => {
 // and navigation focus are fixtures; an unapproved native import fails closed.
 async function mount({ platform = 'ios', focused = true, open = () => Promise.resolve() } = {}) {
   const calls = [], stateWrites = [], focusEffects = new Set();
-  let openURL = open, renderer;
+  let openURL = open;
+  const renderer = createRoot();
   const appState = { currentState: 'active' };
   const react = { ...React, useState(initial) {
     const [value, setValue] = React.useState(initial);
@@ -49,14 +51,14 @@ async function mount({ platform = 'ios', focused = true, open = () => Promise.re
     assert.ok(Object.hasOwn(bridges, name), 'Unexpected emergency-readiness dependency: ' + name);
     return bridges[name];
   } }, { filename: filename.pathname, timeout: 1_000 });
-  await act(async () => { renderer = create(React.createElement(module.exports.EmergencyReadinessCard)); });
+  await act(async () => { renderer.render(React.createElement(module.exports.EmergencyReadinessCard)); });
   const flush = async () => act(async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); });
   return {
-    calls, stateWrites, appState, flush, get root() { return renderer.root; },
-    get tree() { return renderer.toJSON(); },
-    text() { return renderer.root.findAllByType('Text').map(node => node.children.join('')).join('\n'); },
-    disclosure() { return renderer.root.findByProps({ accessibilityRole: 'button' }); },
-    links() { return renderer.root.findAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityRole === 'link'); },
+    calls, stateWrites, appState, flush, get root() { return renderer.container; },
+    get tree() { return renderedTree(renderer.container); },
+    text() { return renderer.container.queryAll(node => node.type === 'Text').map(node => node.children.join('')).join('\n'); },
+    disclosure() { return byProps(renderer.container, { accessibilityRole: 'button' }); },
+    links() { return renderer.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityRole === 'link'); },
     link(guide) { return this.links().find(node => node.props.accessibilityLabel?.includes(guide.title)); },
     async press(node) { await act(async () => { node.props.onPress(); }); },
     async expand() { await this.press(this.disclosure()); },
@@ -80,7 +82,7 @@ test('the actual iOS card starts compact, states its limits and performs no exte
     assert.equal(f.links().length, 0);
     assert.equal(f.disclosure().props.accessibilityLabel, 'Review Apple setup guides');
     assert.equal(f.disclosure().props.accessibilityState.expanded, false);
-    assert.equal(f.root.findByProps({ accessibilityRole: 'header' }).children.join(''), EMERGENCY_READINESS_COPY.title);
+    assert.equal(byProps(f.root, { accessibilityRole: 'header' }).children.join(''), EMERGENCY_READINESS_COPY.title);
     for (const key of ['parked', 'limits']) assert.ok(f.text().includes(EMERGENCY_READINESS_COPY[key]));
     assert.ok(!f.text().includes(EMERGENCY_READINESS_COPY.privacy));
     assert.ok(f.disclosure().props.style.minHeight >= 44);
@@ -130,9 +132,9 @@ test('one pending browser action disables all controls and failure offers the ex
     await f.press(secondHandler); await f.press(disclosure);
     assert.deepEqual(f.calls, [first.url], 'already-retained callbacks cannot bypass single flight');
     request.reject(Error('private-browser-error-details')); await f.flush();
-    const fallback = f.root.findByProps({ selectable: true });
+    const fallback = byProps(f.root, { selectable: true });
     assert.equal(fallback.children.join(''), first.url);
-    assert.equal(f.root.findAllByProps({ accessibilityLiveRegion: 'polite' }).length, 1);
+    assert.equal(f.root.queryAll(withProps({ accessibilityLiveRegion: 'polite' })).length, 1);
     assert.match(f.text(), /Could not open.*browser while parked/);
     assert.doesNotMatch(f.text(), /private-browser-error-details/);
     assert.ok(f.links().every(button => button.props.disabled === false));
@@ -140,7 +142,7 @@ test('one pending browser action disables all controls and failure offers the ex
     f.setOpen(() => Promise.resolve());
     await f.press(f.link(second));
     assert.deepEqual(f.calls, [first.url, second.url]);
-    assert.equal(f.root.findAllByProps({ selectable: true }).length, 0);
+    assert.equal(f.root.queryAll(withProps({ selectable: true })).length, 0);
   } finally { await f.close(); }
 });
 
@@ -170,7 +172,7 @@ test('a browser failure in the background clears owned busy state without a stal
     f.appState.currentState = 'background';
     request.reject(Error('browser dismissed')); await f.flush();
     assert.equal(f.disclosure().props.disabled, false, 'returning from the browser must not leave controls stuck');
-    assert.equal(f.root.findAllByProps({ selectable: true }).length, 0);
+    assert.equal(f.root.queryAll(withProps({ selectable: true })).length, 0);
     f.appState.currentState = 'active'; f.setOpen(() => Promise.resolve());
     await f.press(f.link(guide)); assert.deepEqual(f.calls, [guide.url, guide.url]);
   } finally { await f.close(); }
@@ -185,7 +187,7 @@ test('an old focus request cannot publish an error or release a newer request', 
     assert.equal(f.links().length, 0); assert.equal(f.disclosure().props.disabled, false);
     await f.expand(); f.setOpen(() => second.promise); await f.press(f.link(newGuide));
     first.reject(Error('old-focus-failure')); await f.flush();
-    assert.equal(f.root.findAllByProps({ selectable: true }).length, 0);
+    assert.equal(f.root.queryAll(withProps({ selectable: true })).length, 0);
     assert.equal(f.disclosure().props.disabled, true);
     assert.equal(f.link(newGuide).props.accessibilityState.busy, true);
     second.resolve(); await f.flush();
