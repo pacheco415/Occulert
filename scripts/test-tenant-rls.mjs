@@ -82,6 +82,31 @@ try {
   for (const table of tables) assert.equal((await db.query(`select * from ${table}`)).rows.length, 0);
   await db.exec('reset role');
 
+  // The session's original fleet and the driver's current fleet can differ.
+  // Check actual IDs so swapping two tenants with equal row counts fails.
+  await db.exec('begin');
+  try {
+    await db.query('update drivers set fleet_id=$1 where id=$2', [fleetB, profileA]);
+    await db.query('insert into drivers(id,user_id,fleet_id,name) values ($1,$2,$3,$4)', [id(16), ownerA, fleetB, 'Dual role']);
+    await db.query('insert into sessions(id,driver_id,fleet_id) values ($1,$2,$3)', [id(25), id(16), fleetB]);
+    await db.query("insert into events(session_id,type) values ($1,'fixture')", [id(25)]);
+    for (const [role, user, profiles, drives, eventDrives] of [
+      ['authenticated', ownerA, [id(16)], [sessionA, id(25)], [id(25)]],
+      ['authenticated', ownerB, [profileA, profileB, id(16)], [sessionB, id(25)], []],
+      ['authenticated', driverA, [profileA], [sessionA], [sessionA]],
+      ['authenticated', unassigned, [id(15)], [], []],
+      ['anon', ownerA, [], [], []],
+    ]) {
+      await db.exec(`set local role ${role}`);
+      await db.query("select set_config('request.jwt.claim.sub',$1,true)", [user]);
+      const ids = async sql => (await db.query(sql)).rows.map(row => row.id);
+      assert.deepEqual(await ids('select id from drivers order by id'), profiles);
+      assert.deepEqual(await ids('select id from sessions order by id'), drives);
+      assert.deepEqual(await ids('select session_id as id from events order by session_id'), eventDrives);
+      await db.exec('reset role');
+    }
+  } finally { await db.exec('rollback'); }
+
   // Even intentionally broad fixture grants do not permit direct writes.
   await db.exec('set role authenticated'); await db.query("select set_config('request.jwt.claim.sub',$1,false)", [driverA]);
   assert.equal((await db.query('update drivers set fleet_id=$1 where id=$2 returning id', [fleetB, profileA])).rows.length, 0);
@@ -149,7 +174,17 @@ try {
   assert.equal((await db.query('select name,fleet_id from drivers where user_id=$1', [driverB])).rows[0].name, 'B');
   assert.equal((await db.query('select name,fleet_id from drivers where user_id=$1', [driverB])).rows[0].fleet_id, fleetB);
 
-  const policyCount = Number((await db.query("select count(*) as n from pg_policies where schemaname='public' and tablename in ('fleets','drivers','sessions','events','fleet_invitations','pilot_leads')")).rows[0].n); assert.equal(policyCount, 6);
+  const policies = (await db.query(`select tablename, cmd, roles::text, qual from pg_policies
+    where schemaname='public' and tablename in ('fleets','drivers','sessions','events','fleet_invitations','pilot_leads')
+    order by tablename`)).rows;
+  assert.deepEqual(policies.map(p => p.tablename), ['drivers', 'events', 'fleets', 'sessions']);
+  for (const { tablename, cmd, roles, qual } of policies) {
+    assert.equal(cmd, 'SELECT');
+    assert.equal(roles, '{authenticated}');
+    const calls = qual.match(/auth\.uid\(\)/gi) || [];
+    assert.ok(calls.length, tablename);
+    assert.equal((qual.match(/SELECT\s+auth\.uid\(\)/gi) || []).length, calls.length, tablename);
+  }
   console.log(`Replayed ${replayed.length} migrations before tenant boundaries.`);
   console.log('Tenant/RLS PostgreSQL fixtures passed: two owners, two members, unassigned/anonymous identities, closed writes and PII tables, invitation identity/one-time/assignment boundaries and concurrent profile recovery.');
 } finally { await db.close(); }
