@@ -64,6 +64,10 @@ test('server exchanges PKCE, validates the Apple subject, seals the grant and re
     return { response: { ok: true }, text: JSON.stringify(result) };
   });
   t.mock.method(db, 'pgFetch', async (path, opts) => {
+    if (path === 'fleets') {
+      assert.equal(opts.params.owner_user_id, 'eq.' + owner);
+      return [];
+    }
     assert.equal(path, 'apple_account_grants');
     if (opts.method === 'POST') { assert.equal(opts.body.user_id, owner); sealed = opts.body.sealed_token; return [opts.body]; }
     assert.equal(opts.params.user_id, 'eq.' + owner);
