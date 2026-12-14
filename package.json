@@ -141,11 +141,11 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@electric-sql/pglite": "0.6.0",
-    "@playwright/test": "1.65.1",
+    "@electric-sql/pglite": "0.6.3",
+    "@playwright/test": "1.65.2",
     "acorn": "8.19.0",
     "esbuild": "0.28.2",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "eslint-scope": "9.1.2",
     "parse5": "8.1.1",
     "typescript": "6.0.3"

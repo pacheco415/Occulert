@@ -1,0 +1,7 @@
+/* Avoid interpolating from a page's default colors during initial rendering. */
+html[data-initial-theme],
+html[data-initial-theme] *,
+html[data-initial-theme] *::before,
+html[data-initial-theme] *::after {
+  transition: none !important;
+}

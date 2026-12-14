@@ -18,6 +18,39 @@ async function bootLocal(page, metrics) {
   await expect(page.locator('.driver-metrics')).toBeVisible();
 }
 
+test('a local driver removed before the next dashboard refresh cannot be copied', async ({page}) => {
+  await bootLocal(page, { location: { lat: 1, lng: 2 } });
+  const writes = await page.evaluate(() => {
+    localStorage.removeItem('occulert-live-session');
+    document.querySelector('[data-page-action="copy-driver"]').click();
+    return window.fixtureClipboard;
+  });
+  expect(writes).toEqual([]);
+  await expect(page.locator('.driver-metrics')).toHaveCount(0);
+});
+
+test('a delayed local copy fallback cannot reveal a driver cleared in another tab', async ({page}) => {
+  await bootLocal(page, { location: { lat: 1, lng: 2 } });
+  await page.evaluate(() => {
+    window.alerts = [];
+    window.alert = text => window.alerts.push(text);
+    navigator.clipboard.writeText = text => new Promise((resolve, reject) => {
+      window.fixtureClipboard.push(text);
+      window.denyCopy = () => reject(new DOMException('Denied', 'NotAllowedError'));
+    });
+  });
+  await page.locator('[data-page-action="copy-driver"]').click();
+  expect(await page.evaluate(() => window.fixtureClipboard[0])).toContain('GPS ');
+  const other = await page.context().newPage();
+  await other.goto('/manifest.json');
+  await other.evaluate(() => localStorage.removeItem('occulert-live-session'));
+  await other.close();
+  await page.evaluate(() => refreshDashboardIfNeeded());
+  await expect(page.locator('.driver-metrics')).toHaveCount(0);
+  await page.evaluate(() => window.denyCopy());
+  expect(await page.evaluate(() => window.alerts)).toEqual([]);
+});
+
 test('unrecorded and invalid dashboard measurements stay unknown in rows, copy and CSV', async ({page}) => {
   await bootLocal(page, {fatigue:null,confidence:false,perclos:'not a measurement'});
   const metrics=page.locator('.driver-metrics');

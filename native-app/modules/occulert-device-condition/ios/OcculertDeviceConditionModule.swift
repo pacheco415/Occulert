@@ -25,6 +25,7 @@ private final class OcculertFrameCounter: NSObject, AVCaptureVideoDataOutputSamp
 
 private struct OcculertMultiCamGraph {
   let session: AVCaptureMultiCamSession
+  let directionSequence: Int
   let frontDevice: AVCaptureDevice
   let backDevice: AVCaptureDevice
   let frontConnection: AVCaptureConnection
@@ -53,6 +54,7 @@ private enum OcculertMultiCamGraphError: Error {
  */
 public final class OcculertDeviceConditionModule: Module {
   private let frontCameraIdentity = OcculertFrontCameraIdentity()
+  private let directions = OcculertCameraDirections()
   private let cameraInterruptions = OcculertCameraInterruptions()
   private let stabilityQueue = DispatchQueue(
     label: "com.occulert.camera-stability",
@@ -62,7 +64,7 @@ public final class OcculertDeviceConditionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OcculertDeviceCondition")
 
-    Events("frontCameraChanged", "cameraInterrupted")
+    Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged")
     OnCreate { [weak self] in
       self?.frontCameraIdentity.onChange = { [weak self] event in
         self?.sendEvent("frontCameraChanged", event)
@@ -72,8 +74,8 @@ public final class OcculertDeviceConditionModule: Module {
       }
       self?.cameraInterruptions.start()
     }
-    OnDestroy { self.frontCameraIdentity.shutdown(); self.cameraInterruptions.shutdown() }
-    OnAppContextDestroys { self.frontCameraIdentity.shutdown(); self.cameraInterruptions.shutdown() }
+    OnDestroy { self.shutdownObservers() }
+    OnAppContextDestroys { self.shutdownObservers() }
     OnAppEntersBackground { self.frontCameraIdentity.pause() }
     OnAppEntersForeground { self.frontCameraIdentity.resume() }
 
@@ -100,22 +102,47 @@ public final class OcculertDeviceConditionModule: Module {
       self.frontCameraIdentity.stop(owner: observationId)
     }.runOnQueue(frontCameraIdentity.queue)
 
+    AsyncFunction("startObservingCameraDirection") { [weak self] (owner: String) in
+      guard let self else { return }
+      MainActor.assumeIsolated {
+        self.directions.start(owner: owner) { [weak self] event in
+          self?.sendEvent("cameraDirectionChanged", event)
+        }
+      }
+    }.runOnQueue(.main)
+    AsyncFunction("stopObservingCameraDirection") { (owner: String) in
+      MainActor.assumeIsolated { self.directions.stop(owner: owner) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("getSupportedMultiCamDeviceSets") { () -> [[[String: String]]] in
+      Self.cameraDiscoverySession().supportedMultiCamDeviceSets.map { devices in
+        devices.sorted { $0.uniqueID < $1.uniqueID }.map {
+          ["uniqueID": $0.uniqueID, "deviceType": $0.deviceType.rawValue]
+        }
+      }
+    }
     AsyncFunction("getCondition") { () -> [String: Any] in
       return [
         "thermalState": Self.thermalStateLabel(ProcessInfo.processInfo.thermalState),
         "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,
         "multiCamSupported": AVCaptureMultiCamSession.isMultiCamSupported,
-        "frontBackMultiCamSupported": Self.frontBackMultiCamSupported()
+        "frontBackMultiCamSupported": Self.frontBackMultiCamSupported(directions: self.directions.snapshot())
       ]
     }
 
     AsyncFunction("probeMultiCamConfiguration") { () -> [String: Any] in
-      return Self.probeMultiCamConfiguration()
-    }
+      return Self.probeMultiCamConfiguration(directions: self.directions)
+    }.runOnQueue(stabilityQueue)
 
     AsyncFunction("runMultiCamStabilityTest") { (requestedDurationMs: Int) -> [String: Any] in
-      return Self.runMultiCamStabilityTest(requestedDurationMs: requestedDurationMs)
+      return Self.runMultiCamStabilityTest(requestedDurationMs: requestedDurationMs, directions: self.directions)
     }.runOnQueue(stabilityQueue)
+  }
+
+  private func shutdownObservers() {
+    frontCameraIdentity.shutdown()
+    cameraInterruptions.shutdown()
+    DispatchQueue.main.async { [directions] in directions.shutdown() }
   }
 
   private static func thermalStateLabel(_ state: ProcessInfo.ThermalState) -> String {
@@ -128,22 +155,30 @@ public final class OcculertDeviceConditionModule: Module {
     }
   }
 
-  private static func frontBackMultiCamSupported() -> Bool {
+  private static var legacyPairing: Bool {
+    if #available(iOS 27.1, *) { return false }
+    return true
+  }
+
+  private static func frontBackMultiCamSupported(directions: OcculertCameraPair.Directions) -> Any {
     guard AVCaptureMultiCamSession.isMultiCamSupported else { return false }
-    return cameraDiscoverySession().supportedMultiCamDeviceSets.contains { devices in
-      devices.contains { $0.position == .front }
-        && devices.contains { $0.position == .back }
-    }
+    guard legacyPairing || directions.known else { return NSNull() }
+    let sets = cameraDiscoverySession().supportedMultiCamDeviceSets
+    if preferredFrontBackPair(from: sets, directions: directions) != nil { return true }
+    // A temporarily ineligible direction map says nothing about hardware capability.
+    if !legacyPairing { return NSNull() }
+    return false
   }
 
   /**
    Builds a front-and-rear video graph long enough to read Apple's resource
    budgets. It never starts the session, so this check delivers no frames.
    */
-  private static func probeMultiCamConfiguration() -> [String: Any] {
+  private static func probeMultiCamConfiguration(directions: OcculertCameraDirections) -> [String: Any] {
     do {
-      let graph = try buildMultiCamGraph()
+      let graph = try buildMultiCamGraph(directions: directions)
       let hardwareCost = graph.session.hardwareCost
+      guard directions.snapshot().sequence == graph.directionSequence else { return probeResult(state: "notAvailable") }
       let pressureCost = graph.session.systemPressureCost
       return probeResult(
         state: hardwareCost <= 1 && pressureCost <= 1 ? "withinBudget" : "overBudget",
@@ -164,10 +199,10 @@ public final class OcculertDeviceConditionModule: Module {
    device-pressure labels leave this function. If resource pressure rises,
    the rear connection is disabled while the front stream keeps running.
    */
-  private static func runMultiCamStabilityTest(requestedDurationMs: Int) -> [String: Any] {
+  private static func runMultiCamStabilityTest(requestedDurationMs: Int, directions: OcculertCameraDirections) -> [String: Any] {
     let durationMs = min(max(requestedDurationMs, 3_000), 10_000)
     do {
-      let graph = try buildMultiCamGraph()
+      let graph = try buildMultiCamGraph(directions: directions)
       let hardwareCost = graph.session.hardwareCost
       let configuredPressureCost = graph.session.systemPressureCost
       guard hardwareCost <= 1, configuredPressureCost <= 1 else {
@@ -190,6 +225,7 @@ public final class OcculertDeviceConditionModule: Module {
       var maxThermalState = ProcessInfo.processInfo.thermalState
       var maxThermalRank = thermalRank(maxThermalState)
 
+      guard directions.snapshot().sequence == graph.directionSequence else { return stabilityResult(state: "notAvailable") }
       graph.session.startRunning()
       guard graph.session.isRunning else {
         return stabilityResult(
@@ -225,7 +261,8 @@ public final class OcculertDeviceConditionModule: Module {
           maxThermalState = thermalState
         }
 
-        let resourceLimitReached = graph.session.hardwareCost > 1
+        let resourceLimitReached = directions.snapshot().sequence != graph.directionSequence
+          || graph.session.hardwareCost > 1
           || graph.session.systemPressureCost > 1
           || pressureRankValue >= 2
           || thermalRankValue >= 2
@@ -238,6 +275,7 @@ public final class OcculertDeviceConditionModule: Module {
         Thread.sleep(forTimeInterval: 0.1)
       }
 
+      if directions.snapshot().sequence != graph.directionSequence { rearDisabledForProtection = true }
       let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1_000)
       let state: String
       if graph.frontCounter.count == 0 {
@@ -266,7 +304,7 @@ public final class OcculertDeviceConditionModule: Module {
     }
   }
 
-  private static func buildMultiCamGraph() throws -> OcculertMultiCamGraph {
+  private static func buildMultiCamGraph(directions: OcculertCameraDirections) throws -> OcculertMultiCamGraph {
     guard AVCaptureMultiCamSession.isMultiCamSupported else {
       throw OcculertMultiCamGraphError.unsupported
     }
@@ -274,7 +312,8 @@ public final class OcculertDeviceConditionModule: Module {
       throw OcculertMultiCamGraphError.permissionRequired
     }
     let discovery = cameraDiscoverySession()
-    guard let pair = preferredFrontBackPair(from: discovery.supportedMultiCamDeviceSets) else {
+    let map = directions.snapshot()
+    guard let pair = preferredFrontBackPair(from: discovery.supportedMultiCamDeviceSets, directions: map) else {
       throw OcculertMultiCamGraphError.unsupported
     }
 
@@ -328,7 +367,7 @@ public final class OcculertDeviceConditionModule: Module {
       let backPort = backInput.ports(
         for: .video,
         sourceDeviceType: pair.back.deviceType,
-        sourceDevicePosition: .back
+        sourceDevicePosition: pair.back.position
       ).first
     else {
       throw OcculertMultiCamGraphError.configurationFailed
@@ -347,6 +386,7 @@ public final class OcculertDeviceConditionModule: Module {
 
     return OcculertMultiCamGraph(
       session: session,
+      directionSequence: map.sequence,
       frontDevice: pair.front,
       backDevice: pair.back,
       frontConnection: frontConnection,
@@ -373,30 +413,33 @@ public final class OcculertDeviceConditionModule: Module {
   }
 
   private static func preferredFrontBackPair(
-    from sets: [Set<AVCaptureDevice>]
+    from sets: [Set<AVCaptureDevice>], directions: OcculertCameraPair.Directions
   ) -> (front: AVCaptureDevice, back: AVCaptureDevice)? {
-    for devices in sets {
-      let fronts = devices.filter { $0.position == .front }
-      let backs = devices.filter { $0.position == .back }
-      if let front = fronts.sorted(by: devicePreference).first,
-         let back = backs.sorted(by: devicePreference).first {
-        return (front, back)
-      }
-    }
-    return nil
-  }
-
-  private static func devicePreference(_ lhs: AVCaptureDevice, _ rhs: AVCaptureDevice) -> Bool {
-    func rank(_ device: AVCaptureDevice) -> Int {
-      switch device.deviceType {
+    func rank(_ type: AVCaptureDevice.DeviceType) -> Int {
+      switch type {
       case .builtInWideAngleCamera: return 0
       case .builtInTrueDepthCamera: return 1
       case .builtInUltraWideCamera: return 2
-      case .builtInTelephotoCamera: return 3
+      case .builtInDualWideCamera: return 3
       default: return 4
       }
     }
-    return rank(lhs) < rank(rhs)
+    var lookup: [String: AVCaptureDevice] = [:]
+    let groups = sets.map { devices in
+      devices.filter { $0.isConnected }.map { device -> OcculertCameraPair.Camera in
+        lookup[device.uniqueID] = device
+        let physical = device.constituentDevices.filter { $0.isConnected }
+        return OcculertCameraPair.Camera(
+          id: device.uniqueID, type: device.deviceType.rawValue,
+          front: device.position == .front, back: legacyPairing && device.position == .back,
+          rank: rank(device.deviceType),
+          constituents: Dictionary(uniqueKeysWithValues: physical.map { ($0.uniqueID, $0.deviceType.rawValue) })
+        )
+      }
+    }
+    guard let selected = OcculertCameraPair.select(from: groups, directions: directions, legacy: legacyPairing),
+          let front = lookup[selected.front], let back = lookup[selected.back] else { return nil }
+    return (front, back)
   }
 
   private static func highestPressureLevel(

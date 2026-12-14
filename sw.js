@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v307';
+const CACHE = 'occulert-v319';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {
@@ -39,7 +39,7 @@ const RUNTIME_ASSETS = [
   }
 ];
 const ALERT_AUDIO_ASSETS = [{ url: '/audio/alert.v1.wav', integrity: 'sha256-3fLbb34F09Mw3TsC1oy1Hkyg6pFnE5K5IbqP3YtPPCI=' }];
-const STARTUP_GUARD_ASSETS = [{"url":"/driver-startup-guard.v77.js","integrity":"sha256-AMRCUT/ejQXfF3GrXPpDMRql9rnRv2hbAdHzNkBReZ0="}];
+const STARTUP_GUARD_ASSETS = [{"url":"/driver-startup-guard.v82.js","integrity":"sha256-1WMfwZRwgOgw0LBph4i+RvmBJtJRXvf4/mVjEP9p/FE="}];
 const EXPERIMENT_HELPER_ASSETS = [{"url":"/detection-experiments.v25.js","integrity":"sha256-ebQdgtjnNYbflnc+K4yuZ8VPWZMByZjze4y37uag3/o="}];
 const TASKS_RUNTIME_ASSETS = [{"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/vision_bundle.js", "integrity": "sha256-pCfCa2tALe6263Th9sdo0m7AzBWWlYyenj1RibfL9ao="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.js", "integrity": "sha256-4XDuZ91OFsGm/NiECiBmh+WlmyLCDkqQK8RFsJVFTXM="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_internal.wasm", "integrity": "sha256-jaJ3pzOSbqzQR0uHBLNnQtbsMjHFeoYMW4id/48d+IY="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.js", "integrity": "sha256-6B1xWj1CzDNzYC6y96/3ldFkk022gOMklrZdq1N/llg="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/wasm/vision_wasm_nosimd_internal.wasm", "integrity": "sha256-ooSDzULnToVb9evba0DZtmpbSeNelQILyXZp5oIqMZI="}, {"url": "/vendor/mediapipe/tasks-vision-1.0.1-occulert.1/face_landmarker.task", "integrity": "sha256-ZBhOIpsmMQe8K4BMZiXbE0H/K7cxh0sLzC/mVE4Lyf8="}];
 const DRIVER_I18N_ASSETS = [{url:'/driver-i18n.v10.js',integrity:"sha256-Xkgz1UWTlcNkLXkfA2RKtWkYbiYfKBo8ilbcbCbBKcY="}];
@@ -56,7 +56,13 @@ function selectedRuntimeAssets() {
   });
 }
 const SELECTED_RUNTIME_ASSETS = selectedRuntimeAssets();
+const THEME_STARTUP = { url: '/theme-startup.v2.js', integrity: "sha256-vVuxLcf2FUlZxvPKZAh2q2rpk58hgbEosVk8w3yb6/I=" };
+RUNTIME_INTEGRITY.set(THEME_STARTUP.url, THEME_STARTUP.integrity);
+const THEME_STARTUP_STYLE = { url: '/theme-startup.v2.css', integrity: "sha256-4moIx5ghFUXXIgGXYjpoHppZHOohgSD9rrXh2xSJKXA=" };
+RUNTIME_INTEGRITY.set(THEME_STARTUP_STYLE.url, THEME_STARTUP_STYLE.integrity);
 const STATIC_ASSETS = [
+  '/theme-startup.v2.css',
+  '/theme-startup.v2.js',
   '/driver-overview.v3.js',
   '/driver-overview.v1.css',
   ...STARTUP_GUARD_ASSETS.map(asset => asset.url),
@@ -66,7 +72,7 @@ const STATIC_ASSETS = [
 
   ...SELECTED_RUNTIME_ASSETS.map(asset => asset.url),
   ...ALERT_AUDIO_ASSETS.map(asset => asset.url),
-  '/',
+  // The root navigation already falls back to this canonical homepage.
   '/index.html',
   '/base.v47.css',
   '/inter-fonts.v2.css',
@@ -80,7 +86,7 @@ const STATIC_ASSETS = [
   '/homepage.v67.js',
   '/public-guidance.v67.css',
   '/driver-app.v71.css',
-  '/driver-app.v156.js',
+  '/driver-app.v161.js',
   '/lang.v49.js',
   '/security-utils.v47.js',
   '/static-page.v60.js'
@@ -136,9 +142,9 @@ const NETWORK_ONLY_ASSETS = new Set([
   '/occulert-backend.v93.js',
 ]);
 const NETWORK_FIRST_ASSETS = new Set([
-  '/driver-startup-guard.v77.js',
+  '/driver-startup-guard.v82.js',
   '/driver-app.v60.js',
-  '/driver-app.v156.js',
+  '/driver-app.v161.js',
 ]);
 const CRITICAL_OFFLINE_ASSETS = [
   ...STARTUP_GUARD_ASSETS.map(asset => asset.url),
@@ -150,7 +156,7 @@ const CRITICAL_OFFLINE_ASSETS = [
   '/base.v47.css',
   '/app.html',
   '/driver-app.v71.css',
-  '/driver-app.v156.js',
+  '/driver-app.v161.js',
 ];
 const QUERY_INDEPENDENT_ASSETS = new Set([...STATIC_ASSETS, ...RUNTIME_INTEGRITY.keys()]);
 const NETWORK_FIRST_TIMEOUT_MS = 2500;
@@ -419,7 +425,10 @@ self.addEventListener('fetch', event => {
     if (typeof event.waitUntil === 'function') event.waitUntil(cacheUpdate);
     event.respondWith((async () => {
       const networkResponse = await networkAttempt;
-      if (networkResponse && networkResponse.ok) return networkResponse;
+      // Preserve client errors such as a missing page without discarding a
+      // cached document on a failed request or a bodyless 304 response.
+      if (networkResponse && (networkResponse.ok ||
+          (networkResponse.status >= 400 && networkResponse.status < 500))) return networkResponse;
       const cachedResponse = await matchOfflineResponse(req) || await caches.match('/index.html');
       return cachedResponse || networkResponse || Response.error();
     })());
