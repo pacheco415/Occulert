@@ -1,4 +1,5 @@
-import { strings, formatString } from '../lib/strings.ts';
+import { alertnessAvailable } from '../lib/alertnessAvailability';
+import { strings, formatString, alertnessStrings } from '../lib/strings.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -149,6 +150,17 @@ export default function PreDriveScreen() {
         </View>
 
         <ParkedReadinessCard />
+
+        {alertnessAvailable && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={styles.emergencyGuidanceLink}
+            onPress={() => router.push('/alertness-check')}
+          >
+            <Text style={styles.emergencyGuidanceTitle}>{alertnessStrings.link}</Text>
+            <Text style={styles.emergencyGuidanceDetail}>{alertnessStrings.detail}</Text>
+          </TouchableOpacity>
+        )}
 
         {Platform.OS === 'ios' && (
           <TouchableOpacity

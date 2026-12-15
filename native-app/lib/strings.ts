@@ -6,6 +6,7 @@ import { monitorStrings } from './strings/monitor.ts';
 import { fleetStrings } from './strings/fleet.ts';
 import { historyStrings } from './strings/history.ts';
 import { settingsStrings, preDriveStrings } from './strings/settings.ts';
+export { alertnessStrings } from './strings/alertnessCheck.ts';
 export { formatString, templatePlaceholders } from './strings/format.ts';
 
 export const en = {

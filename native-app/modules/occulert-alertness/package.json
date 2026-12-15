@@ -1,0 +1,7 @@
+{
+  "name": "occulert-alertness",
+  "version": "1.0.0",
+  "description": "Local display and touch timing for an optional parked check.",
+  "private": true,
+  "peerDependencies": { "expo": "*" }
+}
