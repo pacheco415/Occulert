@@ -55,6 +55,9 @@ private enum OcculertMultiCamGraphError: Error {
 public final class OcculertDeviceConditionModule: Module {
   private let frontCameraIdentity = OcculertFrontCameraIdentity()
   private let directions = OcculertCameraDirections()
+  #if OCCULERT_ROAD_PROTOTYPE
+  private let lab = OcculertCameraLab()
+  #endif
   private let cameraInterruptions = OcculertCameraInterruptions()
   private let stabilityQueue = DispatchQueue(
     label: "com.occulert.camera-stability",
@@ -65,6 +68,20 @@ public final class OcculertDeviceConditionModule: Module {
     Name("OcculertDeviceCondition")
 
     Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged")
+    #if OCCULERT_ROAD_PROTOTYPE
+    AsyncFunction("startCameraLab") { (owner: String, sequence: Int, reduced: Bool) -> Bool in
+      self.lab.start(owner, sequence, self.directions, reduced)
+    }.runOnQueue(lab.queue)
+    AsyncFunction("readCameraLab") { (owner: String) -> [String: Any] in
+      self.lab.read(owner)
+    }.runOnQueue(lab.queue)
+    AsyncFunction("decideCameraLab") { (owner: String, permit: Bool) in
+      self.lab.decide(owner, permit)
+    }.runOnQueue(lab.queue)
+    AsyncFunction("stopCameraLab") { (owner: String) in
+      self.lab.stop(owner)
+    }.runOnQueue(lab.queue)
+    #endif
     OnCreate { [weak self] in
       self?.frontCameraIdentity.onChange = { [weak self] event in
         self?.sendEvent("frontCameraChanged", event)
@@ -140,12 +157,15 @@ public final class OcculertDeviceConditionModule: Module {
   }
 
   private func shutdownObservers() {
+    #if OCCULERT_ROAD_PROTOTYPE
+    lab.queue.async { [lab] in lab.stop(nil) }
+    #endif
     frontCameraIdentity.shutdown()
     cameraInterruptions.shutdown()
     DispatchQueue.main.async { [directions] in directions.shutdown() }
   }
 
-  private static func thermalStateLabel(_ state: ProcessInfo.ThermalState) -> String {
+  static func thermalStateLabel(_ state: ProcessInfo.ThermalState) -> String {
     switch state {
     case .nominal: return "nominal"
     case .fair: return "fair"
@@ -396,7 +416,7 @@ public final class OcculertDeviceConditionModule: Module {
     )
   }
 
-  private static func cameraDiscoverySession() -> AVCaptureDevice.DiscoverySession {
+  static func cameraDiscoverySession() -> AVCaptureDevice.DiscoverySession {
     AVCaptureDevice.DiscoverySession(
       deviceTypes: [
         .builtInWideAngleCamera,
@@ -412,7 +432,7 @@ public final class OcculertDeviceConditionModule: Module {
     )
   }
 
-  private static func preferredFrontBackPair(
+  static func preferredFrontBackPair(
     from sets: [Set<AVCaptureDevice>], directions: OcculertCameraPair.Directions
   ) -> (front: AVCaptureDevice, back: AVCaptureDevice)? {
     func rank(_ type: AVCaptureDevice.DeviceType) -> Int {
@@ -442,7 +462,7 @@ public final class OcculertDeviceConditionModule: Module {
     return (front, back)
   }
 
-  private static func highestPressureLevel(
+  static func highestPressureLevel(
     _ first: AVCaptureDevice.SystemPressureState.Level,
     _ second: AVCaptureDevice.SystemPressureState.Level
   ) -> AVCaptureDevice.SystemPressureState.Level {
@@ -460,7 +480,7 @@ public final class OcculertDeviceConditionModule: Module {
     }
   }
 
-  private static func pressureLabel(_ level: AVCaptureDevice.SystemPressureState.Level) -> String {
+  static func pressureLabel(_ level: AVCaptureDevice.SystemPressureState.Level) -> String {
     switch level {
     case .nominal: return "nominal"
     case .fair: return "fair"
