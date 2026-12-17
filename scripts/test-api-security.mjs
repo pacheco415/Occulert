@@ -409,6 +409,40 @@ for (const finish of ['2026-07-19T00:05:00.000Z', '2026-07-18T00:00:00.000Z', '2
   assert.deepEqual(again.body.session, first.body.session);
   assert.equal(patches, 1);
 }
+// Finalization uses the same real calendar and microsecond boundaries as
+// incoming events. A delayed close must not truncate away the last event.
+{
+  const originalNow = Date.now;
+  const now = "2026-10-01T12:00:10.000Z";
+  const start = "2026-10-01T12:00:00.000500+00:00";
+  try {
+    Date.now = () => Date.parse(now);
+    for (const [started_at, finish, expected] of [
+      [start, "2026-10-01T12:00:00.000600Z", "2026-10-01T12:00:00.000600Z"],
+      [start, "2026-10-01T05:00:00.000500-07:00", "2026-10-01T05:00:00.000500-07:00"],
+      [start, "2026-10-01T12:00:00.000499Z", now],
+      [start, "2026-10-01T12:02:10.000000Z", "2026-10-01T12:02:10.000000Z"],
+      [start, "2026-10-01T12:02:10.000001Z", now],
+      [start, "2026-09-31T12:00:04Z", now],
+      [start, "2026-10-01T12:00:04", now],
+      ["2026-10-01T12:00:10.000300Z", undefined, "2026-10-01T12:00:10.000300Z"],
+      ["invalid", undefined, null],
+      ["2026-10-01T12:02:10.000001Z", undefined, null],
+    ]) {
+      let write = null;
+      const handler = loadHandler("../api/sessions.js", async (table, options = {}) => {
+        if (table === "drivers") return [{ id: "driver-1" }];
+        const row = { id: patchBody.session_id, started_at, ended_at: null };
+        if (!options.method) return [row];
+        write = options.body.ended_at;
+        return [{ ...row, ...options.body }];
+      });
+      const result = await invoke(handler, request("PATCH", { ...patchBody, ended_at: finish }));
+      assert.equal(result.status, expected === null ? 502 : 200);
+      assert.equal(write, expected);
+    }
+  } finally { Date.now = originalNow; }
+}
 let raceRead = 0;
 const concurrentClose = loadHandler("../api/sessions.js", async (table, options = {}) => {
   if (table === "drivers") return [{ id: "driver-1" }];

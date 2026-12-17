@@ -46,10 +46,17 @@ export function sessionHistoryNeedsMigration(raw: string | null): boolean {
   return Array.isArray(JSON.parse(raw));
 }
 
+function makeLegacySessionId(): string {
+  // Expo Modules Core supplies the native UUID bridge on Hermes without Web Crypto.
+  const id = globalThis.crypto?.randomUUID?.() ?? globalThis.expo?.uuidv4?.();
+  if (!id) throw new Error('Saved session identity could not be assigned; no changes were made.');
+  return `local-legacy-${id}`;
+}
+
 /** Local record identity only; these IDs confer no cloud authority. */
 export function assignMissingSessionIds<T extends object>(
   sessions: T[],
-  makeId: () => string = () => `local-legacy-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  makeId: () => string = makeLegacySessionId,
 ): { sessions: T[]; changed: boolean } {
   const used = new Set(sessions.flatMap(record => {
     const id = (record as { sessionId?: unknown }).sessionId;
