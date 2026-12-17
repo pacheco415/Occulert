@@ -40,3 +40,24 @@ export function auditCspPolicy(value) {
   }
   return errors;
 }
+
+// Compare DNS labels, ignoring paths and ports. A wildcard on a parent
+// domain also grants the detector host.
+export function allowsDetectorCdn(policy) {
+  const cdn = 'cdn.jsdelivr.net';
+  for (const directive of policy.split(/[;,]/)) {
+    const [, ...sources] = directive.trim().split(/\s+/);
+    for (const source of sources) {
+      if (source.startsWith("'") || (source.startsWith('/') && !source.startsWith('//'))) continue;
+      if (source === '*' || /^https?:$/i.test(source)) return true;
+      if (/^[a-z][a-z0-9+.-]*:$/i.test(source)) continue;
+      const address = source.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\//i, '').split('/')[0];
+      const wildcard = address.startsWith('*.');
+      const authority = address.replace(/^\*\./, '').replace(/:\*$/, '');
+      if (/^\*(?::\d+)?$/.test(authority)) return true;
+      const host = new URL('https://' + authority).hostname.replace(/\.$/, '');
+      if (host === cdn || host.endsWith('.' + cdn) || (wildcard && cdn.endsWith('.' + host))) return true;
+    }
+  }
+  return false;
+}
