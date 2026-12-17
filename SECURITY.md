@@ -6,6 +6,6 @@ Never include access tokens, service-role keys, passwords, driver identity, exac
 
 The maintained source is `main`; published website assets are immutable and old cached versions may remain available during rollout. Native builds may lag source fixes: include the installed version and build number. This project has no guaranteed support window or response deadline.
 
-Occulert-AI is a separate local research prototype. A passing source test does not establish detection accuracy or physical-device acceptance. Avoid testing against another person's account or production fleet data.
+Occulert-AI was a separate local research prototype and is now archived; it is not maintained and is out of scope for security reports. A passing source test does not establish detection accuracy or physical-device acceptance. Avoid testing against another person's account or production fleet data.
 
 See [RELEASING.md](RELEASING.md) for release verification and [BACKEND_SETUP.md](BACKEND_SETUP.md) for server-only credentials and database setup.
