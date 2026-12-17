@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { auditCspPolicy, SUPABASE_HOST } from './lib/csp-policy.mjs';
+import { allowsDetectorCdn, auditCspPolicy, SUPABASE_HOST } from './lib/csp-policy.mjs';
 const valid = `script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://${SUPABASE_HOST} wss://${SUPABASE_HOST}; img-src 'self' data:; media-src 'self'`;
 test('owned scripts and media, data images and only the actual project connection host pass', () => assert.deepEqual(auditCspPolicy(valid), []));
 for (const grant of ["'unsafe-inline'", "'unsafe-eval'", "'nonce-new'", "'sha256-new'", '*', 'https://unexpected.invalid']) {
@@ -69,4 +69,17 @@ test('data images remain supported without allowing data media', () => {
  assert.ok(auditCspPolicy(valid.replace("img-src 'self' data:", "img-src 'self'")).includes("img-src must retain 'self' and data:"));
  assert.ok(auditCspPolicy(valid.replace("img-src 'self' data:", 'img-src data:')).includes("img-src must retain 'self' and data:"));
  assert.ok(auditCspPolicy(valid.replace("media-src 'self'", "media-src 'self' data:")).includes('media-src contains an unapproved source'));
+});
+
+test('monitor CSP checks every source and rejects detector hosts and wildcard grants', () => {
+  for (const source of ['cdn.jsdelivr.net', '//cdn.jsdelivr.net', 'https://CDN.JSDELIVR.NET.:443/path', '*.cdn.jsdelivr.net:*',
+    'https://*.jsdelivr.net', 'assets.cdn.jsdelivr.net:8080', 'https://*.assets.cdn.jsdelivr.net/a',
+    'https:', '*', 'https://*:*']) {
+    assert.equal(allowsDetectorCdn(`${valid}; font-src 'self' ${source}; font-src 'none'`), true, source);
+  }
+  assert.equal(allowsDetectorCdn(valid), false);
+  for (const source of ['notcdn.jsdelivr.net', 'cdn.jsdelivr.net.example.org', 'https://example.org/cdn.jsdelivr.net',
+    'https://jsdelivr.net', 'static.jsdelivr.net', 'data:']) {
+    assert.equal(allowsDetectorCdn(`img-src ${source}`), false, source);
+  }
 });
