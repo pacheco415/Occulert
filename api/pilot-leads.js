@@ -80,6 +80,24 @@ function isEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
+// A request sent less than two seconds after the form opened is treated as
+// automated. Current pages report elapsed time from the page's own clock, so a
+// device clock set fast or slow, or a tab left open for hours, cannot block a
+// real request. There is no upper limit: the browser supplies this value, so a
+// limit stops no bot and only turns away people who come back to an open tab.
+// Pages cached before elapsedMs existed send only an absolute start time.
+const MIN_FORM_MS = 2000;
+const LEGACY_FORM_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+function formTimingValid(body) {
+  if (Object.hasOwn(body, "elapsedMs")) {
+    return Number.isSafeInteger(body.elapsedMs) && body.elapsedMs >= MIN_FORM_MS;
+  }
+  const startedAt = typeof body.startedAt === "string" ? Date.parse(body.startedAt) : NaN;
+  const ageMs = Date.now() - startedAt;
+  return Number.isFinite(startedAt) && ageMs >= MIN_FORM_MS && ageMs <= LEGACY_FORM_MAX_AGE_MS;
+}
+
 function allowedOrigins() {
   const configured = String(process.env.OCCULERT_ALLOWED_ORIGINS || "")
     .split(",")
@@ -176,9 +194,7 @@ module.exports = async function handler(request, response) {
     return json(response, 400, { ok: false, error: "invalid_lead" });
   }
 
-  const startedAt = typeof body.startedAt === "string" ? Date.parse(body.startedAt) : NaN;
-  const ageMs = Date.now() - startedAt;
-  if (!Number.isFinite(startedAt) || ageMs < 2000 || ageMs > 2 * 60 * 60 * 1000) {
+  if (!formTimingValid(body)) {
     return json(response, 400, { ok: false, error: "invalid_lead" });
   }
 

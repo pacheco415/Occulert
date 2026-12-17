@@ -755,6 +755,8 @@ test("fleet dashboard paid-rollout path reuses the protected lead form with clea
   await expect(page.locator("#success")).toContainText("No subscription has started");
   await expect(page.locator("#nextSteps")).toBeVisible();
   expect(submittedLead).toMatchObject({ interest: "paid_rollout", plan: "growth" });
+  // The server times the form from this, not the device's possibly wrong clock.
+  expect(Number.isSafeInteger(submittedLead.elapsedMs) && submittedLead.elapsedMs >= 0).toBe(true);
   expect(submittedLead.timeline).toBeUndefined();
   expect(submittedLead.goal).toBeUndefined();
 });
