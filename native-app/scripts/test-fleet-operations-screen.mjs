@@ -446,6 +446,115 @@ test('dispatch checks preserve manager drafts and never refresh or retry an unre
   assert.equal(f.writes.length, 1);
 });
 
+test('dispatch waits through a replacement search and confirmation, then resumes after the write', async t => {
+  const data = handoffBoard('manager');
+  data.handoffs = [];
+  const choose = formatString(copy.chooseReplacementLabel, { driver: 'Blair Example', unit: 'Truck 12' });
+  const candidate = formatString(copy.replacementShift, { driver: 'Avery Example',
+    time: new Date(data.checkins[0].checked_in_at).toLocaleString() });
+  const f = await mount({ read: async () => ready(data), write: async command => handoffReceipt(command) });
+  t.after(f.close);
+  await f.press(copy.startDispatch);
+  await f.advance(29999);
+  await f.press(choose);
+  await f.input(copy.findReplacement, 'avery');
+  await f.advance(60000, { render: true });
+  assert.equal(f.reads.length, 2);
+  assert.ok(f.text().includes(copy.dispatchPaused));
+  assert.equal(f.props(copy.findReplacement).value, 'avery');
+  await f.press(candidate);
+  const previous = f.alerts.at(-1)[2].find(button => button.text === copy.assignRelief);
+  await f.confirm(copy.cancel);
+  assert.equal(f.props(copy.findReplacement).value, 'avery');
+  await f.press(candidate);
+  await f.invoke(previous.onPress);
+  await f.advance(60000);
+  assert.equal(f.reads.length, 2);
+  assert.deepEqual(f.writes, []);
+  await f.confirm(copy.assignRelief);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].command.action, 'assign_relief');
+  assert.equal(f.writes[0].command.replacement_checkin_id, SHIFT);
+  assert.ok(!f.has(copy.findReplacement));
+  assert.equal(f.reads.length, 3);
+  await f.advance(29999);
+  assert.equal(f.reads.length, 3);
+  await f.advance(1);
+  assert.equal(f.reads.length, 4);
+});
+
+test('canceling the picker or leaving Overview releases the pause without assigning anyone', async t => {
+  const data = handoffBoard('manager');
+  data.handoffs = [];
+  const choose = formatString(copy.chooseReplacementLabel, { driver: 'Blair Example', unit: 'Truck 12' });
+  const f = await mount({ read: async () => ready(data) });
+  t.after(f.close);
+  await f.press(copy.startDispatch);
+  for (const exit of [copy.cancel, copy.activity]) {
+    const reads = f.reads.length;
+    await f.press(choose);
+    await f.advance(30000);
+    assert.equal(f.reads.length, reads);
+    await f.press(exit);
+    assert.ok(!f.text().includes(copy.dispatchPaused));
+    await f.advance(30000);
+    assert.equal(f.reads.length, reads + 1);
+    await f.press(copy.overview);
+    assert.ok(f.has(choose));
+  }
+  assert.deepEqual(f.writes, []);
+});
+
+test('dispatch waits for withdrawal and resumes after cancel, native dismissal or confirmation', async t => {
+  const data = handoffBoard('manager');
+  const withdraw = formatString(copy.withdrawLabel, { unit: 'Truck 12' });
+  const f = await mount({ read: async () => ready(data), write: async command => handoffReceipt(command) });
+  t.after(f.close);
+  await f.press(copy.startDispatch);
+  for (const exit of ['cancel', 'dismiss', 'confirm']) {
+    const reads = f.reads.length;
+    await f.press(withdraw);
+    await f.advance(60000);
+    assert.equal(f.reads.length, reads);
+    assert.deepEqual(f.writes, []);
+    if (exit === 'dismiss') await f.invoke(f.alerts.at(-1)[3].onDismiss);
+    else await f.confirm(exit === 'cancel' ? copy.cancel : copy.withdrawHandoff);
+    assert.ok(!f.text().includes(copy.dispatchPaused));
+    await f.advance(30000);
+    assert.equal(f.reads.length, reads + (exit === 'confirm' ? 2 : 1));
+  }
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].command.action, 'withdraw_handoff');
+  assert.equal(f.writes[0].command.handoff_id, data.handoffs[0].id);
+});
+
+test('expired access, an account switch or backgrounding invalidate an open manager prompt', async () => {
+  for (const exit of ['expired', 'account', 'background']) {
+    const data = handoffBoard('manager');
+    let expired = false;
+    const f = await mount({ read: async () => expired ? { status: 'expired' } : ready(data) });
+    try {
+      await f.press(copy.startDispatch);
+      await f.press(formatString(copy.withdrawLabel, { unit: 'Truck 12' }));
+      if (exit === 'expired') {
+        expired = true; await f.press(copy.refresh);
+        assert.ok(f.text().includes(copy.expired));
+        expired = false; await f.press(copy.refresh);
+      } else if (exit === 'account') await f.changeAccount();
+      else { await f.state('background'); await f.state('active'); }
+      assert.ok(f.has(copy.startDispatch));
+      await f.confirm(copy.withdrawHandoff);
+      assert.deepEqual(f.writes, [], exit);
+      const reads = f.reads.length;
+      await f.advance(60000);
+      assert.equal(f.reads.length, reads, exit);
+      await f.press(copy.startDispatch);
+      await f.advance(30000);
+      assert.equal(f.reads.length, reads + 2, exit);
+    } finally { await f.close(); }
+  }
+});
+
 test('stopping, backgrounding or changing accounts discards an in-flight dispatch read and ends polling', async () => {
   for (const exit of ['stop', 'background', 'account']) {
     const pending = Promise.withResolvers();

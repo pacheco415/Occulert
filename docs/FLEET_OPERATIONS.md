@@ -55,8 +55,11 @@ the banner and remains on the board until resolved.
 Each check uses the existing authenticated manager read, including any
 points already shared with the manager. It never requests a new device
 location, retries a write, changes availability or starts a dispatch.
-Checks pause during truck entry or an unresolved work update. Backgrounding,
-leaving, changing accounts or losing access ends the session. A failed
+Checks pause during truck entry, replacement selection, handoff confirmation
+or an unresolved work update. Canceling an assignment prompt returns to
+the picker. Close it to resume checks. Manual refresh discards the selection
+and invalidates an open confirmation. Backgrounding, leaving, changing
+accounts or losing access ends the session. A failed
 check removes the board. Refresh and start updates again after recovery.
 
 There is no background delivery, lock-screen notification or delivery

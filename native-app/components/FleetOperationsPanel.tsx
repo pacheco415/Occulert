@@ -55,13 +55,11 @@ function confirmHandoff(label: string, detail: string, onPress: () => void) {
   Alert.alert(label, detail, [{ text: copy.cancel, style: 'cancel' }, { text: label, onPress }]);
 }
 
-function ReplacementPicker({ data, driver, unit, disabled, assign }: {
-  data: FleetOperationsSnapshot; driver: string; unit: string; disabled: boolean;
-  assign: (replacementCheckinId: string) => void;
+function ReplacementPicker({ data, disabled, assign, cancel }: {
+  data: FleetOperationsSnapshot; disabled: boolean; cancel: () => void;
+  assign: (replacementCheckinId: string, name: string) => void;
 }) {
-  const [search, setSearch] = useState<string | null>(null);
-  if (search === null) return <Button label={copy.chooseReplacement} primary disabled={disabled}
-    accessibilityLabel={formatString(copy.chooseReplacementLabel, { driver, unit })} onPress={() => setSearch('')} />;
+  const [search, setSearch] = useState('');
   const unavailable = new Set(data.active_trips.map(trip => trip.driver_id));
   for (const entry of data.handoffs ?? []) if (!entry.completed_at) unavailable.add(entry.to_driver_id);
   const shifts = new Map(data.checkins.filter(row => row.availability === 'available' && !row.pickup && !row.relief)
@@ -77,9 +75,8 @@ function ReplacementPicker({ data, driver, unit, disabled, assign }: {
     <Field label={copy.findReplacement} value={search} onChange={setSearch} disabled={disabled} />
     {!candidates.length && <Text style={styles.detail}>{copy.noReplacement}</Text>}
     {candidates.map(item => <Button key={item.id} label={item.label} disabled={disabled}
-      onPress={() => confirmHandoff(copy.assignRelief, formatString(copy.assignDetail, { driver: item.name, unit }),
-        () => assign(item.id))} />)}
-    <Button label={copy.cancel} onPress={() => setSearch(null)} />
+      onPress={() => assign(item.id, item.name)} />)}
+    <Button label={copy.cancel} onPress={cancel} />
   </View>;
 }
 
@@ -116,13 +113,20 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   const overviewTop = React.useRef(0);
   const [tab, setTab] = useState<Tab>('overview');
   const [form, setForm] = useState<Form | null>(null);
-  const work = useFleetOperations(mode, expectedFleetId, !!form);
+  const [pickerTrip, setPickerTrip] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const prompt = React.useRef<object | null>(null);
+  const editing = !!form || !!pickerTrip || confirming;
+  const work = useFleetOperations(mode, expectedFleetId, editing);
   const data = work.snapshot;
   const [formError, setFormError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const disabled = work.busy || work.blocked;
   const privacyDisabled = work.busy || work.privacyExitBlocked;
-  useEffect(() => { setForm(null); setFormError(null); }, [data]);
+  useEffect(() => {
+    setForm(null); setFormError(null);
+    setPickerTrip(null); setConfirming(false); prompt.current = null;
+  }, [data, tab]);
   useEffect(() => {
     if (!data) return;
     setNow(Date.now());
@@ -134,6 +138,23 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     const privacyExit = command.mode === 'driver'
       && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
     void work.perform(proof, () => ({ command }), { privacyExit });
+  };
+  // The dialog confirms the exact board the manager reviewed. Pause automatic
+  // reads until it closes, but never carry a decision over to a new board.
+  const confirmManagerHandoff = (label: string, detail: string,
+    command: Extract<FleetOperationDraft, { action: 'assign_relief' | 'withdraw_handoff' }>) => {
+    if (!data || disabled || prompt.current || !work.isCurrent(data)) return;
+    const token = {};
+    prompt.current = token; setConfirming(true);
+    const finish = (confirmed: boolean) => {
+      if (prompt.current !== token) return;
+      prompt.current = null; setConfirming(false);
+      if (confirmed) { setPickerTrip(null); send(data, command); }
+    };
+    Alert.alert(label, detail, [
+      { text: copy.cancel, style: 'cancel', onPress: () => finish(false) },
+      { text: label, onPress: () => finish(true) },
+    ], { onDismiss: () => finish(false) });
   };
   const beginForm = (kind: Form['kind'], truckId = '', tripId = '') => {
     if (!data || disabled) return;
@@ -257,9 +278,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           ? formatString(copy.handoffAtTruck, { time: time(offer.accepted_at) }) : copy.handoffWaiting}</Text>
         {mode === 'manager' ? <Button label={copy.withdrawHandoff} disabled={disabled}
           accessibilityLabel={formatString(copy.withdrawLabel, { unit })}
-          onPress={() => confirmHandoff(copy.withdrawHandoff, copy.withdrawDetail, () => send(data, {
+          onPress={() => confirmManagerHandoff(copy.withdrawHandoff, copy.withdrawDetail, {
             mode: 'manager', action: 'withdraw_handoff', checkin_id: checkin.id, trip_id: trip.id, handoff_id: offer.id,
-          }))} />
+          })} />
           : offer.accepted_at && <Button label={copy.completeHandoff} primary disabled={disabled}
             onPress={() => confirmHandoff(copy.completeHandoff, copy.completeDetail, () => send(data, {
               mode: 'driver', action: 'complete_handoff', checkin_id: checkin.id, trip_id: trip.id,
@@ -268,9 +289,14 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       </View> : <>
         <Text style={styles.detail}>{relief.acknowledged_at
           ? formatString(copy.reliefSeen, { time: time(relief.acknowledged_at) }) : copy.reliefWaiting}</Text>
-        {mode === 'manager' && data.handoffs && relief.acknowledged_at &&
-          <ReplacementPicker key={trip.id + '/' + checkin.relief_revision} data={data} driver={driver} unit={unit} disabled={disabled}
-            assign={replacement_checkin_id => send(data, { mode: 'manager', action: 'assign_relief', ...target, replacement_checkin_id })} />}
+        {mode === 'manager' && data.handoffs && relief.acknowledged_at && (pickerTrip === trip.id
+          ? <ReplacementPicker data={data} disabled={disabled} cancel={() => setPickerTrip(null)}
+            assign={(replacement_checkin_id, name) => confirmManagerHandoff(copy.assignRelief,
+              formatString(copy.assignDetail, { driver: name, unit }),
+              { mode: 'manager', action: 'assign_relief', ...target, replacement_checkin_id })} />
+          : <Button label={copy.chooseReplacement} primary disabled={disabled}
+            accessibilityLabel={formatString(copy.chooseReplacementLabel, { driver, unit })}
+            onPress={() => { if (!disabled && work.isCurrent(data)) setPickerTrip(trip.id); }} />)}
       </>}
       {mode === 'manager' ? !relief.acknowledged_at && <Button label={copy.acknowledgeRelief} primary disabled={disabled}
         accessibilityLabel={formatString(copy.reliefAckLabel, { driver, unit })}
@@ -356,8 +382,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       {relief > 0 && <Text style={styles.detail}>{formatString(copy.dispatchRelief, { count: relief })}</Text>}
       {pickups > 0 && <Text style={styles.detail}>{formatString(copy.dispatchPickups, { count: pickups })}</Text>}
     </View>
-    <Button primary label={copy.reviewDispatch} disabled={!!form} onPress={() => {
-      if (form || !data || !work.isCurrent(data)) return;
+    <Button primary label={copy.reviewDispatch} disabled={editing} onPress={() => {
+      if (editing || !data || !work.isCurrent(data)) return;
       setTab('overview');
       onReviewDispatch?.(overviewTop.current);
     }} />
@@ -375,9 +401,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       <Text style={styles.company}>{data.fleet.company_name}</Text>
       <Text style={styles.small}>{formatString(copy.updated, { time: time(data.as_of) })}</Text>
       {mode === 'manager' && data.viewer.role === 'manager' && <View style={styles.dispatchControls}>
-        <Text style={styles.small}>{work.dispatchOn && (form || work.blocked) ? copy.dispatchPaused : copy.dispatchHint}</Text>
+        <Text style={styles.small}>{work.dispatchOn && (editing || work.blocked) ? copy.dispatchPaused : copy.dispatchHint}</Text>
         {work.dispatchOn ? <Button label={copy.stopDispatch} selected onPress={work.stopDispatch} />
-          : <Button label={copy.startDispatch} disabled={disabled || !!form} onPress={() => work.startDispatch(data)} />}
+          : <Button label={copy.startDispatch} disabled={disabled || editing} onPress={() => work.startDispatch(data)} />}
       </View>}
       <View style={styles.tabs} onLayout={({ nativeEvent: { layout } }) => { overviewTop.current = layout.y + layout.height; }}>
         {(['overview', ...(mode === 'manager' ? ['people'] : []), 'trucks', 'activity'] as Tab[]).map(key =>
