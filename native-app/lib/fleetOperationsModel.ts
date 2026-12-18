@@ -6,6 +6,7 @@ type ShiftCommand<A extends string> = CommandBase<'driver', A> & { checkin_id: s
 export type FleetOperationCommand =
   | (CommandBase<'manager', 'register_truck'> & { unit_number: string; description?: string })
   | (CommandBase<'manager', 'acknowledge_pickup'> & { checkin_id: string; trip_id: string })
+  | (CommandBase<'manager', 'acknowledge_relief'> & { checkin_id: string; trip_id: string; relief_revision: number })
   | (CommandBase<'driver', 'check_in'> & { location_sharing: boolean })
   | ShiftCommand<'check_out'>
   | (ShiftCommand<'set_availability'> & { availability: 'available' | 'break' })
@@ -15,6 +16,8 @@ export type FleetOperationCommand =
   | (ShiftCommand<'end_trip'> & { trip_id: string; odometer_end?: number | null; notes?: string; needs_pickup?: boolean })
   | (ShiftCommand<'confirm_pickup'> & { trip_id: string })
   | (ShiftCommand<'cancel_pickup'> & { trip_id: string })
+  | (ShiftCommand<'request_relief'> & { trip_id: string; relief_revision: number; parked_confirmed: true })
+  | (ShiftCommand<'close_relief'> & { trip_id: string; relief_revision: number })
   | (ShiftCommand<'add_fuel'> & { truck_id: string; trip_id?: string | null; quantity?: number | null;
       unit?: 'gallons' | 'liters'; total_cost?: number | null; odometer?: number | null; notes?: string });
 
@@ -22,7 +25,9 @@ export interface FleetOperationsTruck { id: string; unit_number: string; descrip
 export interface FleetOperationsDriver { id: string; name: string | null; active: boolean }
 export interface FleetSharedLocation { latitude: number; longitude: number; accuracy_m: number; observed_at: string }
 export interface FleetPickup { trip_id: string; destination: string; requested_at: string; acknowledged_at: string | null }
+export interface FleetRelief { trip_id: string; requested_at: string; acknowledged_at: string | null }
 export interface FleetCheckIn { id: string; driver_id: string; checked_in_at: string; availability: FleetAvailability;
+  relief_revision?: number; relief?: FleetRelief | null;
   pickup?: FleetPickup | null; location_sharing: boolean; location_revision: number; location: FleetSharedLocation | null }
 export interface FleetOperationTrip { id: string; truck_id: string; driver_id: string; driver_name: string | null;
   origin: string; destination: string; started_at: string; ended_at: string | null; status: FleetTripStatus;
@@ -48,6 +53,7 @@ export const FLEET_OPERATION_REJECTIONS = [
   'manager_required', 'driver_required', 'location_sharing_off', 'truck_not_found', 'trip_not_found',
   'already_checked_in', 'not_checked_in', 'driver_unavailable', 'truck_unavailable', 'trip_active', 'trip_not_active',
   'pickup_changed', 'pickup_pending',
+  'relief_changed', 'relief_pending',
   'request_conflict', 'request_scope_changed', 'membership_changed', 'fleet_changed', 'checkin_changed', 'location_changed', 'odometer_reversed', 'truck_limit', 'truck_exists', 'stale_location',
   'operations_rate_limited', 'operations_not_ready', 'fleet_too_large',
 ] as const;
@@ -89,7 +95,7 @@ function number(value: unknown, minimum: number, maximum: number, exclusiveMinim
 function nullableNumber(value: unknown, maximum: number): number | null { return value === null ? null : number(value, 0, maximum); }
 function revision(value: unknown): number {
   const result = number(value, 0, 2_147_483_647);
-  if (!Number.isSafeInteger(result)) throw Error('invalid_location_revision');
+  if (!Number.isSafeInteger(result)) throw Error('invalid_operations_revision');
   return result;
 }
 function option<T extends string>(value: unknown, choices: readonly T[]): T {
@@ -116,6 +122,19 @@ function pickupFrom(checkin: Record<string, unknown>): FleetPickup | null {
     || acknowledged_at !== null && Date.parse(acknowledged_at) < Date.parse(requested_at)) throw Error('invalid_operations_pickup');
   return { trip_id: id(pickup.trip_id), destination: text(pickup.destination, 160, false).trim(), requested_at, acknowledged_at };
 }
+function reliefFrom(checkin: Record<string, unknown>, asOf: number): Pick<FleetCheckIn, 'relief_revision' | 'relief'> {
+  // An older server has neither field; a partial response is not an empty request.
+  if (!Object.hasOwn(checkin, 'relief_revision') && !Object.hasOwn(checkin, 'relief')) return {};
+  const relief_revision = revision(checkin.relief_revision);
+  if (checkin.relief === null) return { relief_revision, relief: null };
+  const relief = object(checkin.relief);
+  const requested_at = date(relief.requested_at);
+  const acknowledged_at = relief.acknowledged_at === null ? null : date(relief.acknowledged_at);
+  if (checkin.availability !== 'break' || checkin.pickup || Date.parse(requested_at) < Date.parse(date(checkin.checked_in_at))
+    || Date.parse(requested_at) > asOf || acknowledged_at !== null &&
+    (Date.parse(acknowledged_at) < Date.parse(requested_at) || Date.parse(acknowledged_at) > asOf)) throw Error('invalid_operations_relief');
+  return { relief_revision, relief: { trip_id: id(relief.trip_id), requested_at, acknowledged_at } };
+}
 function tripFrom(row: Record<string, unknown>): FleetOperationTrip {
   return { id: id(row.id), truck_id: id(row.truck_id), driver_id: id(row.driver_id),
     driver_name: row.driver_name === null ? null : text(row.driver_name, 500),
@@ -132,8 +151,10 @@ export function fleetOperationsFrom(value: unknown, expectedMode: FleetOperation
   if (row.version !== 1 || viewer.role !== expectedMode || limits.recent_trips !== 100 || limits.fuel_entries !== 100) throw Error('invalid_operations_scope');
   const driverId = nullableId(viewer.driver_id);
   if (expectedMode === 'driver' ? driverId === null : driverId !== null) throw Error('invalid_operations_scope');
+  const as_of = date(row.as_of);
+  const asOf = Date.parse(as_of);
   const result: FleetOperationsSnapshot = {
-    version: 1, as_of: date(row.as_of), fleet: { id: id(fleet.id), company_name: text(fleet.company_name, 500, false) },
+    version: 1, as_of, fleet: { id: id(fleet.id), company_name: text(fleet.company_name, 500, false) },
     viewer: { role: expectedMode, driver_id: driverId },
     trucks: rows(row.trucks, 200, truck => ({ id: id(truck.id), unit_number: text(truck.unit_number, 40, false),
       description: text(truck.description, 160), active: bool(truck.active), created_at: date(truck.created_at) })),
@@ -142,11 +163,12 @@ export function fleetOperationsFrom(value: unknown, expectedMode: FleetOperation
       const sharing = bool(checkin.location_sharing);
       let location = sharing && checkin.location !== null ? sharedLocation(checkin.location) : null;
       if (location) {
-        const age = Date.parse(date(row.as_of)) - Date.parse(location.observed_at);
+        const age = asOf - Date.parse(location.observed_at);
         if (age < -60_000 || age > 900_000) location = null;
       }
       return { id: id(checkin.id), driver_id: id(checkin.driver_id), checked_in_at: date(checkin.checked_in_at),
         ...(Object.hasOwn(checkin, 'pickup') ? { pickup: pickupFrom(checkin) } : {}),
+        ...reliefFrom(checkin, asOf),
         availability: option(checkin.availability, ['available', 'break', 'on_trip']), location_sharing: sharing,
         location_revision: revision(checkin.location_revision),
         location };
@@ -169,6 +191,12 @@ export function fleetOperationsFrom(value: unknown, expectedMode: FleetOperation
     || [...result.active_trips, ...result.recent_trips].some(trip => !truckIds.has(trip.truck_id)
       || trip.odometer_start !== null && trip.odometer_end !== null && trip.odometer_end < trip.odometer_start)
     || result.fuel_entries.some(entry => !truckIds.has(entry.truck_id))) throw Error('invalid_operations_snapshot');
+  for (const { driver_id, checked_in_at, relief } of result.checkins) {
+    if (!relief) continue;
+    const active = result.active_trips.find(trip => trip.id === relief.trip_id);
+    if (!active || active.driver_id !== driver_id || Date.parse(active.started_at) < Date.parse(checked_in_at) ||
+      Date.parse(active.started_at) > Date.parse(relief.requested_at)) throw Error('invalid_operations_relief');
+  }
   return result;
 }
 
@@ -179,6 +207,8 @@ const commandFields: Record<FleetOperationCommand['action'], readonly string[]> 
   start_trip: ['truck_id', 'origin', 'destination', 'odometer_start', 'notes'],
   end_trip: ['trip_id', 'odometer_end', 'notes', 'needs_pickup'],
   acknowledge_pickup: ['trip_id'], confirm_pickup: ['trip_id'], cancel_pickup: ['trip_id'],
+  request_relief: ['trip_id', 'relief_revision', 'parked_confirmed'],
+  acknowledge_relief: ['trip_id', 'relief_revision'], close_relief: ['trip_id', 'relief_revision'],
   add_fuel: ['truck_id', 'trip_id', 'quantity', 'unit', 'total_cost', 'odometer', 'notes'],
 };
 /** Reject unexpected fields rather than silently transmitting authority claims or location with another action. */
@@ -186,7 +216,7 @@ export function fleetOperationCommandFrom(value: unknown): FleetOperationCommand
   const row = object(value), mode = option(row.mode, ['manager', 'driver']);
   if (typeof row.action !== 'string' || !Object.hasOwn(commandFields, row.action)) throw Error('invalid_operations_action');
   const action = row.action as FleetOperationCommand['action'];
-  if ((action === 'register_truck' || action === 'acknowledge_pickup') !== (mode === 'manager')) throw Error('invalid_operations_mode');
+  if ((action === 'register_truck' || action === 'acknowledge_pickup' || action === 'acknowledge_relief') !== (mode === 'manager')) throw Error('invalid_operations_mode');
   const needsCheckIn = action !== 'register_truck' && action !== 'check_in';
   const allowed = ['mode', 'action', 'request_id', 'expected_fleet_id', ...(needsCheckIn ? ['checkin_id'] : []), ...commandFields[action]];
   if (Object.keys(row).some(key => !allowed.includes(key))) throw Error('invalid_operations_field');
@@ -212,6 +242,16 @@ export function fleetOperationCommandFrom(value: unknown): FleetOperationCommand
     case 'confirm_pickup':
     case 'cancel_pickup':
       result.trip_id = id(row.trip_id); break;
+    case 'request_relief':
+    case 'acknowledge_relief':
+    case 'close_relief':
+      result.trip_id = id(row.trip_id);
+      result.relief_revision = revision(row.relief_revision);
+      if (action === 'request_relief') {
+        if (!Object.hasOwn(row, 'parked_confirmed') || row.parked_confirmed !== true) throw Error('invalid_operations_relief');
+        result.parked_confirmed = true;
+      }
+      break;
     case 'add_fuel':
       result.truck_id = id(row.truck_id);
       if (row.trip_id !== undefined) result.trip_id = nullableId(row.trip_id);
@@ -226,6 +266,7 @@ export function fleetOperationReceiptFrom(value: unknown, command: FleetOperatio
   if (row.request_id !== command.request_id || row.action !== command.action) throw Error('invalid_operations_receipt');
   const entity_id = id(row.entity_id);
   if ((command.action === 'acknowledge_pickup' || command.action === 'confirm_pickup' || command.action === 'cancel_pickup'
+    || command.action === 'request_relief' || command.action === 'acknowledge_relief' || command.action === 'close_relief'
     || command.action === 'end_trip' && command.needs_pickup) && entity_id !== command.trip_id.toLowerCase()) {
     throw Error('invalid_operations_receipt');
   }

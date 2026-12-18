@@ -846,6 +846,7 @@ function operationsFailure(status: number, body: Record<string, unknown>): Fleet
     404: ['truck_not_found', 'trip_not_found'],
     409: ['already_checked_in', 'not_checked_in', 'driver_unavailable', 'truck_unavailable', 'trip_active', 'trip_not_active',
       'pickup_changed', 'pickup_pending',
+      'relief_changed', 'relief_pending',
       'request_conflict', 'request_scope_changed', 'membership_changed', 'fleet_changed', 'checkin_changed', 'location_changed', 'odometer_reversed', 'truck_limit', 'truck_exists', 'stale_location'],
     429: ['operations_rate_limited'],
     503: ['operations_not_ready', 'fleet_too_large'],

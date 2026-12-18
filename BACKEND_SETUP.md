@@ -167,13 +167,28 @@ a driver sees their current joined fleet. An account can have different fleets
 in those two contexts. `expected_fleet_id`, `checkin_id` and location consent
 revision fields are stale-view preconditions, never identity claims.
 
-The pending fleet operations migration includes pickup requests. Set
+The base fleet operations migration includes pickup requests. Set
 `needs_pickup: true` on a driver's `end_trip` to retain a waiting status on
 their open check-in. The owner can `acknowledge_pickup`. Only the requesting
 driver can `confirm_pickup` or `cancel_pickup`. Each requires both the displayed
 `checkin_id` and `trip_id` in addition to the usual fleet and request IDs.
 Acknowledgment alone does not release the driver. Use the normal fleet channel
 to coordinate a ride. No pickup fields appear in shared movement history.
+
+For parked driver relief, apply the separately reviewed forward migration
+`20261218050500_fleet_driver_relief.sql` after the base operations migration
+and before deploying dependent code. Verify the updated mutation, snapshot
+and membership cleanup functions and their service-only grants. Keep the
+operations flag off pending owner approval and compatible builds on both ends.
+
+The driver uses `request_relief` with `parked_confirmed: true` on an active
+trip. The owner can `acknowledge_relief` and only the driver can `close_relief`.
+All three require the displayed `checkin_id`, `trip_id` and `relief_revision`
+alongside the usual request and fleet identifiers. Open and close advance
+the revision. Acknowledgment preserves it. The server holds the truck and
+blocks arrival until the request is closed. Checkout remains available.
+See [driver relief](docs/FLEET_OPERATIONS.md#driver-relief-during-a-trip)
+for visibility, retention, manual coordination and device checks.
 
 GET returns at most 200 trucks, roster members, check-ins and active trips,
 plus the latest 100 completed/closed trips and 100 fuel entries. Oversized

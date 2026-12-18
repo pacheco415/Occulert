@@ -449,6 +449,76 @@ test('pickup commands bind manager or driver, check-in, and the delivered trip t
   assert.throws(() => fleetOperationCommandFrom(operationCommand('end_trip', { trip_id, needs_pickup: 'yes' })));
 });
 
+test('relief belongs only to the matching check-in and active trip, with no reason or tracking fields', async () => {
+  const earlier = '2026-12-11T04:59:00Z', later = '2026-12-11T05:01:00Z';
+  const relief = { trip_id: operationIds.trip, requested_at: operationTime, acknowledged_at: null };
+  for (const mode of ['driver', 'manager']) {
+    const f = fixture(), board = operationsSnapshot(mode);
+    const shift = board.checkins[0];
+    assert.deepEqual(fleetOperationsFrom(board, mode), board, 'legacy server has no relief fields');
+    Object.assign(shift, { availability: 'on_trip', relief_revision: 0, relief: null });
+    assert.deepEqual(fleetOperationsFrom(board, mode), board);
+    Object.assign(shift, { availability: 'break', relief_revision: 1, relief });
+    for (const acknowledged_at of [null, operationTime]) {
+      const expected = structuredClone(board);
+      expected.checkins[0].relief.acknowledged_at = acknowledged_at;
+      const payload = structuredClone(expected);
+      Object.assign(payload.checkins[0].relief, { reason: 'private', latitude: 37, notes: 'private', parked_confirmed: true });
+      payload.active_trips[0].relief = relief;
+      f.respond = () => Response.json({ ok: true, operations: payload });
+      assert.deepEqual(structuredClone(await f.api.getFleetOperations(mode)), { status: 'ready', data: expected });
+    }
+    for (const edit of [
+      row => { delete row.relief_revision; }, row => { delete row.relief; },
+      row => { row.relief_revision = -1; }, row => { row.relief_revision = 1.5; },
+      row => { row.availability = 'available'; }, row => { row.availability = 'on_trip'; },
+      row => { row.pickup = { ...relief, destination: 'Warehouse' }; },
+      row => { row.relief.trip_id = operationIds.other; }, row => { row.relief.requested_at = earlier; },
+      row => { row.relief.requested_at = later; }, row => { row.relief.acknowledged_at = 'today'; },
+      row => { row.relief.acknowledged_at = earlier; }, row => { row.relief.acknowledged_at = later; },
+      (row, data) => { data.active_trips = []; },
+      (row, data) => { data.active_trips[0].driver_id = operationIds.other; },
+      (row, data) => { data.active_trips[0].started_at = earlier; },
+      (row, data) => { data.active_trips[0].started_at = later; },
+    ]) {
+      const payload = structuredClone(board);
+      edit(payload.checkins[0], payload);
+      f.respond = () => Response.json({ ok: true, operations: payload });
+      assert.equal((await f.api.getFleetOperations(mode)).status, 'unavailable', String(edit));
+    }
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('relief writes require explicit parked confirmation to open and bind role, shift, revision and trip receipts', async () => {
+  const trip_id = operationIds.trip;
+  for (const command of [
+    operationCommand('request_relief', { trip_id, relief_revision: 0, parked_confirmed: true }),
+    operationCommand('acknowledge_relief', { mode: 'manager', trip_id, relief_revision: 1 }),
+    operationCommand('close_relief', { trip_id, relief_revision: 1 }),
+  ]) {
+    const f = fixture(), write = value => f.api.writeFleetOperation(value, f.api.getFleetAccountVersion());
+    for (const invalid of [
+      { mode: command.mode === 'manager' ? 'driver' : 'manager' }, { checkin_id: undefined }, { trip_id: undefined },
+      { reason: 'private' }, { latitude: 37 }, { notes: 'private' }, { driver_id: operationIds.other },
+      ...[undefined, null, -1, 1.5, '1', 2_147_483_648].map(relief_revision => ({ relief_revision })),
+      ...(command.action === 'request_relief' ? [undefined, false, 1, 'true'] : [true]).map(parked_confirmed => ({ parked_confirmed })),
+    ]) {
+      assert.deepEqual(structuredClone(await write({ ...command, ...invalid })), { status: 'rejected', reason: 'invalid_request' });
+    }
+    assert.equal(f.calls.length, 0);
+    f.respond = () => operationSuccess(command, { entity_id: trip_id, replayed: true });
+    assert.deepEqual(structuredClone(await write(command)), { status: 'ready', data: {
+      request_id: command.request_id, action: command.action, entity_id: trip_id, replayed: true,
+    } });
+    assert.deepEqual(JSON.parse(operationCalls(f)[0].init.body), command);
+    f.respond = () => operationSuccess(command, { entity_id: operationIds.other });
+    assert.equal((await write(command)).status, 'uncertain');
+    assert.equal(operationCalls(f).length, 2, 'no automatic retry for a mismatched receipt');
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
 test('every operation sends one exact action with a stable request UUID and scope preconditions', async () => {
   const commands = [
     operationCommand('register_truck', { unit_number: 'Unit 2', description: 'Box truck' }),
@@ -509,6 +579,8 @@ test('operations report disabled, account and business errors without retrying a
     [409, 'location_changed', { status: 'rejected', reason: 'location_changed' }],
     [409, 'pickup_changed', { status: 'rejected', reason: 'pickup_changed' }],
     [409, 'pickup_pending', { status: 'rejected', reason: 'pickup_pending' }],
+    [409, 'relief_changed', { status: 'rejected', reason: 'relief_changed' }],
+    [409, 'relief_pending', { status: 'rejected', reason: 'relief_pending' }],
     [409, 'request_conflict', { status: 'rejected', reason: 'request_conflict' }],
     [403, 'location_sharing_off', { status: 'rejected', reason: 'location_sharing_off' }],
     [409, 'stale_location', { status: 'rejected', reason: 'stale_location' }],

@@ -50,6 +50,21 @@ function sampleData() {
 // only their own check-in, roster and fuel data.
 let board = sampleData();
 export function resetBoard() { board = sampleData(); }
+export function resetReliefBoard() {
+  resetBoard();
+  const shift = board.checkins.find(row => row.driver_id === driverId);
+  Object.assign(shift, { availability: 'on_trip', pickup: null, relief_revision: 0, relief: null });
+  board.active_trips.push({ id: id(80), truck_id: id(22), driver_id: driverId, driver_name: 'Alex Morgan',
+    origin: 'North depot', destination: 'Oakland yard', started_at: timestamp(32), ended_at: null, status: 'active',
+    odometer_start: 82738, odometer_end: null, start_notes: '', end_notes: '' });
+}
+export function reliefProgress() {
+  const shift = board.checkins.find(row => row.driver_id === driverId);
+  if (!shift) return 'off';
+  if (shift.relief) return shift.relief.acknowledged_at ? 'seen' : 'waiting';
+  if (!board.active_trips.some(row => row.driver_id === driverId)) return 'idle';
+  return shift.relief_revision ? 'closed' : 'ready';
+}
 function forViewer(mode) {
   const data = structuredClone(board);
   data.viewer = { role: mode, driver_id: mode === 'driver' ? driverId : null };
@@ -68,7 +83,21 @@ function simulate(data, command) {
   if (command.action === 'register_truck') next.trucks.push({ id: newId(), unit_number: command.unit_number,
     description: command.description || '', active: true, created_at: next.as_of });
   if (command.action === 'check_in' && !shift) next.checkins.push({ id: newId(), driver_id: driverId, checked_in_at: next.as_of,
-    availability: 'available', location_sharing: false, location_revision: 0, location: null });
+    availability: 'available', location_sharing: false, location_revision: 0, location: null, relief_revision: 0, relief: null });
+  if (shift && shift.id === command.checkin_id && shift.relief_revision === command.relief_revision
+      && next.active_trips.some(row => row.id === command.trip_id && row.driver_id === driverId)) {
+    if (command.action === 'request_relief' && command.parked_confirmed && !shift.relief) {
+      shift.availability = 'break';
+      shift.relief_revision++;
+      shift.relief = { trip_id: command.trip_id, requested_at: next.as_of, acknowledged_at: null };
+    } else if (shift.relief && command.action === 'acknowledge_relief') {
+      shift.relief.acknowledged_at ??= next.as_of;
+    } else if (shift.relief && command.action === 'close_relief') {
+      shift.availability = 'on_trip';
+      shift.relief_revision++;
+      shift.relief = null;
+    }
+  }
   if (command.action === 'set_availability' && shift) shift.availability = command.availability;
   if (command.action === 'set_location_sharing' && shift) {
     shift.location_sharing = command.enabled; shift.location_revision++; shift.location = null;
@@ -116,6 +145,7 @@ export function useFleetOperations(mode) {
       if (proof !== current.current || !prepared) return false;
       if (prepared.notice) { setMessage(prepared.notice); return false; }
       board = simulate(board, prepared.command);
+      window.dispatchEvent(new Event('fleet-preview-update'));
       setSnapshot(forViewer(mode));
       setMessage('Preview updated · no records saved.'); return true;
     },
