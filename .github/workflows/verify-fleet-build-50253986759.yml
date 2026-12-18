@@ -1,0 +1,56 @@
+name: Verify the fleet archive receipt and public routes
+on:
+  push:
+    branches: [codex/verify-fleet-build-50253986759]
+permissions:
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read the public build receipt for the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/pacheco415/Occulert/actions/artifacts/17208475008/zip > "$RUNNER_TEMP/evidence.zip"
+          echo "b82c8bf322c6230b3631e073844b33bdf19b54fb2103563eb94e5c47c8cd67c6  $RUNNER_TEMP/evidence.zip" | sha256sum --check
+          python3 - <<'PY'
+          import json, os, zipfile
+          with zipfile.ZipFile(os.environ["RUNNER_TEMP"] + "/evidence.zip") as z:
+              assert z.namelist() == ["receipt.json"] and z.getinfo("receipt.json").file_size <= 65536
+              receipt = json.loads(z.read("receipt.json"))
+          report = receipt["archiveReview"]
+          assert receipt["mode"] == "build" and report["reviewable"] and report["schema"] == 2
+          assert report["sourceSha"] == receipt["sourceSha"] == "61b21e973b8a3a296c791092d7997a8231578855"
+          assert report["buildIdSha256"] == "49028f0feb34274ed1328b84aaedbf826d1851eb0bda5066eea01b5d9a911959"
+          assert report["artifactSha256"] == "b1b73ea4af2df47dd5358c9da7e836b02c8202003c1543aef6957ed916b14f75"
+          print("Reviewed receipt", json.dumps(report, separators=(",",":")))
+          PY
+      - name: Verify production without a session or writes
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          from concurrent.futures import ThreadPoolExecutor
+          def verify(path):
+              try:
+                  res = urllib.request.urlopen("https://www.occulert.com"+path,timeout=12)
+              except urllib.error.HTTPError as err:
+                  res = err
+              with res:
+                  body = res.read(2000000)
+                  status = res.status
+                  if path.startswith("/api/"):
+                      error = json.loads(body).get("error") if body.startswith(b"{") else None
+                      print("Public API",path,status,error if error in {"unauthorized","invalid_query","operations_disabled","method_not_allowed","backend_not_configured"} else "other",res.headers.get("Cache-Control") == "no-store")
+                      assert status in [400,401,405,501] and res.headers.get("Cache-Control") == "no-store"
+                  else:
+                      print("Public page",path,status,b"Occulert" in body)
+                      assert status == 200 and b"Occulert" in body
+                      if path == "/privacy.html":
+                          assert all(term in body for term in (b"Driver relief and truck handoffs",b"Optional dispatch reminders",b"Update shared location"))
+                          print("Current privacy disclosures verified")
+          with ThreadPoolExecutor(3) as pool:
+              list(pool.map(verify, ["/", "/privacy.html", "/fleet-dashboard.html", "/app.html", "/api/fleet-operations?mode=manager", "/api/fleet-operations?mode=driver", "/api/fleet-operations?mode=invalid", "/api/fleet-dispatch-push"]))
+          PY
