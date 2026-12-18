@@ -634,6 +634,30 @@ test('manager work board renders checked-in states, people, truck routes and fue
     'Keys collected', 'Truck parked; arrival not confirmed']) assert.ok(f.text().includes(text), text);
 });
 
+test('trip cards and the fuel log show only recorded odometer readings, including zero and decimals', async t => {
+  const data = snapshot();
+  data.active_trips[0].odometer_start = 0;
+  Object.assign(data.recent_trips[0], { status: 'completed', odometer_start: 8200, odometer_end: 8225.5 });
+  data.fuel_entries[0].odometer = 12.75;
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  const readings = () => f.text().filter(line => /odometer/i.test(line));
+  assert.deepEqual(readings(), ['Starting odometer · 0']);
+  await f.press(copy.activity);
+  assert.deepEqual(readings(), [
+    'Starting odometer · 0', 'Starting odometer · 8200', 'Ending odometer · 8225.5', 'Odometer · 12.75',
+  ]);
+  data.active_trips[0].odometer_start = null;
+  Object.assign(data.recent_trips[0], { odometer_start: null, odometer_end: 0 });
+  data.fuel_entries[0].odometer = 0;
+  await f.press(copy.refresh);
+  assert.deepEqual(readings(), ['Ending odometer · 0', 'Odometer · 0']);
+  data.recent_trips[0].odometer_end = null;
+  data.fuel_entries[0].odometer = null;
+  await f.press(copy.refresh);
+  assert.deepEqual(readings(), []);
+  assert.deepEqual(f.writes, []);
+});
+
 test('driver check-in, break, trip, fuel and checkout dispatch the displayed fleet and shift preconditions', async t => {
   let data = snapshot('driver');
   const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
@@ -644,8 +668,11 @@ test('driver check-in, break, trip, fuel and checkout dispatch the displayed fle
         origin: command.origin, destination: command.destination, odometer_start: command.odometer_start })];
       data.checkins[0].availability = 'on_trip';
     }
+    if (command.action === 'add_fuel') {
+      data.fuel_entries = [{ ...snapshot().fuel_entries[0], driver_id: DRIVER, odometer: command.odometer, notes: command.notes }];
+    }
     if (command.action === 'end_trip') {
-      data.recent_trips = [trip({ ...data.active_trips[0], status: 'completed', ended_at: stamp(0) })];
+      data.recent_trips = [trip({ ...data.active_trips[0], status: 'completed', ended_at: stamp(0), odometer_end: command.odometer_end })];
       data.active_trips = []; data.checkins[0].availability = 'available';
     }
     if (command.action === 'check_out') data.checkins = [];
@@ -660,13 +687,20 @@ test('driver check-in, break, trip, fuel and checkout dispatch the displayed fle
   await f.input(copy.origin, 'North depot'); await f.input(copy.destination, 'South branch');
   await f.input(copy.odometerStart, '15000'); await f.input(copy.notes, 'Keys checked');
   await f.press(copy.save); assert.ok(f.text().includes('North depot → South branch'));
+  assert.ok(f.text().includes('Starting odometer · 15000'));
   assert.equal(f.props(copy.takeBreak).disabled, true);
   await f.press(copy.addFuel); await f.input(copy.totalCost, '0');
+  await f.input(copy.odometer, '15012.5');
   await f.input(copy.notes, 'Added fuel; receipt unavailable'); await f.press(copy.save);
   const fuel = f.writes.find(row => row.command.action === 'add_fuel').command;
   assert.equal(fuel.quantity, null); assert.equal(fuel.total_cost, 0); assert.equal(fuel.trip_id, TRIP);
   assert.equal(fuel.unit, 'gallons'); assert.equal(fuel.truck_id, TRUCK);
   await f.press(copy.endTrip); await f.input(copy.odometerEnd, '15025'); await f.press(copy.save);
+  await f.press(copy.activity);
+  for (const text of ['Starting odometer · 15000', 'Ending odometer · 15025', 'Odometer · 15012.5']) {
+    assert.ok(f.text().includes(text), text);
+  }
+  await f.press(copy.overview);
   await f.press(copy.checkOut); assert.equal(f.writes.length, 6, 'checkout waits for explicit confirmation');
   await f.confirm(copy.checkOut); assert.ok(f.has(copy.checkIn));
   assert.deepEqual(f.writes.map(row => row.command.action), [

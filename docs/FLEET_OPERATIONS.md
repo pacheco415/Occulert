@@ -78,8 +78,10 @@ driver's display name is captured at departure. A later profile rename or
 move to another fleet cannot rewrite that historical name or expose the new
 fleet's profile through a former fleet's movement board.
 Finishing it records arrival time, optional ending odometer and arrival notes.
-An ending odometer cannot precede the starting reading. Odometer values retain
-the truck's displayed units; no conversion is implied.
+An ending odometer cannot precede the starting reading. Trip cards show the
+starting and ending readings in the truck’s displayed units. In Activity,
+each fuel stop shows its own reading when recorded. A zero stays visible
+and a missing reading is omitted.
 
 ### Pickup after delivery
 
