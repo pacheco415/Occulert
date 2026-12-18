@@ -1,4 +1,4 @@
-import { strings, formatString } from '../lib/strings.ts';
+import { strings, formatString, spokenAlertStrings } from '../lib/strings.ts';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, SafeAreaView, Switch, TouchableOpacity, Alert, Linking, AppState, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,6 +34,8 @@ import {
 } from '../lib/inEarAlerts';
 import {
   AUDIO_ALERT_PREFERENCE_KEY,
+  VOICE_ALERT_PREFERENCE_KEY,
+  SPOKEN_ALERT_ENABLED,
   ALERT_SOUND_PREFERENCE_KEY,
   HAPTIC_ALERT_PREFERENCE_KEY,
   IN_EAR_ALERT_PREFERENCE_KEY,
@@ -130,6 +132,7 @@ export default function SettingsScreen() {
   const baselineResetBusyRef = useRef(false);
   const [sens, setSens] = useState<SensitivityLevel>('medium');
   const [haptic, setHaptic] = useState(true);
+  const [voice, setVoice] = useState(false);
   const [audio, setAudio] = useState(true);
   const [alertSound, setAlertSound] = useState<AlertSound>('classic');
   const [inEarPattern, setInEarPattern] = useState<InEarAlertPattern>('balanced');
@@ -183,6 +186,7 @@ export default function SettingsScreen() {
       setSens(savedSensitivity);
       setHaptic(savedAlerts.hapticEnabled);
       setAudio(savedAlerts.audioEnabled);
+      if (SPOKEN_ALERT_ENABLED) setVoice(savedAlerts.voiceEnabled === true);
       setAlertSound(savedAlerts.alertSound);
       setInEarPattern(savedAlerts.inEarPattern);
     }).catch(() => {});
@@ -578,6 +582,22 @@ export default function SettingsScreen() {
             <Switch accessibilityLabel={strings.settings.alerts.audioAccessibility} accessibilityHint={strings.settings.alerts.audioHint} value={audio} onValueChange={v=>saveBooleanSetting(AUDIO_ALERT_PREFERENCE_KEY,v,audio,setAudio)} trackColor={{true:'#2563eb',false:'#1a3a4a'}} thumbColor="#fff" />
           </View>
           <View style={s.div}/>
+          {SPOKEN_ALERT_ENABLED && <>
+            <View style={s.row}>
+              <View style={s.rowL}>
+                <Ionicons name="chatbubble-ellipses-outline" size={18} color="#60a5fa" />
+                <View style={s.rowCopy}>
+                  <Text style={s.label}>{spokenAlertStrings.label}</Text>
+                  <Text style={s.sub}>{spokenAlertStrings.detail}</Text>
+                </View>
+              </View>
+              <Switch accessibilityLabel={spokenAlertStrings.label} accessibilityHint={spokenAlertStrings.detail}
+                disabled={!audio} value={voice && audio}
+                onValueChange={value => saveBooleanSetting(VOICE_ALERT_PREFERENCE_KEY, value, voice, setVoice)}
+                trackColor={{ true: '#2563eb', false: '#1a3a4a' }} thumbColor="#fff" />
+            </View>
+            <View style={s.div}/>
+          </>}
           <View style={s.soundBlock}>
             <View style={s.rowL}>
               <Ionicons name="musical-notes-outline" size={18} color="#60a5fa" />

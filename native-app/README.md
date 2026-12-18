@@ -290,6 +290,20 @@ Before App Store submission, the native app should match or exceed the PWA:
 Occulert is designed to use the driver's existing Apple / Android hardware the
 same way the web app does, but with deeper device access in a native build.
 
+### Optional spoken critical alert
+
+Only a build with `EXPO_PUBLIC_SPOKEN_ALERT=1` offers Settings → Alerts → Voice.
+Voice starts off and requires audio alerts. Once per continuous critical episode,
+after the final tone finishes, the phone's built-in voice says “You're showing
+signs of drowsiness. Pull over safely.” English is the only reviewed line and
+the fallback until other languages receive fluent review. Recovery, Stop or
+a newer sequence cancels pending and active speech. No microphone is used.
+
+Test on a parked phone through its speaker, AirPods and car audio before
+enabling, including interruption, Silent mode, rapid recovery and audio
+restoration. The system may mute speech in Silent mode. This optional cue
+does not change the existing tones, timing, Watch messages or levels.
+
 ### AirPods / Bluetooth audio (source policy; device checks required)
 
 `lib/audioSession.ts` requests playback through the system-selected audio route
