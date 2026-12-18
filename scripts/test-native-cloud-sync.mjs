@@ -361,7 +361,7 @@ const cloudToken = (owner, access_token = `${owner}-fresh-access`) => ({
 });
 const logoutRequests = fixture => fixture.requests.filter(({ url }) => new URL(url).pathname === '/auth/v1/logout');
 const refreshRequests = fixture => fixture.requests.filter(({ url }) => url.includes('grant_type=refresh_token'));
-function signOutFixture(initial = cloudAuth(), platform = { OS: 'ios', Version: '27.1' }) {
+function signOutFixture(initial = cloudAuth(), platform = { OS: 'ios', Version: '27.1' }, recapFlag = undefined) {
   const secure = new Map(initial ? [[signOutAuthKey, JSON.stringify(initial)]] : []);
   const storage = new Map([[signOutConsentKey, 'true'], [SESSION_SUMMARY_OUTBOX_KEY, JSON.stringify({ old: [] })]]);
   const requests = [], timers = new Map(), events = [];
@@ -380,6 +380,8 @@ function signOutFixture(initial = cloudAuth(), platform = { OS: 'ios', Version: 
   };
   const bindings = {
     SIMULATOR_TRACE: false,
+    process: { env: { EXPO_PUBLIC_DRIVER_RECAP: recapFlag } },
+    uuid: { v4: () => 'scope-' + secure.size },
     SecureStore: fixture.secureStore,
     AsyncStorage: {
       getItem: async key => storage.get(key) ?? null,
@@ -404,6 +406,7 @@ function signOutFixture(initial = cloudAuth(), platform = { OS: 'ios', Version: 
   const body = cloud.replace(/^import[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
   const exports = {};
   vm.runInNewContext(`${stripTypeScriptTypes(body)}\nObject.assign(exports, {
+    getDriverRecapScope, requestDriverRecap, getFleetAccountVersion,
     getCloudState, signInToCloud, signOutOfCloud, setCloudSyncEnabled, loadAuth, refreshIfNeeded, cloudSessionScopes, beginCloudSession, logCloudAlert,
     snapshot: () => ({ auth: authCache, authVersion: authMutationVersion, consent: consentRuntimeOverride }),
   });`, { exports, AbortController, Date, ...bindings, strings, formatString }, { timeout: 1000 });
@@ -445,22 +448,56 @@ for (const [platform, expectedDevice, expectedBrowser] of [
   });
 }
 
+test('recaps require an exact flag, never authenticate an old request as a new driver, and keep the tag local', async () => {
+  for (const flag of [undefined, 'true', '0']) {
+    const disabled = signOutFixture(cloudAuth(), undefined, flag);
+    assert.equal(await disabled.api.getDriverRecapScope(0), null);
+    assert.equal((await disabled.api.requestDriverRecap(0)).ok, false);
+    assert.deepEqual(disabled.events, []);
+  }
+  const f = signOutFixture(cloudAuth(), undefined, '1');
+  const version = f.api.getFleetAccountVersion();
+  const first = await f.api.getDriverRecapScope(version);
+  assert.ok(first);
+  assert.equal(await f.api.getDriverRecapScope(version), first);
+  assert.equal(f.requests.length, 0);
+  const counts = { drives: 2, monitoredMinutes: 60, longestMinutes: 40, alerts: 0, alertsPerHour: 0, alertsByBlock: [0,0,0,0,0,0] };
+  const pending = deferred();
+  f.transport = () => pending.promise;
+  const old = f.api.requestDriverRecap(version, counts);
+  await flushCloud();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].url, 'https://www.occulert.com/api/driver-recap');
+  assert.deepEqual(JSON.parse(f.requests[0].init.body), counts);
+  f.transport = async () => cloudResponse(200, cloudToken('new'));
+  await f.api.signInToCloud('new@example.com', 'fixture-password');
+  pending.resolve(cloudResponse(200, { recap: 'old recap' }));
+  assert.equal((await old).status, 409);
+  assert.equal((await f.api.requestDriverRecap(version, counts)).status, 409);
+  assert.equal(await f.api.getDriverRecapScope(version), null);
+  const second = await f.api.getDriverRecapScope(f.api.getFleetAccountVersion());
+  assert.ok(second && second !== first);
+  assert.equal(f.requests.filter(r => r.url.endsWith('/api/driver-recap')).length, 1);
+});
+
 for (const wait of ['session creation', 'an earlier event']) {
   test(`native monitor captures occurrence time before waiting for ${wait}`, async () => {
     const f = signOutFixture(), pending = deferred();
     const detectedAt = Date.parse('2026-10-28T20:00:00.000Z');
     const queue = { current: wait === 'an earlier event' ? pending.promise : Promise.resolve() };
+    const blocks = [0, 0, 0, 0, 0, 0];
     const monitor = monitorOwners.cloud;
     const from = monitor.indexOf("    const alerting = result.state === 'closed';");
     const to = monitor.indexOf('    prevAlertingRef.current = alerting;', from);
     assert.ok(from >= 0 && to > from, 'exercise the production monitor alert transition');
     vm.runInNewContext(monitor.slice(from, to + '    prevAlertingRef.current = alerting;'.length), {
-      Date, now: detectedAt, result: { state: 'closed', fatigueScore: 61.4 },
+      Date, now: detectedAt, result: { state: 'closed', fatigueScore: 61.4 }, recapRef: { current: { blocks } },
       prevAlertingRef: { current: false }, alertCountRef: { current: 0 }, setAlertCount() {},
       cloudSessionRef: { current: wait === 'session creation' ? pending.promise : Promise.resolve('old-session') },
       cloudEventQueueRef: queue, logCloudAlert: f.api.logCloudAlert, queueNativeCloudAlert: () => null,
     });
     await flushCloud();
+    assert.equal(blocks[Math.floor(new Date(detectedAt).getHours() / 4)], 1);
     assert.equal(eventRequests(f).length, 0, 'local alert handling must not wait for cloud work');
     pending.resolve(wait === 'session creation' ? 'old-session' : undefined);
     await queue.current;

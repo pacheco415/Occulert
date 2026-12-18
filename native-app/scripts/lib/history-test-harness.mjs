@@ -16,7 +16,7 @@ const HISTORY_KEY = 'occulert-session-history';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Real React, real TSX and pure/history storage modules; only platform bridges are substituted. */
-export function createHistoryFixture({ sessions = [], sourceOverride = null, failReads = false } = {}) {
+export function createHistoryFixture({ sessions = [], sourceOverride = null, failReads = false, recapBridge = {} } = {}) {
   const stored = new Map([[HISTORY_KEY, JSON.stringify(sessions)]]);
   const writes = [], alerts = [], shares = [], feedback = [], routes = [], scrolls = [];
   const cache = new Map();
@@ -80,6 +80,7 @@ export function createHistoryFixture({ sessions = [], sourceOverride = null, fai
       getPendingCloudSummaryState: async () => pendingCloud,
       pendingCloudSummaryStateIsCurrent: state => cloudCurrent && state === pendingCloud,
       retryPendingCloudSessions: scope => cloudRetry(scope),
+      ...recapBridge,
     };
     const source = filename === path.join(nativeRoot, 'app/history.tsx') && sourceOverride != null
       ? sourceOverride : readFileSync(filename, 'utf8');

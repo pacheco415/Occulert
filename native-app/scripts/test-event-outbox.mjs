@@ -238,7 +238,7 @@ for (const waitingFor of ['session response', 'earlier event']) test(`actual mon
   const from = monitor.indexOf("    const alerting = result.state === 'closed';"), end = '    prevAlertingRef.current = alerting;';
   assert.ok(from >= 0 && monitor.indexOf(end, from) > from);
   vm.runInNewContext(monitor.slice(from, monitor.indexOf(end, from) + end.length), {
-    Date, now: detectedAt, result, prevAlertingRef: { current: false }, alertCountRef: count, setAlertCount() {},
+    Date, now: detectedAt, result, recapRef: { current: null }, prevAlertingRef: { current: false }, alertCountRef: count, setAlertCount() {},
     cloudSessionRef: { current: session }, cloudEventQueueRef: queue, queueNativeCloudAlert: f.api.queueNativeCloudAlert,
     logCloudAlert: () => assert.fail('keyed work cannot fall through'),
   });

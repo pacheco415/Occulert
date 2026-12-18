@@ -90,10 +90,10 @@ async function hasPaidFleetAccess(owner, config) {
   return Boolean(await fleetAccessMode(owner, config));
 }
 
-async function hasSubscriptionAccess(owner, config) {
+async function hasSubscriptionAccess(owner, config, allowPreview = true) {
   const { fleet, actorId } = owner;
   if (!isUuid(fleet.id) || !isUuid(actorId)) throw new Error('invalid_fleet_owner');
-  if (previewFleetIds().includes(fleet.id.toLowerCase())) {
+  if (allowPreview && previewFleetIds().includes(fleet.id.toLowerCase())) {
     const [row] = await db.pgFetch('fleet_billing_test', { params: {
       fleet_id: 'eq.' + fleet.id, owner_user_id: 'eq.' + actorId, status: 'eq.active',
       select: 'fleet_id,owner_user_id,status,stripe_subscription_id', limit: '1',
@@ -116,4 +116,4 @@ async function hasSubscriptionAccess(owner, config) {
   return paid;
 }
 
-module.exports = { paidAccessConfig, hasPaidFleetAccess, fleetAccessMode, activePilot };
+module.exports = { paidAccessConfig, hasPaidFleetAccess, fleetAccessMode, activePilot, hasSubscriptionAccess };

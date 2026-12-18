@@ -8,6 +8,8 @@ import { historyStrings } from './strings/history.ts';
 import { settingsStrings, preDriveStrings } from './strings/settings.ts';
 export { formatString, templatePlaceholders } from './strings/format.ts';
 
+export { driverRecapStrings } from './strings/driverRecap.ts';
+
 export const en = {
   navigation: { app: 'Occulert', home: 'Home', monitoring: 'Monitoring', safetyCheck: 'Safety Check' },
   simulator: { title: 'SIMULATOR TRACE', detail: 'Synthetic input · Cloud disabled · Not for driving' },

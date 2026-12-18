@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { initializeTestSchema } from './lib/test-schema.mjs';
+
+test('weekly slots require a current driver, isolate accounts and refund only the matching reservation', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await initializeTestSchema(db, { supabaseDefaults: true });
+  const owner = '11111111-1111-4111-8111-111111111111';
+  const user = '22222222-2222-4222-8222-222222222222';
+  const fleet = '33333333-3333-4333-8333-333333333333';
+  await db.query('insert into auth.users (id) values ($1), ($2)', [owner, user]);
+  await db.query("insert into public.fleets (id, owner_user_id, company_name) values ($1,$2,'Fixture')", [fleet, owner]);
+  await db.query("insert into public.drivers (user_id, fleet_id, name, active) values ($1,$2,'Fixture',true)", [user, fleet]);
+  const scalar = async (sql, values = []) => (await db.query(sql, values)).rows[0].r;
+  const reserve = (payer = owner) => scalar('select public.reserve_driver_recap($1,$2,$3) as r', [user, fleet, payer]);
+  const release = (id, account = user) => scalar('select public.release_driver_recap($1,$2) as r', [account, id]);
+  const count = () => scalar('select count(*)::int as r from public.driver_recap_quota');
+  assert.equal(await scalar("select relrowsecurity as r from pg_class where oid='public.driver_recap_quota'::regclass"), true);
+  for (const role of ['anon','authenticated']) {
+    await db.exec('set role ' + role);
+    await assert.rejects(reserve(), /permission denied/);
+    await assert.rejects(release(user), /permission denied/);
+    await assert.rejects(count(), /permission denied/);
+    await db.exec('reset role');
+  }
+  await db.exec('set role service_role');
+  assert.equal((await reserve(user)).error, 'membership_changed');
+  await db.exec('update public.drivers set active=false');
+  assert.equal((await reserve()).error, 'membership_changed');
+  assert.equal(await count(), 0);
+  await db.exec('update public.drivers set active=true');
+  const first = await reserve();
+  assert.equal(first.allowed, true);
+  const denied = await reserve();
+  assert.equal(denied.allowed, false);
+  assert.ok(denied.retry_after <= 604800 && denied.retry_after > 604700);
+  assert.equal(await release(first.reservation_id, owner), false);
+  assert.equal(await release(first.reservation_id), true);
+  assert.equal(await release(first.reservation_id), false);
+  const second = await reserve();
+  assert.equal(await release(first.reservation_id), false);
+  await db.exec("update public.driver_recap_quota set reserved_at=now()-interval '168 hours'");
+  assert.equal((await reserve()).allowed, true);
+  assert.equal(await release(second.reservation_id), false);
+  assert.equal(await count(), 1);
+  await db.exec('reset role');
+  await db.query('delete from auth.users where id=$1', [user]);
+  assert.equal(await count(), 0);
+});

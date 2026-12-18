@@ -5,6 +5,7 @@ import type { UnansweredAlertSnapshot } from './unansweredAlertPolicy';
 
 export interface SessionRecord extends FeedbackSession {
   driverId?: string;
+  driverRecap?: { scope: string; blocks: number[] };
   cloudSynced?: boolean;
   cloudSessionId?: string;
   assessmentUpdatedAt?: string;

@@ -54,8 +54,20 @@ test('actual monitor cloud initialization remains disabled in experimental build
 
 test('actual completed records identify only experimental sessions and their frozen baseline',async()=>{
  const source=readNativeMonitorSourceOwners().screen,start=source.indexOf('  const saveSession = useCallback('),end=source.indexOf('  const markSessionSynced',start);assert.ok(start>=0&&end>start);
- for(const enabled of [false,true]){let saved;const context={saveCompletedNativeSession,useCallback:fn=>fn,EYE_BASELINE_EXPERIMENT:enabled,sessionEyeBaselineRef:{current:.9},fatigueSamplesRef:{current:2},fatigueSumRef:{current:20},headNodObservationsRef:{current:0},headphoneHeadNodObservationsRef:{current:0},headphoneMotionSamplesRef:{current:0},headphoneMotionStatusRef:{current:'not-built'},sensorFusionTrackerRef:{current:{snapshot:()=>({})}},sessionSensitivityRef:{current:'medium'},currentAppBuildInfo:()=>({appVersion:'fixture'}),updateSessionHistory:async update=>{saved=update([])[0]}};
+ for(const enabled of [false,true]){let saved;const context={recapRef:{current:null},saveCompletedNativeSession,useCallback:fn=>fn,EYE_BASELINE_EXPERIMENT:enabled,sessionEyeBaselineRef:{current:.9},fatigueSamplesRef:{current:2},fatigueSumRef:{current:20},headNodObservationsRef:{current:0},headphoneHeadNodObservationsRef:{current:0},headphoneMotionSamplesRef:{current:0},headphoneMotionStatusRef:{current:'not-built'},sensorFusionTrackerRef:{current:{snapshot:()=>({})}},sessionSensitivityRef:{current:'medium'},currentAppBuildInfo:()=>({appVersion:'fixture'}),updateSessionHistory:async update=>{saved=update([])[0]}};
  vm.runInNewContext(stripTypeScriptTypes(source.slice(start,end))+'\nglobalThis.save=saveSession;',context);await context.save('local',60,0,{},3000);
  if(enabled)assert.deepEqual(JSON.parse(JSON.stringify(saved.eyeBaselineExperiment)),{version:1,baseline:.9});else assert.equal(Object.hasOwn(saved,'eyeBaselineExperiment'),false);
+ assert.equal(Object.hasOwn(saved, 'driverRecap'), false);
+ if (!enabled) {
+   const counters = { scope: 'local', version: 3, blocks: [0,1,0,0,0,0] };
+   context.recapRef.current = counters;
+   context.getFleetAccountVersion = () => 3;
+   await context.save('same', 60, 1, {}, 3000);
+   counters.blocks[1]++;
+   assert.deepEqual(JSON.parse(JSON.stringify(saved.driverRecap)), { scope: 'local', blocks: [0,1,0,0,0,0] });
+   context.getFleetAccountVersion = () => 4;
+   await context.save('changed', 60, 1, {}, 3000);
+   assert.equal(Object.hasOwn(saved, 'driverRecap'), false);
+ }
  }
 });

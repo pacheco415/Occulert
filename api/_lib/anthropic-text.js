@@ -1,6 +1,6 @@
 const MAX_RESPONSE_BYTES = 32 * 1024;
 
-async function requestText({ feature, model, apiKey, systemPrompt, input, maxLength, timeoutMs }) {
+async function requestText({ feature, model, apiKey, systemPrompt, input, maxLength, timeoutMs, rejectTruncation = false }) {
   if (timeoutMs <= 0) throw Object.assign(new Error('insights_timeout'), { status: 504 });
   const controller = new AbortController();
   let timer;
@@ -47,6 +47,7 @@ async function requestText({ feature, model, apiKey, systemPrompt, input, maxLen
     }
     const text = message.content.map(block => block.text).join('\n').trim();
     if (!text || text.includes(apiKey)) throw new Error('insights_unavailable');
+    if (rejectTruncation && (truncated || text.length > maxLength)) throw new Error('insights_unavailable');
     if (truncated || text.length > maxLength) {
       if (!truncated) console.warn('fleet_ai_output_rejected', { feature, reason: 'character_limit' });
       let end = 0;
