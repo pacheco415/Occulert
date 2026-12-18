@@ -8,6 +8,9 @@ const LIGHTING = ['day', 'night', 'dawn-dusk', 'unknown'];
 const WEATHER = ['dry', 'rain', 'fog', 'snow', 'unknown'];
 const ROUNDING = 8 * Number.EPSILON;
 const NOTICE = 'Synthetic fixture contract checks only. No real model, road clip or device inference is executed. Declared licenses, sizes and simulated timings establish no rights, real-road accuracy, device latency or safety result.';
+const AUTHORIZED = 'authorized-road-clips';
+const DEVICE_NOTICE = 'Scored supplied scalar predictions and device timings. The runner cannot verify consent, licenses, labels or measurements. No media or model was loaded. These results do not authorize app or alert changes.';
+const TEST_NOTICE = 'Contract test only. All records, model outputs and timings are fictional. No road or device evidence.';
 const fail = message => { throw new Error(message); };
 
 function object(value, keys, location) {
@@ -16,6 +19,8 @@ function object(value, keys, location) {
   for (const key of actual) if (!keys.includes(key)) fail(location + ' has unknown field');
   for (const key of keys) if (!Object.hasOwn(value, key)) fail(location + ' is missing ' + key);
 }
+
+export { object as assertFields };
 
 function text(value, location, maximum = 256) {
   if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > maximum || /[\u0000-\u001f\u007f]/.test(value)) fail(location + ' must be nonempty bounded text');
@@ -62,14 +67,72 @@ function geometry(value, task, truth, location) {
 
 const frameKey = (clipId, frameId) => clipId + '\0' + frameId;
 
-export function validateRoadBundle(input) {
-  object(input, ['schemaVersion', 'kind', 'dataset', 'evaluation', 'models', 'clips', 'predictions'], 'bundle');
-  if (input.schemaVersion !== 1 || input.kind !== 'synthetic-road-fixture') fail('Only schemaVersion 1 synthetic-road-fixture bundles are supported');
+function digest(value, location) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) fail(location + ' must be a SHA-256 digest');
+}
+
+function recordId(value, location) {
+  id(value, location);
+  if (/^(?:none|unknown|noassertion|pending|tbd|null|n-a)$/i.test(value)) fail(location + ' requires a record');
+}
+
+function validateClipRights(clip) {
+  object(clip.consent, ['status', 'recordId'], 'clip.consent');
+  if (clip.consent.status !== 'granted') fail('Clip consent must be granted');
+  recordId(clip.consent.recordId, 'clip.consent.recordId');
+  object(clip.license, ['id', 'recordId', 'commercialEvaluation'], 'clip.license');
+  recordId(clip.license.id, 'clip.license.id');
+  recordId(clip.license.recordId, 'clip.license.recordId');
+  if (clip.license.commercialEvaluation !== true) fail('Clip license must permit commercial evaluation');
+}
+
+// A small project policy, independent of the operator's affirmative review.
+// Any other model needs a separately named commercial agreement for these weights.
+const STANDARD_LICENSES = ['Apache-2.0', 'MIT', 'BSD-2-Clause', 'BSD-3-Clause'];
+function validateModelRights(model) {
+  digest(model.artifactSha256, 'model.artifactSha256');
+  const approval = model.clearance;
+  const owner = approval?.basis === 'owner-agreement';
+  const fields = ['basis', 'recordId', 'commercialEvaluation', 'artifactSha256'];
+  if (owner) fields.push('commercialLicense');
+  object(approval, fields, 'model.clearance');
+  recordId(approval.recordId, 'model.clearance.recordId');
+  if (approval.commercialEvaluation !== true || approval.artifactSha256 !== model.artifactSha256) {
+    fail('Model clearance must permit commercial evaluation of the exact artifact');
+  }
+  if (owner) {
+    id(approval.commercialLicense, 'model.clearance.commercialLicense');
+    if (!/^LicenseRef-Commercial-[A-Za-z0-9]/.test(approval.commercialLicense)
+      || approval.commercialLicense === model.license) fail('Owner record must name a separate commercial license');
+  } else if (approval.basis !== 'standard' || !STANDARD_LICENSES.includes(model.license)) {
+    fail('Model license requires a separate owner agreement');
+  }
+}
+
+function validateRun(run) {
+  object(run, ['purpose', 'deviceClass', 'osVersion', 'build', 'runtime', 'timingScope',
+    'manifestSha256', 'exportSha256', 'importerSha256'], 'run');
+  choice(run.purpose, ['device-evaluation', 'contract-test'], 'run.purpose');
+  for (const field of ['deviceClass', 'osVersion', 'build', 'runtime']) id(run[field], 'run.' + field);
+  choice(run.timingScope, ['monotonic-inference-us'], 'run.timingScope');
+  digest(run.manifestSha256, 'run.manifestSha256');
+  digest(run.exportSha256, 'run.exportSha256');
+  digest(run.importerSha256, 'run.importerSha256');
+}
+
+function validatePayload(input) {
+  const authorized = input?.kind === AUTHORIZED;
+  const fields = ['schemaVersion', 'kind', 'dataset', 'evaluation', 'models', 'clips', 'predictions'];
+  if (authorized) fields.push('run');
+  object(input, fields, 'bundle');
+  if (input.schemaVersion !== 1 || (!authorized && input.kind !== 'synthetic-road-fixture')) fail('Unsupported road bundle version or kind');
+  if (authorized) validateRun(input.run);
   object(input.dataset, ['id', 'version', 'origin', 'license'], 'dataset');
   id(input.dataset.id, 'dataset.id');
   text(input.dataset.version, 'dataset.version');
   text(input.dataset.license, 'dataset.license');
-  if (input.dataset.origin !== 'hand-authored-synthetic-scalars') fail('dataset.origin must declare hand-authored-synthetic-scalars');
+  choice(input.dataset.origin, [authorized ? 'independent-road-labels' : 'hand-authored-synthetic-scalars'], 'dataset.origin');
+  if (authorized) recordId(input.dataset.license, 'dataset.license');
   object(input.evaluation, ['laneReferenceY', 'laneTolerance', 'leadIoUThreshold'], 'evaluation');
   number(input.evaluation.laneReferenceY, 'evaluation.laneReferenceY', 0, 1);
   number(input.evaluation.laneTolerance, 'evaluation.laneTolerance', 0, 1);
@@ -79,19 +142,24 @@ export function validateRoadBundle(input) {
   list(input.predictions, 'predictions', 8_000, 0);
   const models = new Map(), clips = new Map(), frames = new Map(), groups = new Map();
   for (const model of input.models) {
-    object(model, ['id', 'task', 'version', 'origin', 'license', 'declaredSizeBytes'], 'model');
+    const modelFields = ['id', 'task', 'version', 'origin', 'license', 'declaredSizeBytes'];
+    if (authorized) modelFields.push('artifactSha256', 'clearance');
+    object(model, modelFields, 'model');
     id(model.id, 'model.id');
     if (models.has(model.id)) fail('Duplicate model ID: ' + model.id);
     choice(model.task, ['lane', 'lead-vehicle'], 'model.task');
     text(model.version, 'model.version');
     text(model.license, 'model.license');
-    if (model.origin !== 'synthetic-predictions') fail('model.origin must declare synthetic-predictions');
-    number(model.declaredSizeBytes, 'model.declaredSizeBytes', 0, 1_073_741_824, { integer: true });
+    choice(model.origin, [authorized ? 'device-export' : 'synthetic-predictions'], 'model.origin');
+    if (authorized) validateModelRights(model);
+    number(model.declaredSizeBytes, 'model.declaredSizeBytes', authorized ? 1 : 0, 1_073_741_824, { integer: true });
     models.set(model.id, model);
   }
   let frameCount = 0;
   for (const clip of input.clips) {
-    object(clip, ['id', 'sourceGroup', 'split', 'lighting', 'weather', 'durationMs', 'license', 'frames'], 'clip');
+    const clipFields = ['id', 'sourceGroup', 'split', 'lighting', 'weather', 'durationMs', 'license', 'frames'];
+    if (authorized) clipFields.push('consent');
+    object(clip, clipFields, 'clip');
     id(clip.id, 'clip.id');
     id(clip.sourceGroup, 'clip.sourceGroup');
     if (clips.has(clip.id)) fail('Duplicate clip ID: ' + clip.id);
@@ -99,7 +167,8 @@ export function validateRoadBundle(input) {
     choice(clip.split, ['train', 'test'], 'clip.split');
     choice(clip.lighting, LIGHTING, 'clip.lighting');
     choice(clip.weather, WEATHER, 'clip.weather');
-    text(clip.license, 'clip.license');
+    if (authorized) validateClipRights(clip);
+    else text(clip.license, 'clip.license');
     number(clip.durationMs, 'clip.durationMs', 0, 3_600_000, { exclusiveMinimum: true });
     if (groups.has(clip.sourceGroup) && groups.get(clip.sourceGroup) !== clip.split) fail('Source group leakage across train/test: ' + clip.sourceGroup);
     groups.set(clip.sourceGroup, clip.split);
@@ -120,9 +189,12 @@ export function validateRoadBundle(input) {
       frames.set(key, frame);
     }
   }
+  const rowFields = ['modelId', 'clipId', 'frameId', 'result'];
+  if (authorized) rowFields.push('artifactSha256', 'atMs', 'lighting', 'weather', 'measuredLatencyMs');
+  else rowFields.push('simulatedLatencyMs');
   const seenPredictions = new Set();
   for (const prediction of input.predictions) {
-    object(prediction, ['modelId', 'clipId', 'frameId', 'result', 'simulatedLatencyMs'], 'prediction');
+    object(prediction, rowFields, 'prediction');
     id(prediction.modelId, 'prediction.modelId');
     id(prediction.clipId, 'prediction.clipId');
     id(prediction.frameId, 'prediction.frameId');
@@ -134,8 +206,41 @@ export function validateRoadBundle(input) {
     if (seenPredictions.has(combined)) fail('Duplicate model/frame prediction');
     seenPredictions.add(combined);
     geometry(prediction.result, model.task, false, 'prediction.result');
-    if (prediction.simulatedLatencyMs !== null) number(prediction.simulatedLatencyMs, 'prediction.simulatedLatencyMs', 0, 60_000);
+    if (authorized) {
+      const clip = clips.get(prediction.clipId);
+      if (prediction.artifactSha256 !== model.artifactSha256 || prediction.atMs !== frames.get(key).atMs
+        || prediction.lighting !== clip.lighting || prediction.weather !== clip.weather) {
+        fail('Prediction does not match the model artifact, frame time or clip conditions');
+      }
+      number(prediction.measuredLatencyMs, 'prediction.measuredLatencyMs', 0, 60_000, { exclusiveMinimum: true });
+    } else if (prediction.simulatedLatencyMs !== null) number(prediction.simulatedLatencyMs, 'prediction.simulatedLatencyMs', 0, 60_000);
   }
+  return input;
+}
+
+// Detect stale edits even when each changed value still passes schema checks.
+// Sorting object keys permits JSON reformatting. Array order remains significant.
+// This checksum is reproducible by anyone with the data, not a signature.
+function importDigest(payload) {
+  return contentSha256(JSON.stringify(payload, (_, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  }));
+}
+
+export function prepareRoadImport(manifest, run, predictions) {
+  const { purpose, ...labels } = manifest;
+  if (purpose !== run.purpose) fail('Run purpose must match the frozen manifest');
+  const payload = validatePayload({ ...labels, kind: AUTHORIZED, run, predictions });
+  return { ...payload, importSha256: importDigest(payload) };
+}
+
+export function validateRoadBundle(input) {
+  if (input?.kind !== AUTHORIZED) return validatePayload(input);
+  const { importSha256, ...payload } = input;
+  validatePayload(payload);
+  digest(importSha256, 'importSha256');
+  if (importSha256 !== importDigest(payload)) fail('importSha256 mismatch. Reimport the original labels and device export.');
   return input;
 }
 
@@ -176,6 +281,7 @@ function scoreFrames(clips, model, predictions, evaluation) {
     missingPredictions: 0, unavailablePredictions: 0, unlabeledOutputs: 0,
     truePositives: 0, falsePositives: 0, falseNegatives: 0, trueNegatives: 0,
     falsePositivesOnNegativeFrames: 0, localizationErrors: 0 };
+  const latencyField = model.origin === 'device-export' ? 'measuredLatencyMs' : 'simulatedLatencyMs';
   const latencies = [];
   let missingLatency = 0;
   for (const clip of clips) for (const frame of clip.frames) {
@@ -183,8 +289,8 @@ function scoreFrames(clips, model, predictions, evaluation) {
     const truth = model.task === 'lane' ? frame.lane : frame.leadVehicle;
     const prediction = predictions.get(frameKey(clip.id, frame.id));
     if (prediction) {
-      if (prediction.simulatedLatencyMs === null) missingLatency += 1;
-      else latencies.push(prediction.simulatedLatencyMs);
+      if (prediction[latencyField] === null) missingLatency += 1;
+      else latencies.push(prediction[latencyField]);
     }
     const result = prediction?.result;
     const covered = result?.state === 'present' || result?.state === 'absent';
@@ -219,12 +325,19 @@ function scoreFrames(clips, model, predictions, evaluation) {
     precision: ratio(counts.truePositives, counts.truePositives + counts.falsePositives),
     f1: ratio(2 * counts.truePositives, 2 * counts.truePositives + counts.falsePositives + counts.falseNegatives),
     falsePositiveRateOnCoveredNegatives: ratio(counts.falsePositivesOnNegativeFrames, counts.coveredNegativeFrames),
-    simulatedLatencyMs: { samples: latencies.length, missing: missingLatency,
+    [latencyField]: { samples: latencies.length, missing: missingLatency,
       mean: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : null,
       median: percentile(latencies, 0.5), p95: percentile(latencies, 0.95) } };
 }
 
 function modelMetadata(model) {
+  if (model.origin === 'device-export') {
+    return { version: model.version, origin: model.origin, licenseDeclaration: model.license,
+      clearanceBasis: model.clearance.basis, commercialLicense: model.clearance.commercialLicense ?? null,
+      declaredSizeBytes: model.declaredSizeBytes, sizeEvidence: 'operator-declaration',
+      declaredArtifactSha256: model.artifactSha256, measuredModelSizeBytes: null, verifiedArtifactSha256: null,
+      metadataSha256: contentSha256(JSON.stringify(model)) };
+  }
   return { version: model.version, origin: model.origin, licenseDeclaration: model.license,
     declaredSizeBytes: model.declaredSizeBytes, sizeEvidence: 'fictional-fixture-declaration',
     measuredModelSizeBytes: null, verifiedArtifactSha256: null,
@@ -270,12 +383,19 @@ export function createRoadReport(input, { inputBytes, split = 'all', ranAt = new
   const config = { laneReferenceY: parsed.evaluation.laneReferenceY, laneTolerance: parsed.evaluation.laneTolerance,
     leadIoUThreshold: parsed.evaluation.leadIoUThreshold, normalizedBox: 'xywh',
     geometryRelativeRoundoffAllowance: ROUNDING, matchingContract: 'road-frame-geometry-v1' };
-  return { schemaVersion: 1, kind: 'synthetic-road-contract-report', notice: NOTICE,
-    evidence: { syntheticFixtureOnly: true, realModelsExecuted: false, realRoadAccuracyEstablished: false,
-      onDeviceLatencyMeasured: false, appIntegrationAuthorized: false },
+  const authorized = parsed.kind === AUTHORIZED;
+  const test = authorized && parsed.run.purpose === 'contract-test';
+  const reportKind = test ? 'road-import-contract-report' : 'authorized-road-clips-report';
+  return { schemaVersion: 1, kind: authorized ? reportKind : 'synthetic-road-contract-report',
+    notice: authorized ? (test ? TEST_NOTICE : DEVICE_NOTICE) : NOTICE,
+    evidence: { syntheticFixtureOnly: !authorized || test, realModelsExecuted: false, realRoadAccuracyEstablished: false,
+      onDeviceLatencyMeasured: false, appIntegrationAuthorized: false,
+      ...(authorized && { timingSource: test ? 'fictional-test-input' : 'supplied-device-export',
+        rightsIndependentlyVerified: false, clipsWithDeclarations: parsed.clips.length }) },
     dataset: { ...parsed.dataset }, evaluation: config,
-    provenance: { ...sourceSnapshot(['run-road-model-benchmark.mjs']), fixtureId: parsed.dataset.id,
-      fixtureVersion: parsed.dataset.version, inputSha256: contentSha256(bytes), inputBytes: Buffer.byteLength(bytes),
+    provenance: { ...sourceSnapshot(['run-road-model-benchmark.mjs']),
+      ...(authorized ? { run: parsed.run, importSha256: parsed.importSha256 } : { fixtureId: parsed.dataset.id, fixtureVersion: parsed.dataset.version }),
+      inputSha256: contentSha256(bytes), inputBytes: Buffer.byteLength(bytes),
       configSha256: contentSha256(JSON.stringify(config)), split, nodeVersion: process.version, ranAt },
     modelResults };
 }
@@ -299,7 +419,7 @@ function readInput(filename) {
 }
 
 // Publish only a complete report, without replacing any existing file or link.
-function writeNewReport(filename, contents) {
+export function writeNewReport(filename, contents) {
   const destination = path.resolve(filename);
   const temporary = mkdtempSync(path.join(path.dirname(destination), '.road-report-'));
   try {
@@ -307,6 +427,12 @@ function writeNewReport(filename, contents) {
     writeFileSync(staged, contents, { flag: 'wx', mode: 0o600 });
     linkSync(staged, destination);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
+}
+
+export function readRoadFile(filename) {
+  const bytes = readInput(filename);
+  try { return { bytes, input: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }; }
+  catch { fail('Input must contain valid UTF-8 JSON'); }
 }
 
 function main(argv) {
@@ -317,22 +443,19 @@ function main(argv) {
     args.set(key, value);
   }
   if (!args.has('--input')) fail('Usage: --input LOCAL_FILE [--split all|train|test] [--json NEW_FILE]');
-  const bytes = readInput(args.get('--input'));
-  let input;
-  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
-  catch { fail('Input must contain valid UTF-8 JSON'); }
+  const { bytes, input } = readRoadFile(args.get('--input'));
   const report = createRoadReport(input, { inputBytes: bytes, split: args.get('--split') ?? 'all' });
   const output = JSON.stringify(report, null, 2) + '\n';
   if (args.has('--json')) writeNewReport(args.get('--json'), output);
   console.log(output.trimEnd());
-  console.error(NOTICE);
+  console.error(report.notice);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try { main(process.argv.slice(2)); }
   catch (error) {
     const message = String(error.message).replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 512);
-    console.error('Road fixture evaluation failed: ' + message);
+    console.error('Road evaluation failed: ' + message);
     process.exitCode = 1;
   }
 }
