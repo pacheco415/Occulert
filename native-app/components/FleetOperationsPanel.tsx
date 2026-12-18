@@ -39,6 +39,7 @@ function Badge({ label, highlighted = false }: { label: string; highlighted?: bo
 }
 const time = (value: string) => new Date(value).toLocaleString();
 const availability = (checkin?: FleetCheckIn) => !checkin ? copy.offShift
+  : checkin.pickup ? copy.waitingPickup
   : checkin.availability === 'on_trip' ? copy.onTrip : checkin.availability === 'break' ? copy.onBreak : copy.available;
 const tripStatus = (trip: FleetOperationTrip) => ({ active: copy.onTrip, completed: copy.completed,
   checked_out: copy.checkedOutTrip, membership_changed: copy.membershipChangedTrip })[trip.status];
@@ -78,7 +79,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
     setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
   };
   const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
-  const saveForm = () => {
+  const saveForm = (needsPickup = false) => {
     if (!form || form.proof !== data || disabled) return;
     const fields = form.fields, checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
     try {
@@ -94,7 +95,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
           command = { ...base, action: 'start_trip', truck_id: form.truckId, origin: fields.origin.trim(), destination: fields.destination.trim(),
             odometer_start: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
         } else if (form.kind === 'arrival') {
-          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: optionalNumber(fields.odometer),
+            notes: fields.notes?.trim() || '', ...(needsPickup ? { needs_pickup: true } : {}) };
         } else {
           if (!form.truckId) throw Error('required');
           const quantity = optionalNumber(fields.quantity);
@@ -106,6 +108,37 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
       }
       setFormError(null); void work.perform(form.proof, () => ({ command }));
     } catch { setFormError(copy.validation); }
+  };
+
+  const arrival = data && form?.kind === 'arrival' && form.proof === data
+    ? data.active_trips.find(row => row.id === form.tripId && row.driver_id === data.viewer.driver_id) : null;
+  const waiting = (data?.checkins ?? []).filter(row => row.pickup).sort((a, b) =>
+    Date.parse(a.pickup!.requested_at) - Date.parse(b.pickup!.requested_at));
+  const pickupCard = (checkin: FleetCheckIn) => {
+    const pickup = checkin.pickup;
+    if (!data || !pickup) return null;
+    const target = { checkin_id: checkin.id, trip_id: pickup.trip_id };
+    const driverName = data.drivers.find(row => row.id === checkin.driver_id)?.name || copy.unknownDriver;
+    const close = (action: 'confirm_pickup' | 'cancel_pickup', label: string) =>
+      Alert.alert(label, copy.closePickupDetail, [
+        { text: copy.cancel, style: 'cancel' },
+        { text: label, onPress: () => send(data, { mode: 'driver', action, ...target }) },
+      ]);
+    return <View style={styles.card} key={pickup.trip_id}>
+      {mode === 'manager' && <Text style={styles.cardTitle}>{driverName}</Text>}
+      <Text style={styles.route}>{formatString(copy.pickupPlace, { destination: pickup.destination })}</Text>
+      <Text style={styles.small}>{formatString(copy.pickupTime, { time: time(pickup.requested_at) })}</Text>
+      <Text style={styles.detail}>{pickup.acknowledged_at
+        ? formatString(copy.pickupSeen, { time: time(pickup.acknowledged_at) }) : copy.pickupUnseen}</Text>
+      <Text style={styles.small}>{copy.pickupHint}</Text>
+      {mode === 'manager' ? !pickup.acknowledged_at &&
+        <Button label={copy.acknowledgePickup} primary disabled={disabled}
+          onPress={() => send(data, { mode: 'manager', action: 'acknowledge_pickup', ...target })} />
+        : <View style={styles.actions}>
+          <Button label={copy.confirmPickup} primary disabled={disabled} onPress={() => close('confirm_pickup', copy.confirmPickup)} />
+          <Button label={copy.cancelPickup} disabled={disabled} onPress={() => close('cancel_pickup', copy.cancelPickup)} />
+        </View>}
+    </View>;
   };
 
   const sharedLocation = (checkin: FleetCheckIn) => {
@@ -182,9 +215,12 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
       {tab === 'overview' && mode === 'manager' && <>
         <View style={styles.stats}><Stat label={copy.checkedIn} value={data.checkins.length} />
           <Stat label={copy.available} value={data.checkins.filter(row => row.availability === 'available').length} />
-          <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break').length} />
+          <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break' && !row.pickup).length} />
+          <Stat label={copy.waitingPickup} value={waiting.length} />
           <Stat label={copy.activeTrucks} value={data.active_trips.length} /></View>
         <Text style={styles.small}>{copy.statusNote}</Text>
+        {waiting.length > 0 && <Text accessibilityRole="header" style={styles.heading}>{copy.waitingPickup}</Text>}
+        {waiting.map(pickupCard)}
         {!data.active_trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
         {data.active_trips.map(tripCard)}
       </>}
@@ -196,13 +232,14 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
             <Text style={styles.small}>{copy.statusNote}</Text>
             {!checkin ? <Button label={copy.checkIn} primary disabled={disabled} onPress={() => send(data, { mode: 'driver', action: 'check_in', location_sharing: false })} /> : <>
               <View style={styles.actions}>
-                <Button label={copy.markAvailable} disabled={disabled || checkin.availability !== 'break'}
+                <Button label={copy.markAvailable} disabled={disabled || !!checkin.pickup || checkin.availability !== 'break'}
                   onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'available' })} />
                 <Button label={copy.takeBreak} disabled={disabled || checkin.availability !== 'available'}
                   onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'break' })} />
-                <Button label={copy.checkOut} disabled={privacyDisabled} onPress={() => Alert.alert(copy.checkOutTitle, copy.checkOutDetail,
+                <Button label={copy.checkOut} disabled={privacyDisabled} onPress={() => Alert.alert(copy.checkOutTitle, checkin.pickup ? copy.checkoutPickup : copy.checkOutDetail,
                   [{ text: copy.cancel, style: 'cancel' }, { text: copy.checkOut, onPress: () => send(data, { mode: 'driver', action: 'check_out', checkin_id: checkin.id }) }])} />
               </View>
+              {pickupCard(checkin)}
               <View style={styles.actions}>
                 {trip ? <Button label={copy.endTrip} primary disabled={disabled} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
                   : <Button label={copy.startTrip} primary disabled={disabled || checkin.availability !== 'available'} onPress={() => beginForm('trip')} />}
@@ -291,7 +328,11 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
           <Field label={copy.notes} value={form.fields.notes || ''} onChange={value => updateField('notes', value)} multiline maxLength={500} disabled={disabled} />
         </>}
         {formError && <Text accessibilityRole="alert" style={styles.notice}>{formError}</Text>}
-        <View style={styles.actions}><Button label={copy.save} primary disabled={disabled} onPress={saveForm} />
+        {arrival && <>
+          <Text style={styles.detail}>{formatString(copy.requestDetail, { destination: arrival.destination })}</Text>
+          <Button label={copy.requestPickup} disabled={disabled} onPress={() => saveForm(true)} />
+        </>}
+        <View style={styles.actions}><Button label={copy.save} primary disabled={disabled} onPress={() => saveForm()} />
           <Button label={copy.cancel} disabled={work.busy} onPress={() => { setForm(null); setFormError(null); }} /></View>
       </View>}
     </>}

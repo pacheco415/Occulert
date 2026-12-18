@@ -20,6 +20,7 @@ Availability is a driver's work status, never a computed safety clearance.
 | Workflow | Fleet manager | Driver |
 |---|---|---|
 | People | Read roster, check-in, availability and active trip | Read own check-in; set available or on break |
+| Pickup after delivery | Refresh to see requests, oldest first, and acknowledge each one | Request a pickup at arrival, refresh to see acknowledgment, confirm boarding or cancel |
 | Check-in | See checked-in totals and individual state | Check in; check out with confirmation |
 | Trucks | Register truck/unit number and optional description; read current and latest movement | Choose an available truck while available |
 | Movements | Read fleet's active and recent from/to records, driver, times and notes | Read the same fleet movement board; start and finish own trip |
@@ -46,6 +47,31 @@ fleet's profile through a former fleet's movement board.
 Finishing it records arrival time, optional ending odometer and arrival notes.
 An ending odometer cannot precede the starting reading. Odometer values retain
 the truck's displayed units; no conversion is implied.
+
+### Pickup after delivery
+
+For an ordinary arrival, **Save** finishes the trip and restores availability.
+While parked at the recorded destination, **Save and request pickup** finishes
+the same trip and opens a request in one transaction. The truck is released.
+The driver stays on break with a separate **Waiting for pickup** label and
+count. An open request blocks availability changes and new truck assignments.
+No phone location is needed. Coordinate the actual ride through normal fleet
+channels. There are no push notifications or automatic vehicle assignments.
+
+Only the driver and their fleet owner see the pickup details. They appear on
+the current check-in, independent of the 100 most recent trip records. The
+destination is the existing trip destination. Arrival notes are visible to
+other drivers as part of normal truck history, so keep private details out.
+Manager acknowledgment records the first acknowledgment time. The driver
+must refresh to see it. It does not guarantee that a ride is coming.
+
+The driver can confirm boarding or cancel, with or without acknowledgment.
+Both actions require confirmation, remove the open request and leave the
+driver on break until an explicit availability change. Checkout and membership
+changes clear the request. Its acknowledgment timestamp is then removed.
+The completed trip and usual action receipts remain. No reason, alert or
+health data is included. Pickup commands use the same request UUID rules as
+other operations and must match both the open check-in and the delivered trip.
 
 Checking out closes an open trip as **Arrival unconfirmed**. A membership
 change closes it with a different reason. Neither event invents an arrival.
@@ -137,6 +163,9 @@ sync, and does not claim to resolve a lost response across app termination.
 2. With project-owner approval, inspect the canonical migration ledger and
    apply missing prerequisites in order, then
    `20261211050208_fleet_operations.sql`. Do not replay an existing baseline.
+   Pickup support is included in that pending migration. If an environment
+   already applied a draft of it, stop and prepare a forward migration for
+   that environment instead of reapplying the file.
 3. Independently verify tables, indexes, constraints, service grants, RLS,
    function execution ACLs and the driver-membership cleanup trigger. Use
    synthetic accounts to verify cross-fleet denial and receipt replay.
@@ -169,6 +198,11 @@ renders the actual native `FleetOperationsPanel` through React Native Web,
 with a manager/driver switch and synthetic records. Tabs and forms use the
 real component; mocked work updates affect only memory and reset on reload.
 
+Select **Driver**, start a trip, then use **Arrived · End trip** and **Save
+and request pickup**. Switch to **Manager** and acknowledge the request.
+Return to **Driver** to confirm pickup or cancel. Both roles use the same
+fictional board until reload or **Reset sample data**.
+
 The preview says **sample data** throughout. Its bundle excludes the real
 cloud, authentication and location modules, blocks network requests, and
 replaces Maps/navigation with explanatory notices. This is a review tool,
@@ -185,6 +219,8 @@ unverified until exercised on that binary.
 | Owner and driver accounts | Owner sees work board and invitations; joined driver sees My shift. An unjoined or signed-out account gets clear guidance. |
 | Two accounts/fleets | Switch accounts with open forms, dialogs and delayed responses; former data stays cleared and no prepared write reaches the new fleet. |
 | Check-in and availability | Check in once; manager refresh sees the driver. Available/break changes appear accurately. Check-out removes the open shift. |
+| Pickup after arrival | At a parked drop-off request pickup. The truck becomes free. Only the owner and requesting driver see the request. Acknowledge, refresh, then confirm boarding. The driver stays on break. |
+| Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |
 | Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
 | Departure and arrival | Both roles see from/to, unit, driver and notes. Arrival records an end; check-out without arrival remains unconfirmed. |
 | Fuel and missing values | Record amount/cost/odometer/notes; verify manager visibility, driver self-scope and absence of peer fuel. Omitted values stay missing. |

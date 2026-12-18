@@ -29,7 +29,10 @@ function actionLabel(command: FleetOperationCommand): string {
     case 'set_location_sharing': return command.enabled ? copy.allowLocation : copy.stopLocation;
     case 'update_location': return copy.updateLocation;
     case 'start_trip': return copy.startTrip;
-    case 'end_trip': return copy.endTrip;
+    case 'end_trip': return command.needs_pickup ? copy.requestPickup : copy.endTrip;
+    case 'acknowledge_pickup': return copy.acknowledgePickup;
+    case 'confirm_pickup': return copy.confirmPickup;
+    case 'cancel_pickup': return copy.cancelPickup;
     case 'add_fuel': return copy.addFuel;
   }
 }
@@ -63,6 +66,8 @@ export function fleetOperationMessage(result: Exclude<FleetOperationsResult<unkn
   if (result.status === 'rejected') {
     switch (result.reason) {
       case 'checkin_changed': return copy.errors.shiftChanged;
+      case 'pickup_pending': return copy.pickupPending;
+      case 'pickup_changed': return copy.pickupChanged;
       case 'location_changed': return copy.errors.locationChanged;
       case 'fleet_changed': case 'membership_changed': case 'request_scope_changed': return copy.errors.fleetChanged;
       case 'not_checked_in': return copy.errors.notCheckedIn;

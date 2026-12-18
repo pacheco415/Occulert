@@ -415,6 +415,40 @@ test('operation snapshots redact opted-out or stale points and reject wrong-cont
   }
 });
 
+test('pickups are private shift details, independent of recent trip history', () => {
+  const pickup = { trip_id: operationIds.trip, destination: 'Warehouse', requested_at: operationTime, acknowledged_at: null };
+  const view = operationsSnapshot('driver');
+  view.active_trips = [];
+  Object.assign(view.checkins[0], { availability: 'break', pickup: { ...pickup, reason: 'private', latitude: 45 } });
+  assert.deepEqual(fleetOperationsFrom(view, 'driver').checkins[0].pickup, pickup);
+  for (const edit of [{ trip_id: null }, { destination: '  ' }, { requested_at: 'yesterday' },
+    { acknowledged_at: '2026-12-11T04:00:00Z' }, { requested_at: '2026-12-11T04:00:00Z' }]) {
+    view.checkins[0].pickup = { ...pickup, ...edit };
+    assert.throws(() => fleetOperationsFrom(view, 'driver'));
+  }
+  view.checkins[0].pickup = pickup;
+  view.checkins[0].availability = 'available';
+  assert.throws(() => fleetOperationsFrom(view, 'driver'));
+});
+
+test('pickup commands bind manager or driver, check-in, and the delivered trip through the receipt', async () => {
+  const trip_id = operationIds.trip;
+  for (const command of [operationCommand('end_trip', { trip_id, needs_pickup: true }),
+    operationCommand('acknowledge_pickup', { mode: 'manager', trip_id }),
+    operationCommand('confirm_pickup', { trip_id }), operationCommand('cancel_pickup', { trip_id })]) {
+    const f = fixture();
+    f.respond = () => operationSuccess(command, { entity_id: trip_id });
+    assert.equal((await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())).status, 'ready');
+    assert.deepEqual(JSON.parse(operationCalls(f)[0].init.body), command);
+    assert.throws(() => fleetOperationCommandFrom({ ...command, mode: command.mode === 'manager' ? 'driver' : 'manager' }));
+    assert.throws(() => fleetOperationCommandFrom({ ...command, latitude: 37 }));
+    assert.throws(() => fleetOperationCommandFrom({ ...command, checkin_id: undefined }));
+    assert.throws(() => fleetOperationReceiptFrom({ request_id: command.request_id, action: command.action,
+      entity_id: operationIds.other, replayed: true }, command));
+  }
+  assert.throws(() => fleetOperationCommandFrom(operationCommand('end_trip', { trip_id, needs_pickup: 'yes' })));
+});
+
 test('every operation sends one exact action with a stable request UUID and scope preconditions', async () => {
   const commands = [
     operationCommand('register_truck', { unit_number: 'Unit 2', description: 'Box truck' }),
@@ -473,6 +507,8 @@ test('operations report disabled, account and business errors without retrying a
     [409, 'fleet_changed', { status: 'rejected', reason: 'fleet_changed' }],
     [409, 'checkin_changed', { status: 'rejected', reason: 'checkin_changed' }],
     [409, 'location_changed', { status: 'rejected', reason: 'location_changed' }],
+    [409, 'pickup_changed', { status: 'rejected', reason: 'pickup_changed' }],
+    [409, 'pickup_pending', { status: 'rejected', reason: 'pickup_pending' }],
     [409, 'request_conflict', { status: 'rejected', reason: 'request_conflict' }],
     [403, 'location_sharing_off', { status: 'rejected', reason: 'location_sharing_off' }],
     [409, 'stale_location', { status: 'rejected', reason: 'stale_location' }],

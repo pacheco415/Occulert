@@ -680,3 +680,84 @@ test('disabled operations, outages and a mismatched displayed fleet remain disti
   assert.ok(f.text().includes(copy.errors.fleetChanged)); assert.ok(!f.text().includes('Unexpected fleet'));
   assert.ok(!f.has(copy.trucks));
 });
+
+const waitingShift = (acknowledged_at = null) => shift({ availability: 'break',
+  pickup: { trip_id: TRIP, destination: 'South branch', requested_at: stamp(5), acknowledged_at } });
+
+test('driver can request pickup at arrival without GPS, then explicitly close it and remain on break', async t => {
+  const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'end_trip') {
+      data.active_trips = [];
+      data.checkins = [waitingShift()];
+    } else if (command.action === 'confirm_pickup') data.checkins = [shift({ availability: 'break', pickup: null })];
+    return receipt(command);
+  } }); t.after(f.close);
+  assert.ok(!f.has(copy.requestPickup));
+  await f.press(copy.endTrip);
+  await f.input(copy.odometerEnd, '15001');
+  await f.press(copy.requestPickup);
+  assert.equal(f.writes.length, 1);
+  const delivery = f.writes[0].command;
+  assert.deepEqual(delivery, { mode: 'driver', action: 'end_trip', checkin_id: SHIFT, trip_id: TRIP,
+    odometer_end: 15001, notes: '', needs_pickup: true, expected_fleet_id: FLEET, request_id: delivery.request_id });
+  assert.ok(f.text().includes(copy.waitingPickup)); assert.ok(f.text().includes(copy.pickupUnseen));
+  assert.ok(!f.has(copy.acknowledgePickup));
+  assert.equal(f.props(copy.markAvailable).disabled, true);
+  assert.equal(f.props(copy.startTrip).disabled, true);
+  data.checkins = [waitingShift(stamp(2))];
+  await f.press(copy.refresh);
+  assert.ok(!f.text().includes(copy.pickupUnseen)); assert.ok(f.text().includes(copy.pickupHint));
+  assert.ok(f.has(copy.confirmPickup)); assert.equal(f.props(copy.markAvailable).disabled, true);
+  await f.press(copy.confirmPickup); assert.equal(f.writes.length, 1);
+  await f.confirm(copy.confirmPickup);
+  assert.equal(f.writes[1].command.action, 'confirm_pickup');
+  assert.equal(f.writes[1].command.trip_id, TRIP);
+  assert.ok(f.text().includes(copy.onBreak));
+  assert.equal(f.props(copy.markAvailable).disabled, false);
+  assert.equal(f.props(copy.startTrip).disabled, true);
+  assert.deepEqual(f.locationCalls, []);
+});
+
+test('manager acknowledgment is never boarding and does not hide the waiting driver', async t => {
+  const data = snapshot('manager', { checkins: [waitingShift()], active_trips: [], recent_trips: [] });
+  const f = await mount({ read: async () => ready(data), write: async command => {
+    data.checkins = [waitingShift(stamp(1))]; return receipt(command);
+  } }); t.after(f.close);
+  assert.equal(f.stat(copy.waitingPickup), '1'); assert.equal(f.stat(copy.onBreak), '0');
+  assert.equal(f.stat(copy.available), '0');
+  assert.ok(f.text().includes('Avery Example'));
+  assert.ok(f.text().includes(formatString(copy.pickupPlace, { destination: 'South branch' })));
+  assert.ok(!f.has(copy.confirmPickup)); assert.ok(!f.has(copy.cancelPickup));
+  await f.press(copy.acknowledgePickup);
+  assert.deepEqual(f.writes[0].command, { action: 'acknowledge_pickup', mode: 'manager',
+    expected_fleet_id: FLEET, checkin_id: SHIFT, trip_id: TRIP, request_id: f.writes[0].command.request_id });
+  assert.ok(!f.has(copy.acknowledgePickup));
+  assert.equal(f.stat(copy.waitingPickup), '1');
+  await f.press(copy.people); assert.ok(f.text().includes(copy.waitingPickup));
+  await f.press(copy.activity); assert.ok(!f.text().includes(copy.waitingPickup));
+});
+
+test('pickup cancellation targets the displayed request, guards stale prompts and retains privacy exits', async t => {
+  const data = snapshot('driver', { checkins: [waitingShift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.checkOut); assert.equal(f.alerts.at(-1)[1], copy.checkoutPickup);
+  await f.press(copy.cancelPickup); assert.equal(f.writes.length, 0);
+  await f.press(copy.refresh); await f.confirm(copy.cancelPickup);
+  assert.equal(f.writes.length, 0, 'stale dialog cannot close a newer request');
+  await f.press(copy.cancelPickup); await f.confirm(copy.cancelPickup);
+  assert.equal(f.writes.length, 1); assert.equal(f.writes[0].command.action, 'cancel_pickup');
+  assert.equal(f.writes[0].command.trip_id, TRIP);
+});
+
+test('uncertain arrival with pickup can only retry the same request after a fresh read', async t => {
+  const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.endTrip); await f.press(copy.requestPickup);
+  assert.ok(!f.has(retryLabel(copy.requestPickup)));
+  await f.press(copy.refresh);
+  assert.equal(f.writes.length, 1); assert.equal(f.props(copy.checkOut).disabled, false);
+  await f.press(retryLabel(copy.requestPickup));
+  assert.deepEqual(f.writes[1], f.writes[0]);
+});

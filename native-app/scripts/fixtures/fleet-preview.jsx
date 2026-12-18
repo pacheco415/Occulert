@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FleetOperationsPanel } from '../../components/FleetOperationsPanel';
+import { resetBoard } from './fleet-preview-mocks';
 
 function Preview() {
   const [mode, setMode] = useState('manager');
@@ -18,7 +19,7 @@ function Preview() {
       <nav className="preview-controls" aria-label="Preview role">
         <button aria-pressed={mode === 'manager'} onClick={() => { setMode('manager'); setNotice(''); }}>Manager</button>
         <button aria-pressed={mode === 'driver'} onClick={() => { setMode('driver'); setNotice(''); }}>Driver</button>
-        <button onClick={() => { setRevision(value => value + 1); setNotice('Sample data reset.'); }}>Reset sample data</button>
+        <button onClick={() => { resetBoard(); setRevision(value => value + 1); setNotice('Sample data reset.'); }}>Reset sample data</button>
       </nav>
       {notice && <div className="preview-notice" role="status">{notice}</div>}
     </div></header>

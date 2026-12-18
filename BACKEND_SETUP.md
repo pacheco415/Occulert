@@ -167,6 +167,14 @@ a driver sees their current joined fleet. An account can have different fleets
 in those two contexts. `expected_fleet_id`, `checkin_id` and location consent
 revision fields are stale-view preconditions, never identity claims.
 
+The pending fleet operations migration includes pickup requests. Set
+`needs_pickup: true` on a driver's `end_trip` to retain a waiting status on
+their open check-in. The owner can `acknowledge_pickup`. Only the requesting
+driver can `confirm_pickup` or `cancel_pickup`. Each requires both the displayed
+`checkin_id` and `trip_id` in addition to the usual fleet and request IDs.
+Acknowledgment alone does not release the driver. Use the normal fleet channel
+to coordinate a ride. No pickup fields appear in shared movement history.
+
 GET returns at most 200 trucks, roster members, check-ins and active trips,
 plus the latest 100 completed/closed trips and 100 fuel entries. Oversized
 current fleet data fails explicitly. Drivers can see the fleet's truck

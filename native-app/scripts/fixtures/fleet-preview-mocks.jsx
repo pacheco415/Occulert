@@ -6,13 +6,12 @@ const timestamp = minutesAgo => new Date(Date.now() - minutesAgo * 60_000).toISO
 const driverId = id(11);
 const notice = text => window.dispatchEvent(new CustomEvent('fleet-preview-notice', { detail: text }));
 
-function sampleData(mode) {
+function sampleData() {
   const trip = { id: id(40), truck_id: id(21), driver_id: id(12), driver_name: 'Jordan Lee',
     origin: 'North depot', destination: 'Riverside warehouse', started_at: timestamp(35), ended_at: null,
     status: 'active', odometer_start: 43820, odometer_end: null, start_notes: 'Pallets secured. Dock 4 delivery.', end_notes: '' };
   const data = {
     version: 1, as_of: timestamp(0), fleet: { id: id(1), company_name: 'Demo fleet' },
-    viewer: { role: mode, driver_id: mode === 'driver' ? driverId : null },
     trucks: [
       { id: id(21), unit_number: 'Truck 101', description: 'Box truck · lift gate', active: true, created_at: timestamp(15000) },
       { id: id(22), unit_number: 'Truck 102', description: 'Day cab · local deliveries', active: true, created_at: timestamp(15000) },
@@ -44,6 +43,16 @@ function sampleData(mode) {
     ],
     limits: { recent_trips: 100, fuel_entries: 100 },
   };
+  return data;
+}
+
+// Keep one fictional shift when switching roles. The driver still receives
+// only their own check-in, roster and fuel data.
+let board = sampleData();
+export function resetBoard() { board = sampleData(); }
+function forViewer(mode) {
+  const data = structuredClone(board);
+  data.viewer = { role: mode, driver_id: mode === 'driver' ? driverId : null };
   if (mode === 'driver') {
     data.drivers = data.drivers.filter(row => row.id === driverId);
     data.checkins = data.checkins.filter(row => row.driver_id === driverId);
@@ -75,9 +84,16 @@ function simulate(data, command) {
     next.active_trips = next.active_trips.filter(row => !ending.includes(row));
     next.recent_trips.unshift(...ending.map(row => ({ ...row, ended_at: next.as_of,
       status: command.action === 'check_out' ? 'checked_out' : 'completed', odometer_end: command.odometer_end ?? null, end_notes: command.notes || '' })));
-    if (shift) shift.availability = 'available';
+    if (shift && ending.length) {
+      shift.availability = command.needs_pickup ? 'break' : 'available';
+      shift.pickup = command.needs_pickup ? { trip_id: ending[0].id, destination: ending[0].destination,
+        requested_at: next.as_of, acknowledged_at: null } : null;
+    }
     if (command.action === 'check_out') next.checkins = next.checkins.filter(row => row.driver_id !== driverId);
   }
+  const waiting = next.checkins.find(row => row.id === command.checkin_id && row.pickup?.trip_id === command.trip_id);
+  if (waiting?.pickup && command.action === 'acknowledge_pickup') waiting.pickup.acknowledged_at ??= next.as_of;
+  if (waiting && ['confirm_pickup', 'cancel_pickup'].includes(command.action)) waiting.pickup = null;
   if (command.action === 'add_fuel') next.fuel_entries.unshift({ id: newId(), driver_id: driverId, recorded_at: next.as_of,
     truck_id: command.truck_id, trip_id: command.trip_id ?? null, quantity: command.quantity ?? null, unit: command.unit || 'gallons',
     total_cost: command.total_cost ?? null, currency: 'USD', odometer: command.odometer ?? null, notes: command.notes || '' });
@@ -85,7 +101,7 @@ function simulate(data, command) {
 }
 
 export function useFleetOperations(mode) {
-  const [snapshot, setSnapshot] = useState(() => sampleData(mode));
+  const [snapshot, setSnapshot] = useState(() => forViewer(mode));
   const [message, setMessage] = useState(null);
   const current = useRef(snapshot); current.current = snapshot;
   return {
@@ -99,7 +115,8 @@ export function useFleetOperations(mode) {
       const prepared = await prepare(() => proof === current.current);
       if (proof !== current.current || !prepared) return false;
       if (prepared.notice) { setMessage(prepared.notice); return false; }
-      setSnapshot(data => simulate(data, prepared.command));
+      board = simulate(board, prepared.command);
+      setSnapshot(forViewer(mode));
       setMessage('Preview updated · no records saved.'); return true;
     },
   };

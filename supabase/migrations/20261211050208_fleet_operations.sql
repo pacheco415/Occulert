@@ -54,6 +54,12 @@ create table public.fleet_operation_trips (
   odometer_end numeric check (odometer_end between 0 and 10000000),
   start_notes text not null default '' check (char_length(start_notes) <= 500),
   end_notes text not null default '' check (char_length(end_notes) <= 500),
+  -- A pickup starts at delivery. Only the driver's open shift and its
+  -- manager can see it, never the fleet-wide trip history.
+  pickup_pending boolean not null default false,
+  pickup_acknowledged_at timestamptz,
+  check (not pickup_pending or status = 'completed'),
+  check (pickup_acknowledged_at is null or (pickup_pending and pickup_acknowledged_at >= ended_at)),
   check ((status = 'active') = (ended_at is null)),
   check (ended_at is null or ended_at >= started_at),
   check (odometer_start is null or odometer_end is null or odometer_end >= odometer_start)
@@ -62,6 +68,8 @@ create unique index fleet_operation_trips_one_driver
   on public.fleet_operation_trips(driver_id) where ended_at is null;
 create unique index fleet_operation_trips_one_truck
   on public.fleet_operation_trips(truck_id) where ended_at is null;
+create unique index fleet_operation_trips_one_pickup
+  on public.fleet_operation_trips(checkin_id) where pickup_pending;
 create index fleet_operation_trips_fleet_recent
   on public.fleet_operation_trips(fleet_id, started_at desc);
 
@@ -185,6 +193,7 @@ declare
   v_shift public.fleet_operation_checkins%rowtype; v_trip public.fleet_operation_trips%rowtype;
   v_truck public.fleet_operation_trucks%rowtype; v_fields text[]; v_key text;
   v_text text; v_odometer numeric; v_observed timestamptz; v_enabled boolean; v_trip_id uuid;
+  v_needs_pickup boolean; v_pickup_checkin uuid;
 begin
   if p_request_id is null or jsonb_typeof(p_data) is distinct from 'object' then
     raise exception using errcode='P0001', message='invalid_request';
@@ -197,7 +206,10 @@ begin
     when 'set_location_sharing' then array['checkin_id','location_revision','enabled']
     when 'update_location' then array['checkin_id','location_revision','latitude','longitude','accuracy_m','observed_at']
     when 'start_trip' then array['checkin_id','truck_id','origin','destination','odometer_start','notes']
-    when 'end_trip' then array['checkin_id','trip_id','odometer_end','notes']
+    when 'end_trip' then array['checkin_id','trip_id','odometer_end','notes','needs_pickup']
+    when 'acknowledge_pickup' then array['checkin_id','trip_id']
+    when 'confirm_pickup' then array['checkin_id','trip_id']
+    when 'cancel_pickup' then array['checkin_id','trip_id']
     when 'add_fuel' then array['checkin_id','truck_id','trip_id','quantity','unit','total_cost','odometer','notes']
     else null end;
   if v_fields is null then raise exception using errcode='P0001', message='invalid_request'; end if;
@@ -205,8 +217,10 @@ begin
   for v_key in select jsonb_object_keys(p_data) loop
     if not (v_key = any(v_fields)) then raise exception using errcode='P0001', message='invalid_request'; end if;
   end loop;
-  if p_action = 'register_truck' and p_mode <> 'manager' then raise exception using errcode='P0001', message='manager_required'; end if;
-  if p_action <> 'register_truck' and p_mode <> 'driver' then raise exception using errcode='P0001', message='driver_required'; end if;
+  if p_action in ('register_truck','acknowledge_pickup') then
+    if p_mode <> 'manager' then raise exception using errcode='P0001', message='manager_required'; end if;
+  elsif p_mode <> 'driver' then raise exception using errcode='P0001', message='driver_required';
+  end if;
   v_scope := public.fleet_operations_scope(p_actor_id,p_mode);
   v_fleet := (v_scope->>'fleet_id')::uuid; v_driver := (v_scope->>'driver_id')::uuid;
   -- This ID is a displayed-context precondition, never an authority selector.
@@ -238,6 +252,23 @@ begin
     if (select count(*) from public.fleet_operation_trucks where fleet_id=v_fleet) >= 200 then raise exception using errcode='P0001', message='truck_limit'; end if;
     insert into public.fleet_operation_trucks(fleet_id,unit_number,description)
       values(v_fleet,v_text,public.fleet_operations_text(p_data,'description',160)) returning id into v_entity;
+  elsif p_action in ('acknowledge_pickup','confirm_pickup','cancel_pickup') then
+    -- The exact trip prevents a delayed command from resolving a later
+    -- request on the same shift. Acknowledgment never confirms boarding.
+    v_trip_id := public.fleet_operations_uuid(p_data,'trip_id');
+    v_pickup_checkin := public.fleet_operations_uuid(p_data,'checkin_id');
+    update public.fleet_operation_trips t set
+      pickup_pending=(p_action='acknowledge_pickup'),
+      pickup_acknowledged_at=case when p_action='acknowledge_pickup'
+        then coalesce(t.pickup_acknowledged_at,v_now) else null end
+      from public.fleet_operation_checkins c
+      where t.id=v_trip_id and t.fleet_id=v_fleet and t.status='completed' and t.pickup_pending
+        and c.id=t.checkin_id and c.fleet_id=v_fleet and c.driver_id=t.driver_id
+        and c.id=v_pickup_checkin and c.checked_out_at is null
+        and c.availability='break' and (p_mode='manager' or c.driver_id=v_driver)
+      returning t.id into v_entity;
+    if not found then raise exception using errcode='P0001', message='pickup_changed'; end if;
+    -- Closing the request leaves the driver on break until an explicit update.
   else
     select * into v_shift from public.fleet_operation_checkins where driver_id=v_driver and fleet_id=v_fleet and checked_out_at is null for update;
     if p_action='check_in' then
@@ -256,12 +287,15 @@ begin
       v_entity := v_shift.id;
       if p_action='check_out' then
         update public.fleet_operation_trips set ended_at=v_now,status='checked_out' where checkin_id=v_shift.id and ended_at is null;
+        update public.fleet_operation_trips set pickup_pending=false,pickup_acknowledged_at=null
+          where checkin_id=v_shift.id and pickup_pending;
         update public.fleet_operation_checkins set checked_out_at=v_now,availability='available',location_sharing=false,location_revision=location_revision+1,
           latitude=null,longitude=null,accuracy_m=null,location_observed_at=null where id=v_shift.id;
       elsif p_action='set_availability' then
         v_text := public.fleet_operations_text(p_data,'availability',20,true);
         if v_text not in ('available','break') then raise exception using errcode='P0001', message='invalid_request'; end if;
         if exists(select 1 from public.fleet_operation_trips where checkin_id=v_shift.id and ended_at is null) then raise exception using errcode='P0001', message='trip_active'; end if;
+        if exists(select 1 from public.fleet_operation_trips where checkin_id=v_shift.id and pickup_pending) then raise exception using errcode='P0001', message='pickup_pending'; end if;
         update public.fleet_operation_checkins set availability=v_text where id=v_shift.id;
       elsif p_action='set_location_sharing' then
         if jsonb_typeof(p_data->'enabled') is distinct from 'boolean' then raise exception using errcode='P0001', message='invalid_request'; end if;
@@ -294,6 +328,10 @@ begin
             public.fleet_operations_text(p_data,'notes',500)) returning id into v_entity;
         update public.fleet_operation_checkins set availability='on_trip' where id=v_shift.id;
       elsif p_action='end_trip' then
+        if p_data ? 'needs_pickup' and jsonb_typeof(p_data->'needs_pickup') is distinct from 'boolean' then
+          raise exception using errcode='P0001', message='invalid_request';
+        end if;
+        v_needs_pickup := coalesce((p_data->>'needs_pickup')::boolean,false);
         select * into v_trip from public.fleet_operation_trips where id=public.fleet_operations_uuid(p_data,'trip_id')
           and fleet_id=v_fleet and driver_id=v_driver and checkin_id=v_shift.id for update;
         if not found then raise exception using errcode='P0001', message='trip_not_found'; end if;
@@ -301,8 +339,9 @@ begin
         v_odometer := public.fleet_operations_number(p_data,'odometer_end',0,10000000);
         if v_odometer is not null and v_trip.odometer_start is not null and v_odometer<v_trip.odometer_start then raise exception using errcode='P0001', message='odometer_reversed'; end if;
         update public.fleet_operation_trips set ended_at=v_now,status='completed',odometer_end=v_odometer,
-          end_notes=public.fleet_operations_text(p_data,'notes',500) where id=v_trip.id;
-        update public.fleet_operation_checkins set availability='available' where id=v_shift.id;
+          end_notes=public.fleet_operations_text(p_data,'notes',500),pickup_pending=v_needs_pickup where id=v_trip.id;
+        update public.fleet_operation_checkins set availability=case when v_needs_pickup then 'break' else 'available' end
+          where id=v_shift.id;
         v_entity := v_trip.id;
       elsif p_action='add_fuel' then
         select * into v_truck from public.fleet_operation_trucks where id=public.fleet_operations_uuid(p_data,'truck_id') and fleet_id=v_fleet and active;
@@ -338,6 +377,8 @@ declare v_now timestamptz := clock_timestamp();
 begin
   if old.fleet_id is distinct from new.fleet_id or old.user_id is distinct from new.user_id or old.active is distinct from new.active then
     update public.fleet_operation_trips set ended_at=v_now,status='membership_changed' where driver_id=new.id and ended_at is null;
+    update public.fleet_operation_trips set pickup_pending=false,pickup_acknowledged_at=null
+      where driver_id=new.id and pickup_pending;
     update public.fleet_operation_checkins set checked_out_at=v_now,availability='available',location_sharing=false,location_revision=location_revision+1,
       latitude=null,longitude=null,accuracy_m=null,location_observed_at=null where driver_id=new.id and checked_out_at is null;
   end if;
@@ -365,10 +406,14 @@ begin
     into v_drivers from public.drivers d where d.fleet_id=v_fleet and (p_mode='manager' or d.id=v_driver);
   select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'driver_id',c.driver_id,'checked_in_at',c.checked_in_at,
     'availability',c.availability,'location_sharing',c.location_sharing,'location_revision',c.location_revision,
+    'pickup',case when p.id is not null then jsonb_build_object('trip_id',p.id,'destination',p.destination,
+      'requested_at',p.ended_at,'acknowledged_at',p.pickup_acknowledged_at) else null end,
     'location',case when c.location_sharing and c.latitude is not null and c.location_observed_at>=v_now-interval '15 minutes'
       and c.location_observed_at<=v_now+interval '60 seconds' then jsonb_build_object('latitude',c.latitude,'longitude',c.longitude,'accuracy_m',c.accuracy_m,'observed_at',c.location_observed_at) else null end)
     order by c.checked_in_at desc),'[]'::jsonb) into v_checkins
     from public.fleet_operation_checkins c join public.drivers d on d.id=c.driver_id and d.fleet_id=c.fleet_id and d.active
+    left join public.fleet_operation_trips p on p.checkin_id=c.id and p.fleet_id=c.fleet_id
+      and p.driver_id=c.driver_id and p.status='completed' and p.pickup_pending
     where c.fleet_id=v_fleet and c.checked_out_at is null and (p_mode='manager' or c.driver_id=v_driver);
   select coalesce(jsonb_agg(x.item order by x.started_at desc,x.id),'[]'::jsonb) into v_active from (
     select t.id,t.started_at,jsonb_build_object('id',t.id,'truck_id',t.truck_id,'driver_id',t.driver_id,'driver_name',t.driver_name,

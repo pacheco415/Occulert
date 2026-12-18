@@ -7,7 +7,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const require = createRequire(import.meta.url);
-const { parseOperation, projectSnapshot } = require('../api/_lib/fleet-operations');
+const { parseOperation, projectSnapshot, projectMutation } = require('../api/_lib/fleet-operations');
 const OWNER = '11111111-1111-4111-8111-111111111111', OTHER_OWNER = '22222222-2222-4222-8222-222222222222';
 const USER = '33333333-3333-4333-8333-333333333333', PEER = '44444444-4444-4444-8444-444444444444', INACTIVE = '55555555-5555-4555-8555-555555555555';
 const FLEET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OTHER_FLEET = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -159,6 +159,7 @@ test('truck claims are atomic, trip endpoints are owner-scoped, and checkout rel
   await assert.rejects(f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: trip, odometer_end: 11999 }), /odometer_reversed/);
   await f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: trip, odometer_end: 12040, notes: 'Parked at destination' });
   assert.equal((await f.read(actor, 'driver')).checkins[0].availability, 'available');
+  assert.equal((await f.read(actor, 'driver')).checkins[0].pickup, null);
   assert.equal((await f.read()).recent_trips[0].status, 'completed');
   await f.run(actor, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 0, enabled: true });
   await f.run(actor, 'driver', 'update_location', { checkin_id: shift, location_revision: 1, latitude: 0, longitude: 0, accuracy_m: 0, observed_at: new Date().toISOString() });
@@ -171,6 +172,163 @@ test('truck claims are atomic, trip endpoints are owner-scoped, and checkout rel
   assert.deepEqual((await f.db.query('select latitude,location_sharing from fleet_operation_checkins where id=$1', [shift])).rows[0], { latitude: null, location_sharing: false });
   await assert.rejects(f.run(actor, 'driver', 'end_trip', { checkin_id: shift, trip_id: next.entity_id }), /not_checked_in/);
   assert.equal((await f.read()).recent_trips.find(r => r.id === next.entity_id).status, 'checked_out');
+});
+
+async function pickupFixture(t) {
+  const f = await fixture(); t.after(() => f.db.close());
+  const truck_id = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Pickup-1' })).entity_id;
+  const driver = (action, data, id) => f.run(USER, 'driver', action, data, id);
+  const acknowledge = (data, id) => f.run(OWNER, 'manager', 'acknowledge_pickup', data, id);
+  const checkIn = async () => (await driver('check_in', { location_sharing: false })).entity_id;
+  const start = async checkin_id => ({
+    checkin_id,
+    trip_id: (await driver('start_trip', { checkin_id, truck_id, origin: 'Depot', destination: 'Branch', odometer_start: 120 })).entity_id,
+  });
+  const mine = async () => (await f.read(USER, 'driver')).checkins[0];
+  return { ...f, driver, acknowledge, checkIn, start, mine };
+}
+
+test('delivery with pickup is atomic and only the requesting driver and fleet owner see the request', async t => {
+  const f = await pickupFixture(t);
+  const checkin_id = await f.checkIn(), trip = await f.start(checkin_id);
+  const peer = (await f.run(PEER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const end = { ...trip, needs_pickup: true }, request = randomUUID();
+  for (const needs_pickup of [null, 1, 'true']) {
+    await assert.rejects(f.driver('end_trip', { ...trip, needs_pickup }), /invalid_request/);
+  }
+  await assert.rejects(f.driver('end_trip', { ...end, odometer_end: 119 }, request), /odometer_reversed/);
+  assert.equal((await f.mine()).availability, 'on_trip');
+  assert.equal((await f.mine()).pickup, null);
+  assert.equal((await f.driver('end_trip', end, request)).entity_id, trip.trip_id);
+  await assert.rejects(f.driver('end_trip', { ...trip, needs_pickup: false }, request), /request_conflict/);
+  const manager = await f.read(), own = await f.mine();
+  assert.equal(manager.active_trips.length, 0);
+  assert.equal(manager.recent_trips[0].status, 'completed');
+  assert.equal(own.availability, 'break');
+  assert.deepEqual(own.pickup, { trip_id: trip.trip_id, destination: 'Branch',
+    requested_at: manager.recent_trips[0].ended_at, acknowledged_at: null });
+  assert.deepEqual(manager.checkins.find(row => row.id === checkin_id).pickup, own.pickup);
+  const other = await f.read(PEER, 'driver');
+  assert.deepEqual(other.checkins.map(row => row.pickup), [null]);
+  assert.equal(other.recent_trips[0].id, trip.trip_id);
+  assert.doesNotMatch(JSON.stringify(other.recent_trips), /pickup|acknowledged_at|requested_at/);
+  assert.deepEqual((await f.read(OTHER_OWNER, 'manager')).checkins, []);
+  await assert.rejects(f.driver('set_availability', { checkin_id, availability: 'available' }), /pickup_pending/);
+  await assert.rejects(f.start(checkin_id), /driver_unavailable/);
+  await assert.rejects(f.driver('acknowledge_pickup', trip), /manager_required/);
+  await assert.rejects(f.run(OTHER_OWNER, 'manager', 'acknowledge_pickup', trip), /pickup_changed/);
+  await assert.rejects(f.acknowledge({ ...trip, checkin_id: peer }), /pickup_changed/);
+  await assert.rejects(f.acknowledge({ ...trip, acknowledged_at: own.pickup.requested_at }), /invalid_request/);
+  for (const action of ['confirm_pickup', 'cancel_pickup']) {
+    await assert.rejects(f.run(OWNER, 'manager', action, trip), /driver_required/);
+    await assert.rejects(f.run(PEER, 'driver', action, trip), /pickup_changed/);
+    await assert.rejects(f.run(PEER, 'driver', action, { ...trip, checkin_id: peer }), /pickup_changed/);
+  }
+  assert.deepEqual(await f.mine(), own);
+  const ack = randomUUID();
+  assert.equal((await f.acknowledge(trip, ack)).entity_id, trip.trip_id);
+  const seen = await f.mine();
+  assert.ok(Date.parse(seen.pickup.acknowledged_at) >= Date.parse(own.pickup.requested_at));
+  assert.deepEqual(seen, { ...own, pickup: { ...own.pickup, acknowledged_at: seen.pickup.acknowledged_at } });
+  assert.equal((await f.acknowledge(trip, ack)).replayed, true);
+  await f.acknowledge(trip);
+  assert.deepEqual(await f.mine(), seen);
+  const confirm = randomUUID();
+  assert.equal((await f.driver('confirm_pickup', trip, confirm)).entity_id, trip.trip_id);
+  assert.deepEqual(await f.mine(), { ...own, pickup: null });
+  await assert.rejects(f.start(checkin_id), /driver_unavailable/);
+  await f.driver('set_availability', { checkin_id, availability: 'available' });
+  const next = await f.start(checkin_id);
+  await f.driver('end_trip', { ...next, needs_pickup: true });
+  const pending = await f.mine();
+  // A lost response for an earlier delivery must never replace or close a later request.
+  assert.equal((await f.driver('end_trip', end, request)).replayed, true);
+  assert.equal((await f.acknowledge(trip, ack)).replayed, true);
+  assert.equal((await f.driver('confirm_pickup', trip, confirm)).replayed, true);
+  await assert.rejects(f.acknowledge(trip), /pickup_changed/);
+  await assert.rejects(f.driver('cancel_pickup', trip), /pickup_changed/);
+  await assert.rejects(f.driver('confirm_pickup', trip), /pickup_changed/);
+  assert.deepEqual(await f.mine(), pending);
+  assert.equal((await f.driver('cancel_pickup', next)).entity_id, next.trip_id);
+  assert.deepEqual(await f.mine(), { ...own, pickup: null });
+});
+
+test('pickup can be confirmed before acknowledgement and is cleared on checkout or membership changes', async t => {
+  const f = await pickupFixture(t);
+  const shift = await f.checkIn(), first = await f.start(shift);
+  await f.driver('end_trip', { ...first, needs_pickup: false });
+  assert.equal((await f.mine()).availability, 'available');
+  assert.equal((await f.mine()).pickup, null);
+  const second = await f.start(shift);
+  await f.driver('end_trip', { ...second, needs_pickup: true });
+  await f.driver('confirm_pickup', second);
+  assert.equal((await f.mine()).availability, 'break');
+  assert.equal((await f.mine()).pickup, null);
+  await assert.rejects(f.acknowledge(second), /pickup_changed/);
+  await f.driver('set_availability', { checkin_id: shift, availability: 'available' });
+  const third = await f.start(shift);
+  await f.driver('end_trip', { ...third, needs_pickup: true });
+  await f.acknowledge(third);
+  await f.driver('check_out', { checkin_id: shift });
+  assert.deepEqual((await f.read()).checkins, []);
+  const newShift = await f.checkIn();
+  assert.equal((await f.mine()).pickup, null);
+  await assert.rejects(f.acknowledge(third), /pickup_changed/);
+  const fourth = await f.start(newShift);
+  await f.driver('end_trip', { ...fourth, needs_pickup: true });
+  await f.db.query('update drivers set fleet_id=$1 where id=$2', [OTHER_FLEET, DRIVER]);
+  assert.deepEqual((await f.read()).checkins, []);
+  assert.deepEqual((await f.read(OTHER_OWNER, 'manager')).checkins, []);
+  await assert.rejects(f.acknowledge(fourth), /pickup_changed/);
+  const stored = (await f.db.query('select status,pickup_pending,pickup_acknowledged_at from fleet_operation_trips')).rows;
+  assert.equal(stored.length, 4);
+  assert.ok(stored.every(row => row.status === 'completed' && !row.pickup_pending && row.pickup_acknowledged_at === null));
+});
+
+test('an open pickup outlives the 100-trip movement window and does not reserve the truck', async t => {
+  const f = await pickupFixture(t);
+  const trip = await f.start(await f.checkIn());
+  await f.driver('end_trip', { ...trip, needs_pickup: true });
+  const peer = (await f.run(PEER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const truck = (await f.read()).trucks[0].id;
+  const next = (await f.run(PEER, 'driver', 'start_trip', {
+    checkin_id: peer, truck_id: truck, origin: 'Branch', destination: 'Depot',
+  })).entity_id;
+  await f.run(PEER, 'driver', 'end_trip', { checkin_id: peer, trip_id: next });
+  await f.db.query(`insert into fleet_operation_trips
+    (fleet_id,truck_id,driver_id,driver_name,checkin_id,origin,destination,status,started_at,ended_at)
+    select $1,$2,$3,'Driver Two',$4,'Depot','Branch','completed',now(),now() from generate_series(1,100)`,
+    [FLEET, truck, PEER_DRIVER, peer]);
+  for (const snapshot of [await f.read(), await f.read(USER, 'driver')]) {
+    assert.equal(snapshot.recent_trips.length, 100);
+    assert.equal(snapshot.recent_trips.some(row => row.id === trip.trip_id), false);
+    assert.equal(snapshot.checkins.find(row => row.id === trip.checkin_id).pickup.trip_id, trip.trip_id);
+  }
+  await f.acknowledge(trip);
+  assert.ok((await f.mine()).pickup.acknowledged_at);
+});
+
+test('pickup commands require explicit booleans, matching roles, scoped IDs and trip-bound receipts', () => {
+  const ids = { expected_fleet_id: FLEET, checkin_id: randomUUID(), trip_id: randomUUID() };
+  const end = { ...ids, mode: 'driver', action: 'end_trip', request_id: randomUUID() };
+  assert.deepEqual(parseOperation(end).data, ids);
+  assert.deepEqual(parseOperation({ ...end, needs_pickup: false }).data, { ...ids, needs_pickup: false });
+  for (const needs_pickup of [null, 0, 1, 'true', 'false', []]) assert.equal(parseOperation({ ...end, needs_pickup }), null);
+  for (const action of ['end_trip', 'acknowledge_pickup', 'confirm_pickup', 'cancel_pickup']) {
+    const mode = action === 'acknowledge_pickup' ? 'manager' : 'driver';
+    const data = action === 'end_trip' ? { ...ids, needs_pickup: true } : ids;
+    const request_id = randomUUID(), command = { action, mode, request_id, ...data };
+    const parsed = parseOperation(command);
+    assert.deepEqual(parsed, { action, mode, request_id, data });
+    for (const invalid of [{ mode: mode === 'manager' ? 'driver' : 'manager' }, { trip_id: null },
+      { checkin_id: 'bad' }, { expected_fleet_id: undefined }, { driver_id: DRIVER }, { acknowledged_at: null }, { destination: 'Override' }]) {
+      assert.equal(parseOperation({ ...command, ...invalid }), null);
+    }
+    if (action !== 'end_trip') assert.equal(parseOperation({ ...command, needs_pickup: true }), null);
+    const receipt = { request_id, action, entity_id: ids.trip_id, replayed: false };
+    assert.deepEqual(projectMutation(receipt, parsed), receipt);
+    assert.throws(() => projectMutation({ ...receipt, entity_id: ids.checkin_id }, parsed), /invalid_operations_response/);
+  }
 });
 
 test('fuel supports unknown quantity, actual zero cost, owned trip scope and stable UUID retries', async t => {
@@ -298,6 +456,12 @@ test('API gate, strict queries and write projection derive all identity from the
   actor = OWNER; verified = false; assert.equal((await invoke('GET', '?mode=manager')).body.error, 'email_not_verified');
   verified = true; failure = { details: { code: 'PGRST202' } };
   assert.equal((await invoke('GET', '?mode=manager')).body.error, 'operations_not_ready');
+  for (const message of ['pickup_pending', 'pickup_changed']) {
+    failure = { details: { code: 'P0001', message } };
+    const conflict = await invoke('POST', '', { mode: 'manager', action: 'acknowledge_pickup', request_id: randomUUID(),
+      expected_fleet_id: FLEET, checkin_id: randomUUID(), trip_id: randomUUID() });
+    assert.equal(conflict.statusCode, 409); assert.equal(conflict.body.error, message);
+  }
   failure = { details: { code: 'P0001', message: 'operations_rate_limited' } };
   const limited = await invoke('POST', '', payload); assert.equal(limited.statusCode, 429); assert.equal(limited.headers['retry-after'], '3600');
 });
@@ -348,6 +512,19 @@ test('response projection drops undeclared private fields and rejects cross-driv
   extra.drivers[0].email = 'private@example.invalid';
   extra.checkins[0].raw_motion = [1, 2, 3];
   assert.deepEqual(projectSnapshot(extra, 'driver'), snapshot);
+  const older = structuredClone(snapshot);
+  delete older.checkins[0].pickup;
+  assert.deepEqual(projectSnapshot(older, 'driver'), older);
+  const shift = { ...snapshot.checkins[0], availability: 'break' };
+  const pickup = { trip_id: randomUUID(), destination: 'Branch', requested_at: snapshot.as_of, acknowledged_at: null };
+  const project = (value, availability = 'break') =>
+    projectSnapshot({ ...snapshot, checkins: [{ ...shift, availability, pickup: value }] }, 'driver').checkins[0];
+  assert.deepEqual(project({ ...pickup, latitude: 40, reason: 'private' }), { ...shift, pickup });
+  assert.throws(() => project(pickup, 'available'), /invalid_operations_response/);
+  for (const invalid of [{ trip_id: 'bad' }, { destination: ' ' }, { destination: 'x'.repeat(161) },
+    { requested_at: 'bad' }, { requested_at: '1970-01-01T00:00:00Z' }, { acknowledged_at: '1970-01-01T00:00:00Z' }]) {
+    assert.throws(() => project({ ...pickup, ...invalid }), /invalid_operations_response/);
+  }
   const crossDriver = structuredClone(snapshot); crossDriver.checkins[0].driver_id = PEER_DRIVER;
   assert.throws(() => projectSnapshot(crossDriver, 'driver'), /invalid_operations_response/);
   const duplicate = structuredClone(snapshot); duplicate.trucks.push(duplicate.trucks[0]);

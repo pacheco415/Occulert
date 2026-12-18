@@ -10,7 +10,10 @@ const ACTION_FIELDS = Object.freeze({
   set_location_sharing: ['checkin_id', 'location_revision', 'enabled'],
   update_location: ['checkin_id', 'location_revision', 'latitude', 'longitude', 'accuracy_m', 'observed_at'],
   start_trip: ['checkin_id', 'truck_id', 'origin', 'destination', 'odometer_start', 'notes'],
-  end_trip: ['checkin_id', 'trip_id', 'odometer_end', 'notes'],
+  end_trip: ['checkin_id', 'trip_id', 'odometer_end', 'notes', 'needs_pickup'],
+  acknowledge_pickup: ['checkin_id', 'trip_id'],
+  confirm_pickup: ['checkin_id', 'trip_id'],
+  cancel_pickup: ['checkin_id', 'trip_id'],
   add_fuel: ['checkin_id', 'truck_id', 'trip_id', 'quantity', 'unit', 'total_cost', 'odometer', 'notes'],
 });
 const ERROR_STATUS = Object.freeze({
@@ -20,6 +23,7 @@ const ERROR_STATUS = Object.freeze({
   truck_not_found: 404, trip_not_found: 404,
   already_checked_in: 409, not_checked_in: 409, checkin_changed: 409, fleet_changed: 409, location_changed: 409,
   driver_unavailable: 409, truck_unavailable: 409, trip_active: 409, trip_not_active: 409,
+  pickup_changed: 409, pickup_pending: 409,
   request_conflict: 409, request_scope_changed: 409, membership_changed: 409,
   odometer_reversed: 409, truck_limit: 409, truck_exists: 409, stale_location: 409,
   operations_rate_limited: 429, fleet_too_large: 503,
@@ -87,7 +91,16 @@ function parseOperation(body, now = Date.now()) {
           !addNumber('odometer_start', 0, 10000000) || !addText('notes', 500)) return null;
     break;
   case 'end_trip':
-    if (!addId('trip_id') || !addNumber('odometer_end', 0, 10000000) || !addText('notes', 500)) return null;
+    if (body.mode !== 'driver' || !addId('trip_id') || !addNumber('odometer_end', 0, 10000000) || !addText('notes', 500)) return null;
+    if (Object.hasOwn(body, 'needs_pickup')) {
+      if (typeof body.needs_pickup !== 'boolean') return null;
+      data.needs_pickup = body.needs_pickup;
+    }
+    break;
+  case 'acknowledge_pickup':
+  case 'confirm_pickup':
+  case 'cancel_pickup':
+    if ((body.action === 'acknowledge_pickup') !== (body.mode === 'manager') || !addId('trip_id')) return null;
     break;
   case 'add_fuel':
     if (!addId('truck_id') || !addId('trip_id', false) || !addNumber('quantity', Number.MIN_VALUE, 10000) ||
@@ -109,6 +122,14 @@ function list(value, max, select) {
     ids.add(row.id.toLowerCase());
     return select(row);
   });
+}
+function projectPickup(shift) {
+  const p = shift.pickup;
+  if (p === null) return null;
+  requireValue(shift.availability === 'break' && isJsonObject(p) && isUuid(p.trip_id) && text(p.destination, 160, true) &&
+    stamp(p.requested_at) && Date.parse(p.requested_at) >= Date.parse(shift.checked_in_at) &&
+    (p.acknowledged_at === null || stamp(p.acknowledged_at) && Date.parse(p.acknowledged_at) >= Date.parse(p.requested_at)));
+  return { trip_id: p.trip_id, destination: p.destination.trim(), requested_at: p.requested_at, acknowledged_at: p.acknowledged_at };
 }
 function projectSnapshot(value, expectedMode) {
   requireValue(isJsonObject(value) && value.version === 1 && stamp(value.as_of) &&
@@ -139,6 +160,7 @@ function projectSnapshot(value, expectedMode) {
         accuracy_m: r.location.accuracy_m, observed_at: r.location.observed_at };
     }
     return { id: r.id, driver_id: r.driver_id, checked_in_at: r.checked_in_at, availability: r.availability,
+      ...(Object.hasOwn(r, 'pickup') ? { pickup: projectPickup(r) } : {}),
       location_sharing: r.location_sharing, location_revision: r.location_revision, location };
   });
   const trip = active => r => {
@@ -169,6 +191,9 @@ function projectSnapshot(value, expectedMode) {
 function projectMutation(value, operation) {
   requireValue(isJsonObject(value) && value.request_id === operation.request_id && value.action === operation.action &&
     isUuid(value.entity_id) && typeof value.replayed === 'boolean');
+  if (['acknowledge_pickup', 'confirm_pickup', 'cancel_pickup'].includes(operation.action) || operation.data.needs_pickup) {
+    requireValue(value.entity_id.toLowerCase() === operation.data.trip_id.toLowerCase());
+  }
   return { request_id: value.request_id, action: value.action, entity_id: value.entity_id, replayed: value.replayed };
 }
 module.exports = { MODES, ACTION_FIELDS, ERROR_STATUS, parseOperation, projectSnapshot, projectMutation };
