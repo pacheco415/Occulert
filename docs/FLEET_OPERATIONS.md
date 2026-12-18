@@ -20,7 +20,7 @@ Availability is a driver's work status, never a computed safety clearance.
 | Workflow | Fleet manager | Driver |
 |---|---|---|
 | People | Read roster, check-in, availability and active trip | Read own check-in; set available or on break |
-| Pickup after delivery | Refresh to see requests, oldest first, and acknowledge each one | Request a pickup at arrival, refresh to see acknowledgment, confirm boarding or cancel |
+| Pickup after delivery | See requests by stop, review active trips to that destination and acknowledge each driver separately | Request a pickup at arrival, refresh to see acknowledgment, confirm boarding or cancel |
 | Check-in | See checked-in totals and individual state | Check in; check out with confirmation |
 | Trucks | Register truck/unit number and optional description; read current and latest movement | Choose an available truck while available |
 | Movements | Read fleet's active and recent from/to records, driver, times and notes | Read the same fleet movement board; start and finish own trip |
@@ -64,6 +64,20 @@ destination is the existing trip destination. Arrival notes are visible to
 other drivers as part of normal truck history, so keep private details out.
 Manager acknowledgment records the first acknowledgment time. The driver
 must refresh to see it. It does not guarantee that a ride is coming.
+
+The manager overview groups requests by the entire destination name.
+The stop with the oldest request comes first, then the oldest driver request
+within each stop. Minutes waited use the server time at the last refresh.
+The board ignores case, extra spaces and equivalent Unicode forms. It keeps
+branch numbers, punctuation and accents distinct. Each matching active trip
+appears once in its pickup group, with the truck, driver, route and start
+time. The truck and roster entry must be active and the driver checked in on
+a trip. Drivers waiting for pickup are excluded from these suggestions.
+
+Matching runs only on the current manager snapshot. It uses no location
+points, does not contact anyone and makes no estimate of arrival or spare
+seats. The same name can refer to different places. Refresh and confirm the
+exact stop and seating with dispatch before arranging a ride.
 
 The driver can confirm boarding or cancel, with or without acknowledgment.
 Both actions require confirmation, remove the open request and leave the
@@ -198,10 +212,12 @@ renders the actual native `FleetOperationsPanel` through React Native Web,
 with a manager/driver switch and synthetic records. Tabs and forms use the
 real component; mocked work updates affect only memory and reset on reload.
 
-Select **Driver**, start a trip, then use **Arrived · End trip** and **Save
-and request pickup**. Switch to **Manager** and acknowledge the request.
-Return to **Driver** to confirm pickup or cancel. Both roles use the same
-fictional board until reload or **Reset sample data**.
+On **Manager**, find Alex and Casey waiting at Riverside warehouse. Truck
+101 is on a trip to the same destination. Acknowledge Alex's request, then
+switch to **Driver** and confirm boarding or cancel. Switch back to see Casey
+still waiting. To try a new request as Alex, mark yourself available, start
+a trip, then use **Arrived · End trip** and **Save and request pickup**.
+Both roles use the same fictional board until reload or **Reset sample data**.
 
 The preview says **sample data** throughout. Its bundle excludes the real
 cloud, authentication and location modules, blocks network requests, and
@@ -220,6 +236,7 @@ unverified until exercised on that binary.
 | Two accounts/fleets | Switch accounts with open forms, dialogs and delayed responses; former data stays cleared and no prepared write reaches the new fleet. |
 | Check-in and availability | Check in once; manager refresh sees the driver. Available/break changes appear accurately. Check-out removes the open shift. |
 | Pickup after arrival | At a parked drop-off request pickup. The truck becomes free. Only the owner and requesting driver see the request. Acknowledge, refresh, then confirm boarding. The driver stays on break. |
+| Shared pickup stop | Request two pickups with the same destination and start a third driver's trip to that stop. Verify a single match on the manager board, two independent acknowledgments and no match on the driver screen. Ending that trip removes the match on refresh. |
 | Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |
 | Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
 | Departure and arrival | Both roles see from/to, unit, driver and notes. Arrival records an end; check-out without arrival remains unconfirmed. |

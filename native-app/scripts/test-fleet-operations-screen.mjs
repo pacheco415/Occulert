@@ -8,6 +8,7 @@ import { createRoot } from 'test-renderer';
 import { byProps, withProps } from './lib/render-queries.mjs';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
+import { managerPickupStops } from '../lib/fleetPickupStops.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const copy = strings.operations;
@@ -120,6 +121,7 @@ async function mount({ mode = 'manager', expectedFleetId, read = async m => read
       useFocusEffect: fn => React.useEffect(fn, [fn]) },
     'expo-location': gps,
     '../constants/theme': { colors: {} },
+    '../lib/fleetPickupStops': { managerPickupStops },
     '../lib/cloudSync': cloud, '../lib/strings': { strings, formatString },
     './simulatorTrace': { SIMULATOR_TRACE: false },
   };
@@ -683,6 +685,7 @@ test('disabled operations, outages and a mismatched displayed fleet remain disti
 
 const waitingShift = (acknowledged_at = null) => shift({ availability: 'break',
   pickup: { trip_id: TRIP, destination: 'South branch', requested_at: stamp(5), acknowledged_at } });
+const acknowledgeLabel = (driver, destination = 'South branch') => formatString(copy.pickupAckLabel, { driver, destination });
 
 test('driver can request pickup at arrival without GPS, then explicitly close it and remain on break', async t => {
   const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
@@ -702,7 +705,8 @@ test('driver can request pickup at arrival without GPS, then explicitly close it
   assert.deepEqual(delivery, { mode: 'driver', action: 'end_trip', checkin_id: SHIFT, trip_id: TRIP,
     odometer_end: 15001, notes: '', needs_pickup: true, expected_fleet_id: FLEET, request_id: delivery.request_id });
   assert.ok(f.text().includes(copy.waitingPickup)); assert.ok(f.text().includes(copy.pickupUnseen));
-  assert.ok(!f.has(copy.acknowledgePickup));
+  assert.ok(!f.has(acknowledgeLabel('Avery Example')));
+  assert.ok(!f.text().includes(copy.pickupNoMatch));
   assert.equal(f.props(copy.markAvailable).disabled, true);
   assert.equal(f.props(copy.startTrip).disabled, true);
   data.checkins = [waitingShift(stamp(2))];
@@ -729,13 +733,110 @@ test('manager acknowledgment is never boarding and does not hide the waiting dri
   assert.ok(f.text().includes('Avery Example'));
   assert.ok(f.text().includes(formatString(copy.pickupPlace, { destination: 'South branch' })));
   assert.ok(!f.has(copy.confirmPickup)); assert.ok(!f.has(copy.cancelPickup));
-  await f.press(copy.acknowledgePickup);
+  assert.ok(f.text().includes(copy.pickupNoMatch));
+  await f.press(acknowledgeLabel('Avery Example'));
   assert.deepEqual(f.writes[0].command, { action: 'acknowledge_pickup', mode: 'manager',
     expected_fleet_id: FLEET, checkin_id: SHIFT, trip_id: TRIP, request_id: f.writes[0].command.request_id });
-  assert.ok(!f.has(copy.acknowledgePickup));
+  assert.ok(!f.has(acknowledgeLabel('Avery Example')));
   assert.equal(f.stat(copy.waitingPickup), '1');
   await f.press(copy.people); assert.ok(f.text().includes(copy.waitingPickup));
   await f.press(copy.activity); assert.ok(!f.text().includes(copy.waitingPickup));
+});
+
+test('manager groups riders at a shared stop and acknowledges only the selected request', async t => {
+  const data = snapshot();
+  const later = data.checkins[2];
+  data.checkins[0] = waitingShift();
+  data.active_trips[0].id = randomUUID();
+  later.pickup = { ...waitingShift().pickup, trip_id: randomUUID(), destination: '  SOUTH   branch ', requested_at: stamp(2) };
+  data.checkins.reverse();
+  const f = await mount({ read: async () => ready(data), write: async command => {
+    later.pickup.acknowledged_at = stamp(1); return receipt(command);
+  } }); t.after(f.close);
+  const match = formatString(copy.pickupMatchUnit, { unit: 'Truck 12', driver: 'Blair Example' });
+  assert.equal(f.stat(copy.waitingPickup), '2');
+  assert.ok(f.text().includes(formatString(copy.pickupGroupCount, { count: 2 })));
+  assert.deepEqual(f.text().filter(name => ['Avery Example', 'Casey Example'].includes(name)), ['Avery Example', 'Casey Example']);
+  assert.deepEqual(f.text().filter(text => text === match), [match]);
+  assert.ok(f.text().includes(copy.pickupMatchHint));
+  assert.ok(f.text().includes(formatString(copy.pickupWait, { minutes: 5 })));
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+  await f.press(acknowledgeLabel('Casey Example'));
+  assert.deepEqual(f.writes.map(({ command }) => [command.action, command.checkin_id, command.trip_id]),
+    [['acknowledge_pickup', later.id, later.pickup.trip_id]]);
+  assert.ok(f.has(acknowledgeLabel('Avery Example')));
+  assert.ok(!f.has(acknowledgeLabel('Casey Example')));
+  assert.equal(f.stat(copy.waitingPickup), '2');
+  data.active_trips = [];
+  data.as_of = stamp(-4);
+  await f.press(copy.refresh);
+  assert.ok(!f.text().includes(match)); assert.ok(f.text().includes(copy.pickupNoMatch));
+  assert.ok(f.text().includes(formatString(copy.pickupWait, { minutes: 9 })));
+});
+
+test('destination matching preserves branch numbers, accents and punctuation and excludes invalid trips', () => {
+  const fixture = () => {
+    const data = snapshot();
+    data.checkins[0] = waitingShift();
+    data.checkins[0].pickup.destination = 'Café · Yard 1';
+    data.active_trips[0] = trip({ id: randomUUID(), destination: '  CAFE\u0301 ·  YARD 1 ' });
+    return data;
+  };
+  const data = fixture();
+  assert.equal(managerPickupStops(data)[0].trips.length, 1);
+  for (const destination of ['Café · Yard 10', 'Café · Yard 1 South', 'Cafe · Yard 1', 'Café Yard 1', 'Yard 1']) {
+    data.active_trips[0].destination = destination;
+    assert.deepEqual(managerPickupStops(data)[0].trips, [], destination);
+  }
+  for (const edit of [
+    d => { d.active_trips[0].driver_id = DRIVER; }, d => { d.active_trips[0].id = TRIP; },
+    d => { d.active_trips[0].status = 'completed'; }, d => { d.active_trips[0].ended_at = stamp(1); },
+    d => { d.drivers[1].active = false; }, d => { d.trucks[0].active = false; },
+    d => { d.checkins[1].availability = 'break'; }, d => { d.checkins.splice(1, 1); },
+  ]) {
+    const invalid = fixture(); edit(invalid);
+    assert.deepEqual(managerPickupStops(invalid)[0].trips, [], String(edit));
+  }
+  assert.deepEqual(managerPickupStops({ ...fixture(), viewer: { role: 'driver', driver_id: DRIVER } }), []);
+});
+
+test('multiple matching trucks retain their own routes without using positions or trip history', () => {
+  const data = snapshot();
+  data.checkins[0] = waitingShift();
+  data.checkins[2].availability = 'on_trip';
+  data.active_trips[0].id = randomUUID();
+  data.active_trips.push(trip({ id: randomUUID(), truck_id: SECOND_TRUCK, driver_id: BREAK, driver_name: 'Casey Example',
+    origin: 'West yard', destination: 'South Branch' }));
+  data.recent_trips[0].destination = 'South branch';
+  Object.defineProperty(data.checkins[1], 'location', { get() { assert.fail('must not access a location'); } });
+  const [stop] = managerPickupStops(data);
+  assert.deepEqual(stop.trips.map(row => [row.unit, row.origin, row.destination]), [
+    ['Truck 12', 'North depot', 'South branch'], ['Van 3', 'West yard', 'South Branch'],
+  ]);
+});
+
+test('pickup groups use oldest requests first and disappear on role change or failed refresh', async t => {
+  const data = snapshot();
+  data.checkins[0] = waitingShift(stamp(1));
+  data.active_trips[0].id = randomUUID();
+  data.checkins[2].pickup = { ...waitingShift().pickup, trip_id: randomUUID(), destination: 'Other stop', requested_at: stamp(30) };
+  const original = structuredClone(data);
+  assert.deepEqual(managerPickupStops(data).map(stop => stop.destination), ['Other stop', 'South branch']);
+  assert.deepEqual(data, original);
+  let offline = false;
+  const f = await mount({ read: async mode => offline ? { status: 'unavailable' } : ready(mode === 'driver'
+    ? snapshot('driver', { checkins: [waitingShift()], active_trips: data.active_trips }) : data) }); t.after(f.close);
+  assert.ok(f.text().includes(copy.pickupMatches));
+  await f.changeMode('driver');
+  assert.ok(f.text().includes(copy.pickupHint));
+  assert.ok(!f.text().includes(copy.pickupMatches)); assert.ok(!f.text().includes(copy.pickupNoMatch));
+  assert.ok(!f.text().includes('Casey Example'));
+  await f.changeMode('manager');
+  assert.ok(f.text().includes(copy.pickupMatches));
+  offline = true;
+  await f.press(copy.refresh);
+  assert.ok(!f.text().includes(copy.pickupMatches)); assert.ok(!f.text().includes('Casey Example'));
+  assert.deepEqual([f.writes, f.urls, f.locationCalls], [[], [], []]);
 });
 
 test('pickup cancellation targets the displayed request, guards stale prompts and retains privacy exits', async t => {
