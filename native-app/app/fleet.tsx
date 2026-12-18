@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { colors } from '../constants/theme';
 import { getFleetSummary, type FleetDetectorPipeline, type FleetSummary } from '../lib/cloudSync';
@@ -55,7 +55,7 @@ function scoreSourceNote(sessions: FleetSummary['sessions']) {
   const unknown = scored.some(row => !row.detector_pipeline);
   return [known.size > 1 ? copy.mixedSources : null, unknown ? copy.unknownSource : null].filter(Boolean).join(' ');
 }
-function Summary({ data }: { data: FleetSummary }) {
+function Summary({ data, board }: { data: FleetSummary; board: React.ReactNode }) {
   const names = new Map(data.drivers.map(driver => [driver.id, driver.name]));
   const sessions = [...data.sessions].sort((a, b) => (timestamp(b.started_at) ?? -Infinity) - (timestamp(a.started_at) ?? -Infinity)).slice(0, 50);
   const alerts = sessions.reduce<number | null>((sum, row) =>
@@ -64,7 +64,7 @@ function Summary({ data }: { data: FleetSummary }) {
   return <>
     <Text accessibilityRole="header" style={styles.title}>{data.fleet.company_name}</Text>
     <Metric label={copy.plan} value={planLabel(data.fleet.plan)} />
-    <FleetOperationsPanel mode="manager" expectedFleetId={data.fleet.id} />
+    {board}
     <Text accessibilityRole="header" style={styles.heading}>{strings.operations.safety}</Text>
     <View style={styles.card}>
       <Metric label={copy.active} value={data.drivers.filter(driver => driver.active).length} />
@@ -105,12 +105,14 @@ function Summary({ data }: { data: FleetSummary }) {
 export default function FleetScreen() {
   const router = useRouter();
   const { result, refresh, refreshing } = useFleetRead(getFleetSummary);
-  return <ScrollView style={styles.screen} contentContainerStyle={styles.content}
+  const scroll = React.useRef<ScrollViewInstance>(null);
+  const boardTop = React.useRef(0);
+  const dashboardContent = (board?: React.ReactNode) => <ScrollView ref={scroll} style={styles.screen} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.cyan} />}>
     <Text accessibilityRole="header" style={styles.heading}>{copy.title}</Text>
     {!result && <ActivityIndicator accessibilityLabel={copy.loading} color={colors.cyan} />}
-    {result?.status === 'owner' && <Summary data={result.data} />}
+    {result?.status === 'owner' && <Summary data={result.data} board={board} />}
     {result?.status === 'signed_out' && <>
       <Text style={styles.detail}>{copy.signedOut}</Text>
       <Action label={strings.home.settingsLink.label} hint={copy.signInHint} onPress={() => router.push('/settings')} />
@@ -128,6 +130,13 @@ export default function FleetScreen() {
       <Action label={strings.home.recoveryError.retry} hint={copy.retryHint} onPress={refresh} />
     </>}
   </ScrollView>;
+  if (result?.status !== 'owner') return dashboardContent();
+  return <FleetOperationsPanel key={result.data.fleet.id} mode="manager" expectedFleetId={result.data.fleet.id}
+    onReviewDispatch={offset => scroll.current?.scrollTo({ y: boardTop.current + offset, animated: true })}
+    managerLayout={(board, notice) => <View style={styles.screen}>
+      {notice}
+      {dashboardContent(<View onLayout={event => { boardTop.current = event.nativeEvent.layout.y; }}>{board}</View>)}
+    </View>} />;
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },

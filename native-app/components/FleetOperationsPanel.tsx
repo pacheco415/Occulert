@@ -51,12 +51,33 @@ function optionalNumber(value = ''): number | null {
   return result;
 }
 
-export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOperationsMode; expectedFleetId?: string }) {
+// Only count requests the current board has already validated and projected.
+// Older boards without relief support supply pickup requests alone.
+type DispatchShift = Pick<FleetCheckIn, 'pickup'> & { relief?: { acknowledged_at: string | null } | null };
+function dispatchCounts(shifts: readonly DispatchShift[]) {
+  let pickups = 0, relief = 0;
+  for (const row of shifts) {
+    if (row.pickup?.acknowledged_at === null) pickups++;
+    if (row.relief?.acknowledged_at === null) relief++;
+  }
+  return { pickups, relief };
+}
+
+type PanelProps = {
+  mode: FleetOperationsMode;
+  expectedFleetId?: string;
+  // Keep the notice visible above the dashboard's scroll area. No second
+  // subscription or copy of the current user's work data leaves the panel.
+  managerLayout?: (board: React.ReactElement, notice: React.ReactNode) => React.ReactElement;
+  onReviewDispatch?: (offset: number) => void;
+};
+export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onReviewDispatch }: PanelProps) {
   const router = useRouter();
-  const work = useFleetOperations(mode, expectedFleetId);
-  const data = work.snapshot;
+  const overviewTop = React.useRef(0);
   const [tab, setTab] = useState<Tab>('overview');
   const [form, setForm] = useState<Form | null>(null);
+  const work = useFleetOperations(mode, expectedFleetId, !!form);
+  const data = work.snapshot;
   const [formError, setFormError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const disabled = work.busy || work.blocked;
@@ -196,9 +217,27 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
     </View>;
   };
 
-  return <View style={styles.section}>
+  const dispatchEnabled = mode === 'manager' && data?.viewer.role === 'manager' && work.dispatchOn;
+  const { pickups, relief } = dispatchCounts(dispatchEnabled ? data.checkins : []);
+  const notice = mode === 'manager' && work.dispatchInterrupted && work.result?.status === 'unavailable' ?
+    <View style={styles.dispatchNotice}>
+      <Text accessibilityRole="alert" style={styles.dispatchTitle}>{copy.dispatchStopped}</Text>
+      <Button label={strings.home.recoveryError.retry} onPress={work.refresh} />
+    </View> : pickups + relief > 0 ? <View style={styles.dispatchNotice}>
+    <View accessible accessibilityLiveRegion="polite" style={styles.dispatchCounts}>
+      <Text style={styles.dispatchTitle}>{copy.dispatchTitle}</Text>
+      {relief > 0 && <Text style={styles.detail}>{formatString(copy.dispatchRelief, { count: relief })}</Text>}
+      {pickups > 0 && <Text style={styles.detail}>{formatString(copy.dispatchPickups, { count: pickups })}</Text>}
+    </View>
+    <Button primary label={copy.reviewDispatch} disabled={!!form} onPress={() => {
+      if (form || !data || !work.isCurrent(data)) return;
+      setTab('overview');
+      onReviewDispatch?.(overviewTop.current);
+    }} />
+  </View> : null;
+  const board = <View style={styles.section}>
     <View style={styles.row}><Text accessibilityRole="header" style={styles.title}>{mode === 'manager' ? copy.managerTitle : copy.driverTitle}</Text>
-      {work.busy && <ActivityIndicator accessibilityLabel={data ? copy.saving : copy.loading} color={colors.cyan} />}</View>
+      {work.busy && <ActivityIndicator accessibilityLabel={work.checking ? copy.dispatchChecking : data ? copy.saving : copy.loading} color={colors.cyan} />}</View>
     <Text style={styles.detail}>{mode === 'manager' ? copy.managerIntro : copy.driverIntro}</Text>
     {work.message && <Text accessibilityRole="alert" style={styles.notice}>{work.message}</Text>}
     {!data && work.result && work.result.status !== 'ready' && <View style={styles.card}>
@@ -208,7 +247,12 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
     {data && <>
       <Text style={styles.company}>{data.fleet.company_name}</Text>
       <Text style={styles.small}>{formatString(copy.updated, { time: time(data.as_of) })}</Text>
-      <View style={styles.tabs}>
+      {mode === 'manager' && data.viewer.role === 'manager' && <View style={styles.dispatchControls}>
+        <Text style={styles.small}>{work.dispatchOn && (form || work.blocked) ? copy.dispatchPaused : copy.dispatchHint}</Text>
+        {work.dispatchOn ? <Button label={copy.stopDispatch} selected onPress={work.stopDispatch} />
+          : <Button label={copy.startDispatch} disabled={disabled || !!form} onPress={() => work.startDispatch(data)} />}
+      </View>}
+      <View style={styles.tabs} onLayout={({ nativeEvent: { layout } }) => { overviewTop.current = layout.y + layout.height; }}>
         {(['overview', ...(mode === 'manager' ? ['people'] : []), 'trucks', 'activity'] as Tab[]).map(key =>
           <Button key={key} label={copy[key]} selected={tab === key} onPress={() => { setTab(key); setForm(null); setFormError(null); }} />)}
       </View>
@@ -341,9 +385,17 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
       {work.pendingRetries.map(pending => <Button key={pending.requestId} label={pending.label} disabled={work.busy || pending.disabled}
         onPress={() => { void work.retryUncertain(pending.requestId); }} />)}</>}
   </View>;
+  if (mode === 'manager' && managerLayout) return managerLayout(board, notice);
+  return <>{notice}{board}</>;
 }
 
 const styles = StyleSheet.create({
+  dispatchControls: { gap: 8 },
+  dispatchNotice: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    gap: 10, paddingHorizontal: 18, paddingVertical: 12, backgroundColor: colors.materialStrong,
+    borderBottomColor: colors.amber, borderBottomWidth: 2 },
+  dispatchCounts: { flexShrink: 1, gap: 2 },
+  dispatchTitle: { color: colors.amber, fontSize: 16, fontWeight: '700' },
   section: { gap: 14, paddingVertical: 12 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   title: { color: colors.text, fontSize: 24, fontWeight: '700' },

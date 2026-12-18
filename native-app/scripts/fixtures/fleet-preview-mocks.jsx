@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Every record in this file is synthetic. Changes exist only in this component's memory.
 const id = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -100,11 +100,26 @@ function simulate(data, command) {
   return next;
 }
 
-export function useFleetOperations(mode) {
+export function useFleetOperations(mode, _fleetId, editing) {
   const [snapshot, setSnapshot] = useState(() => forViewer(mode));
   const [message, setMessage] = useState(null);
+  const [dispatchOn, setDispatchOn] = useState(false);
   const current = useRef(snapshot); current.current = snapshot;
+  const refreshSample = () => setSnapshot({ ...forViewer(mode), as_of: timestamp(0) });
+  useEffect(() => {
+    if (!dispatchOn || mode !== 'manager') return;
+    const stop = () => { if (document.hidden) setDispatchOn(false); };
+    document.addEventListener('visibilitychange', stop);
+    const timer = editing ? null : setTimeout(refreshSample, 30_000);
+    return () => {
+      document.removeEventListener('visibilitychange', stop);
+      clearTimeout(timer);
+    };
+  }, [dispatchOn, mode, editing, snapshot]);
   return {
+    dispatchOn, checking: false,
+    startDispatch() { if (mode === 'manager' && !editing) { setDispatchOn(true); refreshSample(); } },
+    stopDispatch() { setDispatchOn(false); },
     snapshot, result: { status: 'ready', data: snapshot }, busy: false, blocked: false, message,
     pendingRetries: [], privacyExitBlocked: false, retryUncertain: async () => {},
     isCurrent: proof => current.current === proof,

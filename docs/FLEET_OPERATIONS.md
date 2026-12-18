@@ -35,6 +35,34 @@ role. An account's owned fleet and joined driver fleet may differ; manager and
 driver contexts are resolved independently by the server. Client-supplied
 mode and IDs cannot grant access. No account or test fleet is combined.
 
+### Foreground dispatch updates
+
+On the native manager screen, **Start dispatch updates** checks the board
+immediately. The next check starts 30 seconds after the previous read
+finishes. The opt-in lasts only while that screen stays active. Managers
+can use **Stop dispatch updates** at any time. Manual refresh still works
+without opting in.
+
+A banner above the scrolling dashboard counts pickups that still need
+acknowledgment. On builds that also support driver relief, it counts those
+requests separately. It shows no names, locations or trip details.
+**Review requests** opens Overview. The manager must still acknowledge
+each request and arrange help directly. An acknowledged request leaves
+the banner and remains on the board until resolved.
+
+Each check uses the existing authenticated manager read, including any
+points already shared with the manager. It never requests a new device
+location, retries a write, changes availability or starts a dispatch.
+Checks pause during truck entry or an unresolved work update. Backgrounding,
+leaving, changing accounts or losing access ends the session. A failed
+check removes the board. Refresh and start updates again after recovery.
+
+There is no background delivery, lock-screen notification or delivery
+guarantee. A request that opens and closes between reads may never appear.
+Keep using direct contact for help. For pilot testing, use two parked
+devices and test delayed reads, repeated requests, acknowledgment, loss of
+connectivity, switching accounts, and stopping during an outstanding check.
+
 ### Trip and record semantics
 
 A driver must be checked in and available before starting a truck trip. The

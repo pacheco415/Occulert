@@ -44,7 +44,11 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
     '../lib/strings': { strings, formatString }, '../lib/strings.ts': { strings, formatString },
     '../constants/theme': { colors: {}, radii: {} }, '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../components/GlassSurface': { AmbientBackground: 'AmbientBackground', GlassSurface: 'GlassSurface' },
-    '../components/FleetOperationsPanel': { FleetOperationsPanel: 'FleetOperationsPanel' },
+    '../components/FleetOperationsPanel': { FleetOperationsPanel: ({ managerLayout, mode, expectedFleetId }) => {
+      assert.equal(mode, 'manager');
+      assert.ok(expectedFleetId);
+      return managerLayout(React.createElement('FleetOperationsPanel'), React.createElement('DispatchNotice'));
+    } },
     '../lib/singleFlightAction': { createSingleFlightActionRunner }, '../lib/sessionHistory': {},
     '../lib/sessionRecovery': { loadActiveSessionCheckpoint: recovery }, '../lib/sessionRecoveryModel': {} };
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
@@ -58,6 +62,7 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
   const byLabel = label => container.queryAll(withProps({ accessibilityLabel: label }));
   const field = label => { const rows = byLabel(label); assert.equal(rows.length, 1, `one visible control: ${label}`); return rows[0]; };
   return { urls, routes, alerts, link, shares, share, cloud,
+    noticeVisible: () => container.queryAll(node => node.type === 'DispatchNotice').length === 1,
     props: label => field(label).props,
     has: label => byLabel(label).length > 0,
     text: () => container.queryAll(node => node.type === 'Text').map(node => node.children.join('')),
@@ -100,11 +105,13 @@ function createdInvitation(overrides = {}) {
 test('dashboard renders each access state and opens the appropriate destination', async t => {
   let result = { status: 'signed_out' };
   const f = await mount(async () => result); t.after(f.close);
+  assert.equal(f.noticeVisible(), false);
   assert.ok(f.text().includes(copy.signedOut)); await f.press(strings.home.settingsLink.label); assert.deepEqual(f.routes, ['/settings']);
   result = { status: 'not_owner' }; await f.refresh();
   assert.ok(f.text().includes(copy.noFleet)); await f.press(copy.create);
   result = { status: 'unavailable' }; await f.refresh(); assert.ok(f.text().includes(copy.error));
   result = owner(); await f.press(strings.home.recoveryError.retry); await f.press(copy.web);
+  assert.equal(f.noticeVisible(), true);
   assert.deepEqual(f.urls, ['https://www.occulert.com/fleet-onboarding.html', 'https://www.occulert.com/fleet-dashboard.html']);
   f.link.canOpenURL = async () => false; await f.press(copy.web); assert.equal(f.alerts.length, 1);
   const lines = f.text(), recent = lines.slice(lines.indexOf(copy.recent) + 1), i = recent.indexOf(copy.unknown), j = recent.indexOf('Alex');
@@ -120,6 +127,7 @@ test('account and foreground changes clear data, serialize loads and discard sta
   assert.ok(f.loading()); await f.refresh(); assert.equal(waits.length, 1);
   await act(async () => waits[0].resolve(owner())); assert.ok(f.text().includes('Fleet One'));
   await f.refresh(); await f.changeAccount(); assert.ok(!f.text().includes('Fleet One')); assert.equal(waits.length, 2);
+  assert.equal(f.noticeVisible(), false);
   await act(async () => waits[1].resolve(owner('Stale'))); assert.ok(!f.text().includes('Stale')); assert.equal(waits.length, 3);
   await f.state('background'); await f.state('active'); assert.equal(waits.length, 3);
   await act(async () => waits[2].resolve(owner('Before resume'))); assert.ok(!f.text().includes('Before resume')); assert.equal(waits.length, 4);
@@ -159,7 +167,7 @@ test('Settings exposes the native route only to the owner and explains fleet sig
 test('plan, long durations, score sources and an expired login use readable labels', async t => {
   const session = (id, extra) => ({ id, driver_id: 'a', started_at: '2026-11-02T10:00:00Z', ended_at: '2026-11-02T14:05:00Z',
     max_fatigue: 10, safety_score: 90, alert_count: 0, detector_pipeline: null, ...extra });
-  const summary = (plan, sessions) => ({ status: 'owner', data: { fleet: { company_name: 'Fleet One', plan }, monthly_activity: null,
+  const summary = (plan, sessions) => ({ status: 'owner', data: { fleet: { id: 'fleet-one', company_name: 'Fleet One', plan }, monthly_activity: null,
     drivers: [{ id: 'a', name: 'Alex', active: true }], sessions } });
   let result = summary('trial', [session('web', { detector_pipeline: 'web_mediapipe_ear' }),
     session('ios', { detector_pipeline: 'ios_mlkit_eye_probability', started_at: '2026-11-01T10:00:00Z', ended_at: '2026-11-01T10:59:40Z' })]);
