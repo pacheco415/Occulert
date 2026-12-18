@@ -10,14 +10,15 @@ const native = resolve(root, 'native-app');
 const require = createRequire(resolve(native, 'package.json'));
 const fixtures = resolve(native, 'scripts/fixtures');
 const mocks = resolve(fixtures, 'fleet-preview-mocks.jsx');
-const relief = process.argv.includes('--relief');
-const output = resolve(native, '.cache/fleet-preview', relief ? 'relief.html' : 'index.html');
+const handoff = process.argv.includes('--handoff');
+const relief = handoff || process.argv.includes('--relief');
+const output = resolve(native, '.cache/fleet-preview', handoff ? 'handoff.html' : relief ? 'relief.html' : 'index.html');
 const result = await build({
   absWorkingDir: native,
   entryPoints: [resolve(fixtures, relief ? 'fleet-relief-preview.jsx' : 'fleet-preview.jsx')],
   bundle: true, write: false, minify: true, metafile: true,
   platform: 'browser', format: 'iife', target: 'es2022', jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false', global: 'globalThis' },
+  define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false', __HANDOFF_PREVIEW__: String(handoff), global: 'globalThis' },
   plugins: [{ name: 'synthetic-fleet-preview', setup(builder) {
     builder.onResolve({ filter: /(?:^expo-router$|\/hooks\/useFleetOperations$|\/lib\/fleetLocation$)/ }, () => ({ path: mocks }));
     builder.onResolve({ filter: /^react-native$/ }, () => ({ path: 'native-preview', namespace: 'fleet-preview' }));

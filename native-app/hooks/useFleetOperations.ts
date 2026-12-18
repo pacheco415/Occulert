@@ -28,6 +28,11 @@ function actionLabel(command: FleetOperationCommand): string {
     case 'request_relief': return copy.requestRelief;
     case 'close_relief': return copy.closeRelief;
     case 'acknowledge_relief': return copy.acknowledgeRelief;
+    case 'assign_relief': return copy.assignRelief;
+    case 'withdraw_handoff': return copy.withdrawHandoff;
+    case 'accept_handoff': return copy.acceptHandoff;
+    case 'decline_handoff': return copy.declineHandoff;
+    case 'complete_handoff': return copy.completeHandoff;
     case 'set_availability': return command.availability === 'break' ? copy.takeBreak : copy.markAvailable;
     case 'set_location_sharing': return command.enabled ? copy.allowLocation : copy.stopLocation;
     case 'update_location': return copy.updateLocation;
@@ -71,6 +76,8 @@ export function fleetOperationMessage(result: Exclude<FleetOperationsResult<unkn
       case 'checkin_changed': return copy.errors.shiftChanged;
       case 'relief_changed': return copy.reliefChanged;
       case 'relief_pending': return copy.reliefPending;
+      case 'handoff_changed': return copy.handoffChanged;
+      case 'replacement_unavailable': return copy.replacementUnavailable;
       case 'pickup_pending': return copy.pickupPending;
       case 'pickup_changed': return copy.pickupChanged;
       case 'location_changed': return copy.errors.locationChanged;
@@ -309,7 +316,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   const result = view && current(view.scope) ? view.result : null;
   const pendingRetries = !needsRefresh.current && result?.status === 'ready' ? uncertain.current.map(pending => ({
     requestId: pending.command.request_id, label: copy.retrySame + ' · ' + actionLabel(pending.command),
-    confirmParked: pending.command.action === 'request_relief',
+    action: pending.command.action,
     disabled: locationRetryBlocked(pending.command, uncertain.current),
   })) : [];
   return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,

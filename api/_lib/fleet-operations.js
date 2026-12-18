@@ -10,13 +10,18 @@ const ACTION_FIELDS = Object.freeze({
   set_location_sharing: ['checkin_id', 'location_revision', 'enabled'],
   update_location: ['checkin_id', 'location_revision', 'latitude', 'longitude', 'accuracy_m', 'observed_at'],
   start_trip: ['checkin_id', 'truck_id', 'origin', 'destination', 'odometer_start', 'notes'],
-  end_trip: ['checkin_id', 'trip_id', 'odometer_end', 'notes', 'needs_pickup'],
+  end_trip: ['checkin_id', 'trip_id', 'odometer_end', 'notes', 'needs_pickup', 'relief_revision'],
   acknowledge_pickup: ['checkin_id', 'trip_id'],
   confirm_pickup: ['checkin_id', 'trip_id'],
   cancel_pickup: ['checkin_id', 'trip_id'],
   request_relief: ['checkin_id', 'trip_id', 'relief_revision', 'parked_confirmed'],
   acknowledge_relief: ['checkin_id', 'trip_id', 'relief_revision'],
   close_relief: ['checkin_id', 'trip_id', 'relief_revision'],
+  assign_relief: ['checkin_id', 'trip_id', 'relief_revision', 'replacement_checkin_id'],
+  withdraw_handoff: ['checkin_id', 'trip_id', 'handoff_id'],
+  accept_handoff: ['checkin_id', 'trip_id', 'handoff_id', 'parked_confirmed'],
+  decline_handoff: ['checkin_id', 'trip_id', 'handoff_id'],
+  complete_handoff: ['checkin_id', 'trip_id', 'handoff_id', 'parked_confirmed'],
   add_fuel: ['checkin_id', 'truck_id', 'trip_id', 'quantity', 'unit', 'total_cost', 'odometer', 'notes'],
 });
 const ERROR_STATUS = Object.freeze({
@@ -28,6 +33,7 @@ const ERROR_STATUS = Object.freeze({
   driver_unavailable: 409, truck_unavailable: 409, trip_active: 409, trip_not_active: 409,
   pickup_changed: 409, pickup_pending: 409,
   relief_changed: 409, relief_pending: 409,
+  handoff_changed: 409, replacement_unavailable: 409,
   request_conflict: 409, request_scope_changed: 409, membership_changed: 409,
   odometer_reversed: 409, truck_limit: 409, truck_exists: 409, stale_location: 409,
   operations_rate_limited: 429, fleet_too_large: 503,
@@ -96,6 +102,10 @@ function parseOperation(body, now = Date.now()) {
     break;
   case 'end_trip':
     if (body.mode !== 'driver' || !addId('trip_id') || !addNumber('odometer_end', 0, 10000000) || !addText('notes', 500)) return null;
+    // The same trip can return to the original operator during their shift.
+    // Keep a legacy arrival distinct from one carrying an explicit revision 0.
+    if (Object.hasOwn(body, 'relief_revision') &&
+      (!addNumber('relief_revision', 0, 2147483647, true) || !Number.isSafeInteger(body.relief_revision))) return null;
     if (Object.hasOwn(body, 'needs_pickup')) {
       if (typeof body.needs_pickup !== 'boolean') return null;
       data.needs_pickup = body.needs_pickup;
@@ -108,10 +118,23 @@ function parseOperation(body, now = Date.now()) {
     break;
   case 'request_relief':
   case 'acknowledge_relief':
+  case 'assign_relief':
   case 'close_relief':
-    if ((body.action === 'acknowledge_relief') !== (body.mode === 'manager') || !addId('trip_id')) return null;
+    if (['acknowledge_relief', 'assign_relief'].includes(body.action) !== (body.mode === 'manager') || !addId('trip_id')) return null;
     if (!addNumber('relief_revision', 0, 2147483647, true) || !Number.isSafeInteger(body.relief_revision)) return null;
+    if (body.action === 'assign_relief' && (!addId('replacement_checkin_id') ||
+      body.checkin_id.toLowerCase() === body.replacement_checkin_id.toLowerCase())) return null;
     if (body.action === 'request_relief') {
+      if (!Object.hasOwn(body, 'parked_confirmed') || body.parked_confirmed !== true) return null;
+      data.parked_confirmed = true;
+    }
+    break;
+  case 'withdraw_handoff':
+  case 'accept_handoff':
+  case 'decline_handoff':
+  case 'complete_handoff':
+    if ((body.action === 'withdraw_handoff') !== (body.mode === 'manager') || !addId('trip_id') || !addId('handoff_id')) return null;
+    if (body.action === 'accept_handoff' || body.action === 'complete_handoff') {
       if (!Object.hasOwn(body, 'parked_confirmed') || body.parked_confirmed !== true) return null;
       data.parked_confirmed = true;
     }
@@ -157,6 +180,53 @@ function projectRelief(shift, asOf) {
     (relief.acknowledged_at === null || stamp(relief.acknowledged_at) &&
       Date.parse(relief.acknowledged_at) >= Date.parse(relief.requested_at) && Date.parse(relief.acknowledged_at) <= Date.parse(asOf)));
   return { relief_revision, relief: { trip_id: relief.trip_id, requested_at: relief.requested_at, acknowledged_at: relief.acknowledged_at } };
+}
+// A driver sees only their own side of an open assignment. Check that side
+// against their current shift without requiring or revealing another check-in.
+function projectHandoffs(value, actor, truckIds, drivers, checkins, activeTrips) {
+  if (!Object.hasOwn(value, 'handoffs')) return {};
+  const asOf = Date.parse(value.as_of);
+  const activeDrivers = new Set(drivers.filter(d => d.active).map(d => d.id));
+  const shifts = new Map(checkins.map(c => [c.driver_id, c]));
+  const trips = new Map(activeTrips.map(t => [t.id, t]));
+  const occupied = new Set(activeTrips.map(t => t.driver_id));
+  const assigned = new Set(), replacements = new Set();
+  let completed = 0, previous = asOf;
+  requireValue(shifts.size === checkins.length);
+  const handoffs = list(value.handoffs, 250, row => {
+    const { id, trip_id, truck_id, from_driver_id: from, to_driver_id: to, from_name, to_name,
+      assigned_at, accepted_at, completed_at } = row;
+    requireValue(isUuid(trip_id) && truckIds.has(truck_id) && isUuid(from) && isUuid(to) &&
+      from.toLowerCase() !== to.toLowerCase() && (actor === null || actor === from || actor === to) &&
+      nullable(from_name, name => text(name, 500)) && nullable(to_name, name => text(name, 500)) &&
+      stamp(assigned_at) && nullable(accepted_at, stamp) && nullable(completed_at, stamp));
+    const start = Date.parse(assigned_at);
+    requireValue(start <= asOf && (accepted_at === null || Date.parse(accepted_at) >= start && Date.parse(accepted_at) <= asOf));
+    if (completed_at !== null) {
+      // Completed handoffs can outlive both the visible trip window and roster.
+      const end = Date.parse(completed_at);
+      requireValue(++completed <= 50 && accepted_at !== null && end >= Date.parse(accepted_at) && end <= previous);
+      previous = end;
+    } else {
+      const trip = trips.get(trip_id);
+      requireValue(trip && trip.truck_id === truck_id && trip.driver_id === from && Date.parse(trip.started_at) <= start &&
+        !occupied.has(to) && !assigned.has(trip_id) && !replacements.has(to));
+      assigned.add(trip_id);
+      replacements.add(to);
+      if (actor === null || actor === from) {
+        const relief = shifts.get(from)?.relief;
+        requireValue(activeDrivers.has(from) && relief?.trip_id === trip_id && relief.acknowledged_at !== null &&
+          Date.parse(relief.acknowledged_at) <= start);
+      }
+      if (actor === null || actor === to) {
+        const shift = shifts.get(to);
+        requireValue(activeDrivers.has(to) && shift?.availability === 'available' && Date.parse(shift.checked_in_at) <= start);
+      }
+    }
+    return { id, trip_id, truck_id, from_driver_id: from, to_driver_id: to, from_name, to_name,
+      assigned_at, accepted_at, completed_at };
+  });
+  return { handoffs };
 }
 function projectSnapshot(value, expectedMode) {
   requireValue(isJsonObject(value) && value.version === 1 && stamp(value.as_of) &&
@@ -205,7 +275,10 @@ function projectSnapshot(value, expectedMode) {
   for (const shift of checkins) {
     if (!shift.relief) continue;
     const active = active_trips.find(t => t.id === shift.relief.trip_id);
-    requireValue(active && active.driver_id === shift.driver_id && Date.parse(active.started_at) >= Date.parse(shift.checked_in_at) &&
+    // A replacement can check in after departure. The request must still
+    // follow both check-in (projectRelief) and the original trip start.
+    requireValue(active && active.driver_id === shift.driver_id &&
+      (Array.isArray(value.handoffs) || Date.parse(active.started_at) >= Date.parse(shift.checked_in_at)) &&
       Date.parse(active.started_at) <= Date.parse(shift.relief.requested_at));
   }
   const recent_trips = list(value.recent_trips, 100, trip(false));
@@ -220,13 +293,16 @@ function projectSnapshot(value, expectedMode) {
   });
   return { version: 1, as_of: value.as_of, fleet: { id: value.fleet.id, company_name: value.fleet.company_name },
     viewer: { role: expectedMode, driver_id: actor }, trucks, drivers, checkins, active_trips, recent_trips, fuel_entries,
+    ...projectHandoffs(value, actor, truckIds, drivers, checkins, active_trips),
     limits: { recent_trips: 100, fuel_entries: 100 } };
 }
 function projectMutation(value, operation) {
   requireValue(isJsonObject(value) && value.request_id === operation.request_id && value.action === operation.action &&
     isUuid(value.entity_id) && typeof value.replayed === 'boolean');
-  const tripBound = ['acknowledge_pickup', 'confirm_pickup', 'cancel_pickup', 'request_relief', 'acknowledge_relief', 'close_relief'];
-  if (tripBound.includes(operation.action) || operation.data.needs_pickup) {
+  const tripBound = ['acknowledge_pickup', 'confirm_pickup', 'cancel_pickup', 'request_relief', 'acknowledge_relief', 'close_relief',
+    'assign_relief', 'withdraw_handoff', 'accept_handoff', 'decline_handoff', 'complete_handoff'];
+  if (tripBound.includes(operation.action) || operation.data.needs_pickup ||
+      operation.action === 'end_trip' && Object.hasOwn(operation.data, 'relief_revision')) {
     requireValue(value.entity_id.toLowerCase() === operation.data.trip_id.toLowerCase());
   }
   return { request_id: value.request_id, action: value.action, entity_id: value.entity_id, replayed: value.replayed };

@@ -333,6 +333,7 @@ const operationIds = {
   truck: '00000003-1234-4123-8123-123456789abc', checkin: '00000004-1234-4123-8123-123456789abc',
   trip: '00000005-1234-4123-8123-123456789abc', fuel: '00000006-1234-4123-8123-123456789abc',
   request: '00000007-1234-4123-8123-123456789abc', other: '00000008-1234-4123-8123-123456789abc',
+  replacement: '00000009-1234-4123-8123-123456789abc', handoff: '0000000a-1234-4123-8123-123456789abc',
 };
 const operationTime = '2026-12-11T05:00:00Z';
 function operationsSnapshot(mode = 'manager') {
@@ -519,6 +520,137 @@ test('relief writes require explicit parked confirmation to open and bind role, 
   }
 });
 
+function handoffSnapshot(role) {
+  const ids = operationIds;
+  const data = operationsSnapshot(role === 'manager' ? 'manager' : 'driver');
+  const from = data.checkins[0];
+  Object.assign(from, { availability: 'break', relief_revision: 2,
+    relief: { trip_id: ids.trip, requested_at: operationTime, acknowledged_at: operationTime } });
+  const to = { id: ids.replacement, driver_id: ids.other, checked_in_at: operationTime, availability: 'available',
+    location_sharing: false, location_revision: 0, location: null, relief_revision: 0, relief: null };
+  if (role === 'replacement') {
+    data.viewer.driver_id = ids.other;
+    data.checkins = []; data.drivers = []; data.fuel_entries = [];
+  }
+  if (role !== 'original') {
+    data.drivers.push({ id: ids.other, name: 'Replacement', active: true });
+    data.checkins.push(to);
+  }
+  data.handoffs = [{ id: ids.handoff, trip_id: ids.trip, truck_id: ids.truck, from_driver_id: ids.driver,
+    to_driver_id: ids.other, from_name: 'Original', to_name: 'Replacement', assigned_at: operationTime,
+    accepted_at: null, completed_at: null }];
+  return data;
+}
+
+test('handoffs are limited to the manager and the two participants, without exposing the other shift or extra fields', async () => {
+  for (const role of ['manager', 'original', 'replacement']) {
+    const f = fixture(), expected = handoffSnapshot(role), mode = expected.viewer.role;
+    for (const accepted_at of [null, operationTime]) {
+      expected.handoffs[0].accepted_at = accepted_at;
+      const data = structuredClone(expected);
+      Object.assign(data.handoffs[0], { latitude: 37, checkin_id: operationIds.checkin, reason: 'private', parked_confirmed: true });
+      f.respond = () => Response.json({ ok: true, operations: data });
+      assert.deepEqual(structuredClone(await f.api.getFleetOperations(mode)), { status: 'ready', data: expected });
+    }
+    expected.checkins = []; expected.active_trips = [];
+    expected.handoffs[0].completed_at = operationTime;
+    expected.drivers = [];
+    assert.deepEqual(fleetOperationsFrom(expected, mode), expected, 'completion survives checkout and the visible trip window');
+    if (role !== 'manager') {
+      expected.handoffs[0][role === 'original' ? 'from_driver_id' : 'to_driver_id'] = operationIds.fuel;
+      assert.throws(() => fleetOperationsFrom(expected, mode));
+    }
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('a continuing trip can predate a replacement shift but a new relief request must follow both', () => {
+  const board = handoffSnapshot('original');
+  board.active_trips[0].started_at = '2026-12-11T04:30:00Z';
+  board.handoffs = []; // The last transfer may already be outside the history window.
+  assert.deepEqual(fleetOperationsFrom(board, 'driver'), board);
+  board.checkins[0].relief.requested_at = '2026-12-11T04:59:00Z';
+  assert.throws(() => fleetOperationsFrom(board, 'driver'));
+});
+
+test('conflicting assignments, unacknowledged requests and inconsistent handoff histories fail closed', () => {
+  const earlier = '2026-12-11T04:59:00Z', later = '2026-12-11T05:01:00Z';
+  for (const edit of [
+    (h, b) => { b.handoffs = null; }, (h, b) => { b.handoffs.push({ ...h, id: operationIds.request }); },
+    (h, b) => { b.checkins.push({ ...b.checkins[0], id: operationIds.request }); },
+    (h, b) => { b.checkins[0].relief.acknowledged_at = null; }, (h, b) => { b.checkins[1].availability = 'break'; },
+    (h, b) => { b.drivers[1].active = false; }, (h, b) => { b.active_trips = []; },
+    h => { h.to_driver_id = h.from_driver_id; }, h => { h.from_name = 'x'.repeat(501); },
+    h => { h.trip_id = operationIds.request; }, h => { h.truck_id = operationIds.other; },
+    h => { h.assigned_at = earlier; }, h => { h.assigned_at = later; }, h => { h.accepted_at = earlier; },
+    h => { h.completed_at = operationTime; }, h => { h.accepted_at = operationTime; h.completed_at = earlier; },
+    h => { h.accepted_at = operationTime; h.completed_at = later; },
+  ]) {
+    const board = handoffSnapshot('manager');
+    edit(board.handoffs[0], board);
+    assert.throws(() => fleetOperationsFrom(board, 'manager'), String(edit));
+  }
+  const board = handoffSnapshot('manager');
+  board.handoffs = Array.from({ length: 50 }, (_, index) => ({ ...board.handoffs[0],
+    id: index.toString(16).padStart(8, '0') + '-1234-4123-8123-123456789abc',
+    accepted_at: operationTime, completed_at: operationTime }));
+  assert.equal(fleetOperationsFrom(board, 'manager').handoffs.length, 50);
+  board.handoffs.push({ ...board.handoffs[0], id: '000000ff-1234-4123-8123-123456789abc' });
+  assert.throws(() => fleetOperationsFrom(board, 'manager'));
+});
+
+test('handoff writes require the exact role, shift, trip, request and applicable parked confirmations', async () => {
+  const trip_id = operationIds.trip, handoff_id = operationIds.handoff, replacement_checkin_id = operationIds.replacement;
+  for (const command of [
+    operationCommand('assign_relief', { mode: 'manager', trip_id, relief_revision: 1, replacement_checkin_id }),
+    operationCommand('withdraw_handoff', { mode: 'manager', trip_id, handoff_id }),
+    operationCommand('accept_handoff', { checkin_id: replacement_checkin_id, trip_id, handoff_id, parked_confirmed: true }),
+    operationCommand('decline_handoff', { checkin_id: replacement_checkin_id, trip_id, handoff_id }),
+    operationCommand('complete_handoff', { trip_id, handoff_id, parked_confirmed: true }),
+  ]) {
+    const f = fixture(), write = value => f.api.writeFleetOperation(value, f.api.getFleetAccountVersion());
+    for (const invalid of [
+      { mode: command.mode === 'manager' ? 'driver' : 'manager' }, { checkin_id: undefined }, { trip_id: undefined },
+      { reason: 'private' }, { latitude: 37 }, { to_driver_id: operationIds.other },
+      ...(command.action === 'assign_relief' ? [{ relief_revision: 1.5 }, { relief_revision: undefined },
+        { replacement_checkin_id: undefined }, { replacement_checkin_id: operationIds.checkin.toUpperCase() }, { handoff_id }]
+        : [{ handoff_id: undefined }, { handoff_id: 'bad' }, { replacement_checkin_id }]),
+      ...(command.parked_confirmed ? [false, undefined, 1, 'true'] : [true]).map(parked_confirmed => ({ parked_confirmed })),
+    ]) {
+      assert.deepEqual(structuredClone(await write({ ...command, ...invalid })), { status: 'rejected', reason: 'invalid_request' });
+    }
+    assert.equal(f.calls.length, 0);
+    f.respond = () => operationSuccess(command, { entity_id: trip_id, replayed: true });
+    assert.deepEqual(structuredClone(await write(command)), { status: 'ready', data: {
+      request_id: command.request_id, action: command.action, entity_id: trip_id, replayed: true,
+    } });
+    assert.deepEqual(JSON.parse(operationCalls(f)[0].init.body), command);
+    f.respond = () => operationSuccess(command, { entity_id: handoff_id });
+    assert.equal((await write(command)).status, 'uncertain');
+    assert.equal(operationCalls(f).length, 2);
+    assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
+  }
+});
+
+test('arrival on a continuing trip carries the current relief revision and requires a matching trip receipt', async () => {
+  const trip_id = operationIds.trip;
+  for (const relief_revision of [0, 4]) {
+    const f = fixture(), write = value => f.api.writeFleetOperation(value, f.api.getFleetAccountVersion());
+    const command = operationCommand('end_trip', { trip_id, relief_revision, odometer_end: 100 });
+    for (const invalid of [null, undefined, -1, 0.5, '2', 2_147_483_648]) {
+      assert.deepEqual(structuredClone(await write({ ...command, relief_revision: invalid })),
+        { status: 'rejected', reason: 'invalid_request' });
+    }
+    assert.equal(f.calls.length, 0);
+    f.respond = () => operationSuccess(command, { entity_id: trip_id });
+    assert.equal((await write(command)).status, 'ready');
+    assert.deepEqual(JSON.parse(operationCalls(f)[0].init.body), command);
+    f.respond = () => operationSuccess(command, { entity_id: operationIds.other, replayed: true });
+    assert.equal((await write(command)).status, 'uncertain');
+    assert.equal(operationCalls(f).length, 2);
+  }
+});
+
 test('every operation sends one exact action with a stable request UUID and scope preconditions', async () => {
   const commands = [
     operationCommand('register_truck', { unit_number: 'Unit 2', description: 'Box truck' }),
@@ -581,6 +713,8 @@ test('operations report disabled, account and business errors without retrying a
     [409, 'pickup_pending', { status: 'rejected', reason: 'pickup_pending' }],
     [409, 'relief_changed', { status: 'rejected', reason: 'relief_changed' }],
     [409, 'relief_pending', { status: 'rejected', reason: 'relief_pending' }],
+    [409, 'handoff_changed', { status: 'rejected', reason: 'handoff_changed' }],
+    [409, 'replacement_unavailable', { status: 'rejected', reason: 'replacement_unavailable' }],
     [409, 'request_conflict', { status: 'rejected', reason: 'request_conflict' }],
     [403, 'location_sharing_off', { status: 'rejected', reason: 'location_sharing_off' }],
     [409, 'stale_location', { status: 'rejected', reason: 'stale_location' }],

@@ -76,7 +76,203 @@ const receipt = command => ({ status: 'ready', data: {
   request_id: command.request_id, action: command.action, entity_id: SHIFT, replayed: false,
 } });
 
-async function mount({ mode = 'manager', expectedFleetId, read = async m => ready(snapshot(m)),
+function handoffBoard(role) {
+  const board = snapshot();
+  const [replacement, original] = board.checkins;
+  Object.assign(original, { availability: 'break', relief_revision: 3,
+    relief: { trip_id: TRIP, requested_at: stamp(10), acknowledged_at: stamp(8) } });
+  board.handoffs = [{ id: randomUUID(), trip_id: TRIP, truck_id: TRUCK, from_driver_id: PEER, to_driver_id: DRIVER,
+    from_name: 'Blair Example', to_name: 'Avery Example', assigned_at: stamp(6), accepted_at: null, completed_at: null }];
+  if (role === 'manager') return board;
+  const own = role === 'original' ? original : replacement;
+  return snapshot('driver', { checkins: [own], active_trips: board.active_trips, handoffs: board.handoffs,
+    viewer: { role: 'driver', driver_id: own.driver_id }, drivers: board.drivers.filter(row => row.id === own.driver_id) });
+}
+
+const handoffReceipt = command => ({ status: 'ready', data: {
+  request_id: command.request_id, action: command.action, entity_id: command.trip_id, replayed: false,
+} });
+
+test('only acknowledged requests on supported boards can be assigned to a searched available shift', async t => {
+  const data = handoffBoard('manager');
+  const [candidate, original] = data.checkins;
+  delete data.handoffs;
+  const choose = formatString(copy.chooseReplacementLabel, { driver: 'Blair Example', unit: 'Truck 12' });
+  const option = driver => formatString(copy.replacementShift, { driver, time: new Date(candidate.checked_in_at).toLocaleString() });
+  const f = await mount({ read: async () => ready(data), write: async () => ({ status: 'rejected', reason: 'replacement_unavailable' }) });
+  t.after(f.close);
+  assert.ok(!f.has(choose), 'legacy snapshot');
+  data.handoffs = []; original.relief.acknowledged_at = null;
+  await f.press(copy.refresh); assert.ok(!f.has(choose), 'unacknowledged request');
+  original.relief.acknowledged_at = stamp(8);
+  await f.press(copy.refresh); await f.press(choose);
+  assert.ok(f.has(option('Avery Example')));
+  for (const name of ['Blair Example', 'Casey Example', 'Devon Example']) assert.ok(!f.has(option(name)), name);
+  await f.input(copy.findReplacement, 'unlisted');
+  assert.ok(f.text().includes(copy.noReplacement)); assert.ok(!f.has(option('Avery Example')));
+  await f.input(copy.findReplacement, 'avery');
+  await f.press(option('Avery Example'));
+  assert.ok(f.alerts.at(-1)[1].includes('Truck 12')); assert.ok(f.alerts.at(-1)[1].includes('Avery Example'));
+  assert.deepEqual(f.writes, []);
+  await f.confirm(copy.assignRelief);
+  const { command } = f.writes[0];
+  assert.deepEqual(command, { mode: 'manager', action: 'assign_relief', expected_fleet_id: FLEET,
+    checkin_id: original.id, trip_id: TRIP, relief_revision: 3, replacement_checkin_id: candidate.id,
+    request_id: command.request_id });
+  assert.equal(f.writes.length, 1); assert.ok(f.text().includes(copy.replacementUnavailable));
+  assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('a replacement already assigned to another truck is excluded until that assignment closes', async t => {
+  const data = handoffBoard('manager');
+  const [candidate, , second] = data.checkins;
+  const secondTrip = randomUUID();
+  Object.assign(second, { relief_revision: 1, relief: { trip_id: secondTrip, requested_at: stamp(8), acknowledged_at: stamp(7) } });
+  data.active_trips.push(trip({ id: secondTrip, truck_id: SECOND_TRUCK, driver_id: BREAK, driver_name: 'Casey Example' }));
+  const choose = formatString(copy.chooseReplacementLabel, { driver: 'Casey Example', unit: 'Van 3' });
+  const candidateLabel = formatString(copy.replacementShift, { driver: 'Avery Example', time: new Date(candidate.checked_in_at).toLocaleString() });
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  assert.equal(f.stat(copy.available), '0');
+  await f.press(choose);
+  assert.ok(!f.has(candidateLabel)); assert.ok(f.text().includes(copy.noReplacement));
+  data.handoffs = [];
+  await f.press(copy.refresh); await f.press(choose);
+  assert.equal(f.stat(copy.available), '1');
+  assert.ok(f.has(candidateLabel)); assert.deepEqual(f.writes, []);
+});
+
+test('the owner can withdraw a confirmed assignment but cannot perform either driver confirmation', async t => {
+  const data = handoffBoard('manager');
+  const handoff = data.handoffs[0];
+  handoff.accepted_at = stamp(2);
+  const withdraw = formatString(copy.withdrawLabel, { unit: 'Truck 12' });
+  const f = await mount({ read: async () => ready(data), write: async () => ({ status: 'rejected', reason: 'handoff_changed' }) });
+  t.after(f.close);
+  assert.ok(!f.has(copy.acceptHandoff)); assert.ok(!f.has(copy.completeHandoff)); assert.ok(!f.has(copy.declineHandoff));
+  assert.ok(f.text().includes(formatString(copy.handoffAssigned, { driver: handoff.to_name })));
+  await f.press(withdraw); await f.press(copy.refresh); await f.confirm(copy.withdrawHandoff);
+  assert.deepEqual(f.writes, [], 'a prompt from an earlier snapshot is inert');
+  await f.press(withdraw); await f.confirm(copy.withdrawHandoff);
+  const { command } = f.writes[0];
+  assert.deepEqual(command, { mode: 'manager', action: 'withdraw_handoff', expected_fleet_id: FLEET,
+    checkin_id: data.checkins[1].id, trip_id: TRIP, handoff_id: handoff.id, request_id: command.request_id });
+  assert.ok(f.text().includes(copy.handoffChanged));
+});
+
+test('the replacement can meet or decline and only the original driver can confirm the key exchange', async t => {
+  const data = handoffBoard('replacement'), handoff = data.handoffs[0];
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'accept_handoff') handoff.accepted_at = stamp(2);
+    if (command.action === 'decline_handoff') data.handoffs = [];
+    return handoffReceipt(command);
+  } }); t.after(f.close);
+  assert.ok(f.text().includes(copy.incomingHandoff)); assert.ok(f.text().includes(copy.assignmentEnds));
+  assert.ok(f.text().includes(formatString(copy.meetDriver, { driver: handoff.from_name, unit: 'Truck 12' })));
+  assert.ok(!f.has(copy.completeHandoff)); assert.ok(!f.has(copy.closeRelief));
+  await f.press(copy.acceptHandoff); await f.changeAccount(); await f.confirm(copy.acceptHandoff);
+  assert.deepEqual(f.writes, [], 'switching accounts invalidates the parked prompt');
+  await f.press(copy.acceptHandoff); await f.confirm(copy.acceptHandoff);
+  assert.ok(!f.has(copy.acceptHandoff)); assert.ok(!f.has(copy.completeHandoff));
+  assert.ok(f.text().includes(copy.handoffNext));
+  await f.press(copy.declineHandoff); assert.equal(f.writes.length, 1);
+  await f.confirm(copy.declineHandoff);
+  const [accepted, declined] = f.writes.map(row => row.command);
+  const base = { mode: 'driver', expected_fleet_id: FLEET, checkin_id: SHIFT, trip_id: TRIP, handoff_id: handoff.id };
+  assert.deepEqual(accepted, { ...base, action: 'accept_handoff', parked_confirmed: true, request_id: accepted.request_id });
+  assert.deepEqual(declined, { ...base, action: 'decline_handoff', request_id: declined.request_id });
+  assert.ok(!f.has(copy.declineHandoff)); assert.deepEqual(f.locationCalls, []);
+
+  const outgoing = handoffBoard('original');
+  const g = await mount({ mode: 'driver', read: async () => ready(outgoing), write: async command => handoffReceipt(command) }); t.after(g.close);
+  assert.ok(!g.has(copy.acceptHandoff)); assert.ok(!g.has(copy.completeHandoff)); assert.ok(g.has(copy.closeRelief));
+  assert.equal(g.props(copy.endTrip).disabled, true);
+  outgoing.handoffs[0].accepted_at = stamp(2);
+  await g.press(copy.refresh); await g.press(copy.completeHandoff);
+  assert.deepEqual(g.writes, []); await g.confirm(copy.completeHandoff);
+  assert.deepEqual(g.writes[0].command, { mode: 'driver', action: 'complete_handoff', expected_fleet_id: FLEET,
+    checkin_id: outgoing.checkins[0].id, trip_id: TRIP, handoff_id: outgoing.handoffs[0].id,
+    parked_confirmed: true, request_id: g.writes[0].command.request_id });
+  assert.deepEqual(g.locationCalls, []);
+});
+
+test('each parked handoff retry needs a fresh confirmation and reuses the original request', async () => {
+  for (const [role, label, detail] of [['replacement', copy.acceptHandoff, copy.acceptDetail],
+    ['original', copy.completeHandoff, copy.completeDetail]]) {
+    const data = handoffBoard(role);
+    if (role === 'original') data.handoffs[0].accepted_at = stamp(2);
+    const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+    try {
+      await f.press(label); assert.ok(f.alerts.at(-1)[1].includes(detail)); await f.confirm(label);
+      assert.ok(!f.has(retryLabel(label)));
+      await f.press(copy.refresh); assert.equal(f.props(copy.checkOut).disabled, false);
+      await f.press(retryLabel(label)); assert.equal(f.writes.length, 1);
+      assert.equal(f.alerts.length, 2); assert.ok(f.alerts.at(-1)[1].includes(detail));
+      await f.press(copy.refresh); await f.confirm(label); assert.equal(f.writes.length, 1);
+      await f.press(retryLabel(label)); await f.confirm(label);
+      assert.equal(f.writes.length, 2); assert.deepEqual(f.writes[0], f.writes[1]);
+    } finally { await f.close(); }
+  }
+});
+
+test('arrivals on a handoff-capable board carry the revision even when the same truck comes back', async t => {
+  const data = snapshot('driver', { checkins: [shift({ availability: 'on_trip', relief_revision: 4, relief: null })],
+    active_trips: [trip({ driver_id: DRIVER })], handoffs: [] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => handoffReceipt(command) });
+  t.after(f.close);
+  await f.press(copy.endTrip); await f.press(copy.requestPickup);
+  assert.equal(f.writes[0].command.action, 'end_trip');
+  assert.equal(f.writes[0].command.relief_revision, 4);
+  assert.equal(f.writes[0].command.needs_pickup, true);
+});
+
+test('Activity preserves the completed handoff names and time even after the trip leaves recent history', async t => {
+  const data = handoffBoard('manager'), completed = data.handoffs[0];
+  Object.assign(completed, { accepted_at: stamp(3), completed_at: stamp(1) });
+  data.drivers[0].name = 'Renamed driver';
+  data.active_trips = []; data.recent_trips = []; data.checkins = [];
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  assert.ok(f.text().includes(copy.handoffHistory));
+  assert.ok(f.text().includes(formatString(copy.handoffRecord, { from: completed.from_name, unit: 'Truck 12', to: completed.to_name })));
+  assert.ok(f.text().includes(formatString(copy.handoffTime, { time: new Date(completed.completed_at).toLocaleString() })));
+  assert.ok(!f.has(copy.completeHandoff)); assert.deepEqual(f.writes, []);
+});
+
+test('synthetic walkthrough shares a single truck through Manager, Casey, Alex and Activity', async () => {
+  const mock = load('./fixtures/fleet-preview-mocks.jsx', { react: React }, {
+    structuredClone, Event, window: { dispatchEvent() {} },
+  });
+  mock.resetHandoffBoard();
+  const visit = async (role, interact) => {
+    mock.chooseViewer(role);
+    const f = await mount({ mode: role === 'manager' ? 'manager' : 'driver', mock });
+    try { await interact(f); } finally { await f.close(); }
+  };
+  await visit('manager', async f => {
+    await f.press(formatString(copy.chooseReplacementLabel, { driver: 'Alex Morgan', unit: 'Truck 102' }));
+    const candidate = f.text().find(value => value.startsWith('Casey Brooks · '));
+    assert.ok(candidate);
+    await f.press(candidate); await f.confirm(copy.assignRelief);
+    assert.equal(mock.reliefProgress(), 'assigned');
+  });
+  await visit('replacement', async f => {
+    await f.press(copy.acceptHandoff); await f.confirm(copy.acceptHandoff);
+    assert.equal(mock.reliefProgress(), 'together');
+    assert.equal(mock.handoffOperator(), 'Alex Morgan');
+  });
+  await visit('driver', async f => {
+    await f.press(copy.completeHandoff); await f.confirm(copy.completeHandoff);
+    assert.equal(mock.reliefProgress(), 'complete');
+    assert.equal(mock.handoffOperator(), 'Casey Brooks');
+    assert.ok(f.text().includes(copy.onBreak));
+  });
+  await visit('manager', async f => {
+    await f.press(copy.activity);
+    assert.ok(f.text().includes(formatString(copy.handoffRecord, { from: 'Alex Morgan', unit: 'Truck 102', to: 'Casey Brooks' })));
+  });
+});
+
+async function mount({ mode = 'manager', expectedFleetId, mock, read = async m => ready(snapshot(m)),
   write = async command => receipt(command), location = {} } = {}) {
   const urls = [], routes = [], alerts = [], reads = [], writes = [], locationCalls = [];
   const listeners = new Set(), accounts = new Set(), intervals = new Map(), timeouts = new Map();
@@ -125,7 +321,7 @@ async function mount({ mode = 'manager', expectedFleetId, read = async m => read
   };
   const globals = { Date: Clock, ...timers };
   deps['../lib/fleetLocation'] = load('../lib/fleetLocation.ts', deps, globals);
-  deps['../hooks/useFleetOperations'] = load('../hooks/useFleetOperations.ts', deps, globals);
+  deps['../hooks/useFleetOperations'] = mock ?? load('../hooks/useFleetOperations.ts', deps, globals);
   const { FleetOperationsPanel } = load('../components/FleetOperationsPanel.tsx', deps, globals);
   const renderer = createRoot();
   const { container } = renderer;

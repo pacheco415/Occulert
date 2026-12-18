@@ -28,6 +28,7 @@ Availability is a driver's work status, never a computed safety clearance.
 | Location | Read a driver's voluntarily shared last point and its time/accuracy | Opt in per check-in; explicitly update one point; remove sharing |
 | Invitations | Create, share, replace or revoke one-time invitation links | Accept invitation using the existing website flow |
 | Driver relief | Review open requests and acknowledge each one | Confirm you are parked on an active trip, request relief and close the request after coordinating |
+| Replacement driver | Assign an available driver, withdraw an offer and review completed handoffs | Confirm arrival at the truck or decline as the replacement. The original driver confirms the key exchange. |
 | Safety | Read the existing protected session summary | Open Home's pre-drive path and use existing monitoring |
 
 The current manager role is the verified account that owns the fleet. It does
@@ -99,8 +100,8 @@ does not detect parking. It places the driver on break and keeps the trip
 open with the same truck. Other drivers cannot claim the truck. The driver
 cannot mark themselves available or record arrival with an open request.
 
-Contact dispatch directly to arrange help. This board sends no push alert,
-calls no emergency service and does not assign a replacement. The manager
+Contact dispatch directly to arrange help. This request does not call
+emergency services. The manager
 must refresh to see requests on the overview, oldest first. Acknowledgment
 records the first time the manager acknowledged the request. The driver
 refreshes to see it. Acknowledgment by itself changes no assignment.
@@ -120,6 +121,48 @@ operation receipts, including action names, remain. Request and close both
 advance the revision so delayed commands cannot change a later request on
 the same trip. Retrying a request after a lost response requires refreshing,
 confirming that the driver is parked again and reusing the original UUID.
+
+### Replacement drivers and key exchange
+
+1. After acknowledging a request, the owner selects **Choose a replacement**.
+   Search checks the active, checked-in drivers who are available, have no
+   truck and have no other relief assignment. Confirm the driver and truck.
+   Arrange the meeting directly and refresh each board after changes.
+2. The replacement sees the offer under **My shift**. Only when both drivers
+   are parked together does the replacement confirm **I’m at the truck**.
+   The original driver still holds the active trip and the truck.
+3. After giving the replacement the keys, the original driver selects
+   **Confirm key exchange**. This transfers the existing trip atomically.
+   The original driver stays on break. The replacement becomes the current
+   operator. The route, departure time, odometer, notes and fuel stay on the
+   same trip. Arrival remains a separate action.
+4. In **Activity**, review the truck, both recorded names and the exchange
+   time. The manager sees the fleet's latest 50 completed handoffs. Drivers
+   see up to 50 of their own. Open offers are independent of that limit.
+
+The two confirmations are self-reported. They do not verify physical
+presence, fitness or key possession. Keep coordinating directly. An offer
+excludes the replacement from the available count. The manager may withdraw
+it or the replacement may decline before the exchange. If the replacement
+takes a break or starts another trip the offer clears and the original
+request stays open. Closing the request, checking out or leaving the fleet
+clears pending assignments. Neither driver inherits the other's location
+sharing choices. Handoffs collect no coordinates or medical information.
+
+The database checks the acting account, fleet, live check-ins, active
+trip and specific assignment again on each change. Assignment and transfer
+advance the original shift's relief revision. A newer client sends that
+revision with arrival too. If the same driver takes back a trip during the
+same check-in, an older client without a revision cannot record its arrival.
+Refreshing and explicitly retrying a confirmation requires reconfirming it.
+The original request UUID prevents duplicate changes.
+
+Pending assignment rows are removed on cancellation. Completed rows store
+the trip, truck, driver, check-in and participant account references, the
+recorded names and timestamps. They remain linked to the trip and shifts,
+so deleting a linked trip or check-in can remove the history. The work
+board exposes no other participant's check-in or account identifier in
+these rows. The normal fleet trip view shows the current or final operator.
 
 ## Location boundary
 
@@ -199,6 +242,9 @@ sync, and does not claim to resolve a lost response across app termination.
    that environment instead of reapplying the file.
    For relief support, review and apply the separate forward migration
    `20261218050500_fleet_driver_relief.sql` after the base operations schema.
+   For handoffs, apply and verify `20261218062000_fleet_relief_handoffs.sql`
+   after relief and before merging dependent code. Verify that both the
+   wrapper and base functions are restricted to the service role.
    Do not replay the original migration on an upgraded database.
 3. Independently verify tables, indexes, constraints, service grants, RLS,
    function execution ACLs and the driver-membership cleanup trigger. Use
@@ -218,6 +264,8 @@ sync, and does not claim to resolve a lost response across app termination.
    Confirm both the manager and the driver have builds with relief support
    first. Older managers cannot see these requests. On a pre-relief server the
    updated driver UI hides relief controls when the check-in lacks a revision.
+   Require handoff support on all three devices. A board without the
+   `handoffs` field keeps the existing relief controls and hides assignments.
 
 Disabling the flag stops both reads and writes to these operations routes and
 leaves existing safety paths available. It does not delete retained work data
@@ -253,6 +301,12 @@ Request relief, switch to **Manager** to acknowledge, then switch back to
 The role switch reads the shared fictional board. Two real devices require a
 manual refresh.
 
+For the full transfer, run `node native-app/scripts/preview-fleet-manager.mjs --handoff`
+and open `native-app/.cache/fleet-preview/handoff.html`. Alex has parked
+Truck 102 and the manager has acknowledged the request. Assign Casey,
+switch to **Casey** to confirm the meeting, then **Alex** to confirm the
+keys changed hands. Check **Activity** and use **Reset sample** to start over.
+
 ## Device acceptance
 
 Record exact build/source, device/iOS, tester, date and result. Use parked
@@ -277,6 +331,7 @@ unverified until exercised on that binary.
 | Outage | Reads show unavailable; uncertain writes require review. Cached locations never open after failed revalidation. Local safety remains independent. |
 | Accessibility | VoiceOver, large text, long unit/names, keyboard, small screen and landscape: tabs, fields, status and actions remain reachable and labeled. |
 | Driver relief | On a parked device, confirm the request, refresh the manager board and acknowledge it. Verify the driver's break and truck assignment persist, another driver sees no request, and closing the request leaves the trip open. |
+| Handoff | With three parked devices, test assignment, refusal, withdrawal, duplicate taps, loss of connection, checkout and a completed key exchange. Verify only the new driver can finish the trip and that an unrelated fourth driver cannot read the exchange. |
 | Relief recovery | Reopen on the same trip and test an old acknowledgment and close. Neither changes the new request. Exercise lost responses, location opt-out and checkout while waiting. |
 | Safety continuity | Use the existing pre-drive/recovery flow and monitoring, Watch and audio acceptance. Work records do not change thresholds or delivery. |
 
