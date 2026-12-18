@@ -4,7 +4,7 @@ import { nativeLocaleReviews } from '../../lib/strings/language.ts';
 
 export const columns = ['locale', 'key', 'screen', 'english', 'draft', 'priority', 'correction'];
 const screens = { navigation: 'Navigation', simulator: 'Simulator', home: 'Home', monitor: 'Monitor',
-  fleet: 'Fleet', history: 'History', settings: 'Settings', preDrive: 'Pre-drive' };
+  fleet: 'Fleet', operations: 'Fleet work', history: 'History', settings: 'Settings', preDrive: 'Pre-drive' };
 
 export function packetRows(locale) {
   if (!Object.hasOwn(nativeLocaleReviews, locale) || locale === 'en' || nativeLocaleReviews[locale].reviewed) {
