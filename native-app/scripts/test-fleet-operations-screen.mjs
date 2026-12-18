@@ -163,6 +163,144 @@ async function mount({ mode = 'manager', expectedFleetId, read = async m => read
   };
 }
 
+test('dispatch updates are opt-in, manager only, and wait 30 seconds after each completed read', async t => {
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const f = await mount({ read: async mode => ++calls === 2 ? pending.promise : ready(snapshot(mode)) });
+  t.after(f.close);
+  await f.advance(90000);
+  assert.equal(f.reads.length, 1);
+  await f.press(copy.startDispatch);
+  assert.equal(f.reads.length, 2);
+  assert.ok(f.text().includes('Fixture Fleet'), 'the current board stays visible during a dispatch check');
+  await f.advance(90000);
+  assert.equal(f.reads.length, 2, 'a slow check cannot overlap another check');
+  await act(async () => { pending.resolve(ready(snapshot())); });
+  await f.advance(29999);
+  assert.equal(f.reads.length, 2);
+  await f.advance(1);
+  assert.equal(f.reads.length, 3);
+  await f.press(copy.stopDispatch);
+  await f.advance(60000);
+  assert.equal(f.reads.length, 3);
+  await f.changeMode('driver');
+  assert.ok(!f.has(copy.startDispatch) && !f.has(copy.stopDispatch));
+  await f.advance(60000);
+  assert.deepEqual(f.reads.map(row => row.mode), ['manager', 'manager', 'manager', 'driver']);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+});
+
+test('dispatch notices count unacknowledged requests across tabs and opening the queue never acknowledges them', async t => {
+  const data = snapshot();
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.startDispatch);
+  await f.press(copy.activity);
+  assert.ok(!f.has(copy.reviewDispatch));
+  const pickup = waitingShift();
+  pickup.pickup.trip_id = randomUUID();
+  data.checkins[0] = pickup;
+  const parked = data.checkins[1];
+  parked.availability = 'break';
+  parked.relief_revision = 1;
+  parked.relief = { trip_id: TRIP, requested_at: stamp(3), acknowledged_at: null };
+  await f.advance(30000);
+  const pickups = formatString(copy.dispatchPickups, { count: 1 });
+  const relief = formatString(copy.dispatchRelief, { count: 1 });
+  for (const label of [copy.dispatchTitle, pickups, relief]) assert.ok(f.text().includes(label), label);
+  assert.ok(!f.text().includes(copy.pickupUnseen), 'the current tab stays open until review');
+  await f.press(copy.reviewDispatch);
+  assert.ok(f.text().includes(copy.pickupUnseen));
+  pickup.pickup.acknowledged_at = stamp(1);
+  await f.advance(30000);
+  assert.ok(!f.text().includes(pickups) && f.text().includes(relief));
+  parked.relief.acknowledged_at = stamp(0);
+  await f.advance(30000);
+  assert.ok(!f.text().includes(copy.dispatchTitle) && !f.has(copy.reviewDispatch));
+  assert.equal(f.stat(copy.waitingPickup), '1', 'an acknowledged rider is still waiting');
+  assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+});
+
+test('dispatch checks preserve manager drafts and never refresh or retry an unresolved write', async t => {
+  const pending = Promise.withResolvers();
+  const f = await mount({ write: () => pending.promise }); t.after(f.close);
+  await f.press(copy.startDispatch);
+  await f.press(copy.trucks);
+  await f.press(copy.addTruck); await f.input(copy.unitNumber, 'Truck 19');
+  await f.advance(60000);
+  assert.equal(f.reads.length, 2);
+  assert.equal(f.props(copy.unitNumber).value, 'Truck 19');
+  await f.press(copy.cancel);
+  await f.advance(29999);
+  assert.equal(f.reads.length, 2);
+  await f.advance(1);
+  assert.equal(f.reads.length, 3);
+  await f.press(copy.addTruck); await f.input(copy.unitNumber, 'Truck 19'); await f.press(copy.save);
+  await f.advance(60000);
+  assert.equal(f.reads.length, 3);
+  await act(async () => { pending.resolve({ status: 'uncertain' }); });
+  await f.advance(60000);
+  assert.equal(f.reads.length, 3);
+  assert.ok(!f.has(retryLabel(copy.addTruck)));
+  await f.press(copy.refresh);
+  assert.ok(f.has(retryLabel(copy.addTruck)));
+  await f.advance(60000);
+  assert.equal(f.reads.length, 4);
+  assert.equal(f.writes.length, 1);
+});
+
+test('stopping, backgrounding or changing accounts discards an in-flight dispatch read and ends polling', async () => {
+  for (const exit of ['stop', 'background', 'account']) {
+    const pending = Promise.withResolvers();
+    let calls = 0;
+    const f = await mount({ read: async () => ++calls === 3 ? pending.promise : ready(snapshot()) });
+    try {
+      await f.press(copy.startDispatch); await f.advance(30000);
+      assert.equal(f.reads.length, 3);
+      if (exit === 'stop') {
+        assert.ok(!f.props(copy.stopDispatch).disabled);
+        await f.press(copy.stopDispatch);
+      } else if (exit === 'account') await f.changeAccount();
+      else {
+        await f.state('background'); await f.advance(60000);
+        assert.equal(f.reads.length, 3); assert.ok(!f.text().includes('Fixture Fleet'));
+        await f.state('active');
+      }
+      await act(async () => { pending.resolve(ready(snapshot('manager', {
+        fleet: { id: FLEET, company_name: 'Stale fleet' }, checkins: [waitingShift()], active_trips: [],
+      }))); });
+      assert.ok(f.text().includes('Fixture Fleet') && !f.text().includes('Stale fleet'), exit);
+      assert.ok(f.has(copy.startDispatch) && !f.has(copy.reviewDispatch), exit);
+      await f.advance(60000);
+      assert.equal(f.reads.length, exit === 'stop' ? 3 : 4, exit);
+    } finally { await f.close(); }
+  }
+});
+
+test('a failed or cross-fleet dispatch check clears the board and requires a fresh opt-in after recovery', async () => {
+  for (const failure of [{ status: 'unavailable' }, ready(snapshot('manager', {
+    fleet: { id: OTHER_FLEET, company_name: 'Unexpected fleet' },
+  }))]) {
+    const board = ready(snapshot('manager', { checkins: [waitingShift()], active_trips: [] }));
+    let result = board;
+    const f = await mount({ expectedFleetId: FLEET, read: async () => result });
+    try {
+      await f.press(copy.startDispatch);
+      assert.ok(f.has(copy.reviewDispatch));
+      result = failure; await f.advance(30000);
+      assert.ok(!f.has(copy.reviewDispatch) && !f.has(copy.trucks));
+      assert.ok(!f.text().includes('Fixture Fleet') && !f.text().includes('Unexpected fleet'));
+      assert.equal(f.text().includes(copy.dispatchStopped), failure.status === 'unavailable');
+      result = board; await f.advance(60000);
+      assert.equal(f.reads.length, 3);
+      await f.press(failure.status === 'unavailable' ? strings.home.recoveryError.retry : copy.refresh);
+      await f.advance(60000);
+      assert.ok(!f.text().includes(copy.dispatchStopped));
+      assert.ok(f.has(copy.startDispatch));
+      assert.equal(f.reads.length, 4);
+    } finally { await f.close(); }
+  }
+});
+
 test('manager work board renders checked-in states, people, truck routes and fuel without inventing a safety status', async t => {
   const f = await mount(); t.after(f.close);
   assert.equal(f.stat(copy.checkedIn), '3'); assert.equal(f.stat(copy.available), '1');
