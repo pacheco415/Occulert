@@ -12,6 +12,7 @@ const pgFetch = supabaseLib.pgFetch;
 const verifyAccessToken = supabaseLib.verifyAccessToken;
 const bearerToken = supabaseLib.bearerToken;
 const { isUuid, numberOrNull, integerOrNull, validJsonBody } = require("./_lib/validation");
+const { validTimestamp, compareTimestamps } = require("./_lib/fleet-history-cursor");
 const PIPELINES = new Set(["web_mediapipe_ear", "ios_mlkit_eye_probability", "android_mlkit_eye_probability"]);
 
 const { json } = require("./_lib/responses");
@@ -28,6 +29,20 @@ function provenanceText(value, maxLength) {
   if (typeof value !== "string") return null;
   const text = value.trim();
   return text && text.length <= maxLength && /^[a-zA-Z0-9._() -]+$/.test(text) ? text : null;
+}
+
+// Use the same instant comparisons as event ingestion. Converting through
+// Date alone truncates PostgreSQL microseconds and can move the end before
+// the start. Preserve the existing two-minute allowance for clock skew.
+function sessionEnd(start, finish, now) {
+  const latest = new Date(now + 120000).toISOString();
+  if (!validTimestamp(start) || compareTimestamps(start, latest) > 0) {
+    throw new Error("invalid_session_time");
+  }
+  if (validTimestamp(finish) && compareTimestamps(finish, start) >= 0
+      && compareTimestamps(finish, latest) <= 0) return finish;
+  const serverEnd = new Date(now).toISOString();
+  return compareTimestamps(start, serverEnd) > 0 ? start : serverEnd;
 }
 
 module.exports = async function handler(request, response) {
@@ -117,11 +132,7 @@ module.exports = async function handler(request, response) {
       const existing = await pgFetch("sessions", { params: { ...ownedParams, select: "*", limit: "1" } });
       if (!existing.length) return json(response, 404, { ok: false, error: "session_not_found" });
       if (existing[0].ended_at) return json(response, 200, { ok: true, session: existing[0] });
-      const now = Date.now();
-      const startedAt = Date.parse(existing[0].started_at);
-      const clientEnd = typeof body.ended_at === "string" && /^\d{4}-\d{2}-\d{2}T/.test(body.ended_at) ? Date.parse(body.ended_at) : NaN;
-      const endedAt = Number.isFinite(clientEnd) && clientEnd >= startedAt && clientEnd <= now + 120000
-        ? new Date(clientEnd).toISOString() : new Date(now).toISOString();
+      const endedAt = sessionEnd(existing[0].started_at, body.ended_at, Date.now());
       const updated = await pgFetch("sessions", {
         method: "PATCH",
         params: { ...ownedParams, ended_at: "is.null" },

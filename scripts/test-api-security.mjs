@@ -409,6 +409,40 @@ for (const finish of ['2026-07-19T00:05:00.000Z', '2026-07-18T00:00:00.000Z', '2
   assert.deepEqual(again.body.session, first.body.session);
   assert.equal(patches, 1);
 }
+// Finalization uses the same real calendar and microsecond boundaries as
+// incoming events. A delayed close must not truncate away the last event.
+{
+  const originalNow = Date.now;
+  const now = "2026-10-01T12:00:10.000Z";
+  const start = "2026-10-01T12:00:00.000500+00:00";
+  try {
+    Date.now = () => Date.parse(now);
+    for (const [started_at, finish, expected] of [
+      [start, "2026-10-01T12:00:00.000600Z", "2026-10-01T12:00:00.000600Z"],
+      [start, "2026-10-01T05:00:00.000500-07:00", "2026-10-01T05:00:00.000500-07:00"],
+      [start, "2026-10-01T12:00:00.000499Z", now],
+      [start, "2026-10-01T12:02:10.000000Z", "2026-10-01T12:02:10.000000Z"],
+      [start, "2026-10-01T12:02:10.000001Z", now],
+      [start, "2026-09-31T12:00:04Z", now],
+      [start, "2026-10-01T12:00:04", now],
+      ["2026-10-01T12:00:10.000300Z", undefined, "2026-10-01T12:00:10.000300Z"],
+      ["invalid", undefined, null],
+      ["2026-10-01T12:02:10.000001Z", undefined, null],
+    ]) {
+      let write = null;
+      const handler = loadHandler("../api/sessions.js", async (table, options = {}) => {
+        if (table === "drivers") return [{ id: "driver-1" }];
+        const row = { id: patchBody.session_id, started_at, ended_at: null };
+        if (!options.method) return [row];
+        write = options.body.ended_at;
+        return [{ ...row, ...options.body }];
+      });
+      const result = await invoke(handler, request("PATCH", { ...patchBody, ended_at: finish }));
+      assert.equal(result.status, expected === null ? 502 : 200);
+      assert.equal(write, expected);
+    }
+  } finally { Date.now = originalNow; }
+}
 let raceRead = 0;
 const concurrentClose = loadHandler("../api/sessions.js", async (table, options = {}) => {
   if (table === "drivers") return [{ id: "driver-1" }];
@@ -1072,6 +1106,35 @@ for (const value of [...nonTextValues, [validLead.startedAt], undefined, ""]) {
   const result = await invoke(strictLeads, request("POST", { ...validLead, startedAt: value }));
   assert.equal(result.status, 400, "non-text timing metadata must not pass through array coercion");
   assert.equal(result.body.error, "invalid_lead");
+  assert.equal(strictLeadWrite, undefined);
+}
+// Elapsed time comes from the page's own clock. A device clock set fast, a
+// wrong time zone, or a tab left open for hours must not turn away a real
+// request, whatever absolute start time the page also sends.
+const { startedAt: _omittedStart, ...elapsedOnlyLead } = validLead;
+for (const [label, lead] of [
+  ["a device clock five minutes fast", { ...validLead, startedAt: new Date(Date.now() + 5 * 60e3).toISOString(), elapsedMs: 45e3 }],
+  ["a device clock eight hours slow", { ...validLead, startedAt: new Date(Date.now() - 8 * 3600e3).toISOString(), elapsedMs: 90e3 }],
+  ["a tab left open for three hours", { ...validLead, startedAt: new Date(Date.now() - 3 * 3600e3).toISOString(), elapsedMs: 3 * 3600e3 }],
+  ["elapsed time alone", { ...elapsedOnlyLead, elapsedMs: 2000 }],
+]) {
+  strictLeadWrite = undefined;
+  const result = await invoke(strictLeads, request("POST", lead));
+  assert.equal(result.status, 200, `${label} must not block a real lead`);
+  assert.equal(strictLeadWrite?.email, validLead.email);
+}
+for (const elapsedMs of [...nonTextValues, 1999, 0, -5000, 2500.5, "3000", [3000], 1e300, Number.MAX_SAFE_INTEGER + 2]) {
+  strictLeadWrite = undefined;
+  const result = await invoke(strictLeads, request("POST", { ...validLead, elapsedMs }));
+  assert.equal(result.status, 400, `elapsed form time ${JSON.stringify(elapsedMs)} must be a whole number of at least two seconds`);
+  assert.equal(result.body.error, "invalid_lead");
+  assert.equal(strictLeadWrite, undefined, "a too-fast or malformed elapsed time must not fall back to the start time");
+}
+// Pages cached before elapsedMs existed keep the absolute-time rule.
+for (const [label, startedAt] of [["one second ago", 1e3], ["three hours ago", 3 * 3600e3]]) {
+  strictLeadWrite = undefined;
+  const result = await invoke(strictLeads, request("POST", { ...validLead, startedAt: new Date(Date.now() - startedAt).toISOString() }));
+  assert.equal(result.status, 400, `a legacy start time ${label} keeps its existing limit`);
   assert.equal(strictLeadWrite, undefined);
 }
 for (const value of [...nonTextValues.filter(value => value !== null), "https://spam.example", "   ", "\t\n", "\0"]) {
