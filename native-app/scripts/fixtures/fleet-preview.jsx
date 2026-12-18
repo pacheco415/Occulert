@@ -15,7 +15,7 @@ function Preview() {
   return <>
     <header className="preview-bar"><div className="preview-inner">
       <div className="preview-brand">OCCULERT · NATIVE FLEET PREVIEW</div>
-      <p className="preview-note">Preview · sample data · no records saved<br />The app’s actual work-board component, rendered for review.</p>
+      <p className="preview-note">Sample data only · Changes reset on reload.<br />Find Truck 101 under Waiting for pickup. Acknowledge Alex’s request, then switch to Driver.</p>
       <nav className="preview-controls" aria-label="Preview role">
         <button aria-pressed={mode === 'manager'} onClick={() => { setMode('manager'); setNotice(''); }}>Manager</button>
         <button aria-pressed={mode === 'driver'} onClick={() => { setMode('driver'); setNotice(''); }}>Driver</button>

@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { colors } from '../constants/theme';
 import { formatString, strings } from '../lib/strings';
 import { requestFleetLocation } from '../lib/fleetLocation';
+import { managerPickupStops } from '../lib/fleetPickupStops';
 import type { FleetCheckIn, FleetOperationTrip, FleetOperationsMode, FleetOperationsSnapshot, FleetOperationsTruck } from '../lib/fleetOperationsModel';
 import { fleetOperationMessage, useFleetOperations, type FleetOperationDraft } from '../hooks/useFleetOperations';
 
@@ -12,10 +13,10 @@ type Tab = 'overview' | 'people' | 'trucks' | 'activity';
 type Form = { kind: 'truck' | 'trip' | 'arrival' | 'fuel'; proof: FleetOperationsSnapshot;
   truckId: string; tripId: string; unit: 'gallons' | 'liters'; fields: Record<string, string> };
 
-function Button({ label, onPress, disabled = false, primary = false, selected = false }: {
-  label: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean;
+function Button({ label, accessibilityLabel = label, onPress, disabled = false, primary = false, selected = false }: {
+  label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean;
 }) {
-  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
+  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={accessibilityLabel}
     accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
     style={[styles.button, primary && styles.primaryButton, selected && styles.selectedButton, disabled && styles.disabled]}>
     <Text style={[styles.buttonText, primary && styles.primaryButtonText]}>{label}</Text>
@@ -112,32 +113,28 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
 
   const arrival = data && form?.kind === 'arrival' && form.proof === data
     ? data.active_trips.find(row => row.id === form.tripId && row.driver_id === data.viewer.driver_id) : null;
-  const waiting = (data?.checkins ?? []).filter(row => row.pickup).sort((a, b) =>
-    Date.parse(a.pickup!.requested_at) - Date.parse(b.pickup!.requested_at));
-  const pickupCard = (checkin: FleetCheckIn) => {
+  const stops = data && mode === 'manager' && tab === 'overview' ? managerPickupStops(data) : [];
+  const waitingCount = stops.reduce((count, stop) => count + stop.requests.length, 0);
+  const pickupStatus = (acknowledged: string | null) => acknowledged
+    ? formatString(copy.pickupSeen, { time: time(acknowledged) }) : copy.pickupUnseen;
+  const driverPickupCard = (checkin: FleetCheckIn) => {
     const pickup = checkin.pickup;
     if (!data || !pickup) return null;
     const target = { checkin_id: checkin.id, trip_id: pickup.trip_id };
-    const driverName = data.drivers.find(row => row.id === checkin.driver_id)?.name || copy.unknownDriver;
     const close = (action: 'confirm_pickup' | 'cancel_pickup', label: string) =>
       Alert.alert(label, copy.closePickupDetail, [
         { text: copy.cancel, style: 'cancel' },
         { text: label, onPress: () => send(data, { mode: 'driver', action, ...target }) },
       ]);
     return <View style={styles.card} key={pickup.trip_id}>
-      {mode === 'manager' && <Text style={styles.cardTitle}>{driverName}</Text>}
       <Text style={styles.route}>{formatString(copy.pickupPlace, { destination: pickup.destination })}</Text>
       <Text style={styles.small}>{formatString(copy.pickupTime, { time: time(pickup.requested_at) })}</Text>
-      <Text style={styles.detail}>{pickup.acknowledged_at
-        ? formatString(copy.pickupSeen, { time: time(pickup.acknowledged_at) }) : copy.pickupUnseen}</Text>
+      <Text style={styles.detail}>{pickupStatus(pickup.acknowledged_at)}</Text>
       <Text style={styles.small}>{copy.pickupHint}</Text>
-      {mode === 'manager' ? !pickup.acknowledged_at &&
-        <Button label={copy.acknowledgePickup} primary disabled={disabled}
-          onPress={() => send(data, { mode: 'manager', action: 'acknowledge_pickup', ...target })} />
-        : <View style={styles.actions}>
-          <Button label={copy.confirmPickup} primary disabled={disabled} onPress={() => close('confirm_pickup', copy.confirmPickup)} />
-          <Button label={copy.cancelPickup} disabled={disabled} onPress={() => close('cancel_pickup', copy.cancelPickup)} />
-        </View>}
+      <View style={styles.actions}>
+        <Button label={copy.confirmPickup} primary disabled={disabled} onPress={() => close('confirm_pickup', copy.confirmPickup)} />
+        <Button label={copy.cancelPickup} disabled={disabled} onPress={() => close('cancel_pickup', copy.cancelPickup)} />
+      </View>
     </View>;
   };
 
@@ -216,11 +213,40 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
         <View style={styles.stats}><Stat label={copy.checkedIn} value={data.checkins.length} />
           <Stat label={copy.available} value={data.checkins.filter(row => row.availability === 'available').length} />
           <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break' && !row.pickup).length} />
-          <Stat label={copy.waitingPickup} value={waiting.length} />
+          <Stat label={copy.waitingPickup} value={waitingCount} />
           <Stat label={copy.activeTrucks} value={data.active_trips.length} /></View>
         <Text style={styles.small}>{copy.statusNote}</Text>
-        {waiting.length > 0 && <Text accessibilityRole="header" style={styles.heading}>{copy.waitingPickup}</Text>}
-        {waiting.map(pickupCard)}
+        {waitingCount > 0 && <View style={styles.row}>
+          <Text accessibilityRole="header" style={styles.heading}>{copy.waitingPickup}</Text>
+          <Button label={copy.refresh} disabled={work.busy} onPress={work.refresh} />
+        </View>}
+        {stops.map(stop => <View key={stop.requests[0].checkinId} style={styles.card}>
+          <View style={styles.row}>
+            <Text accessibilityRole="header" style={styles.cardTitle}>{formatString(copy.pickupPlace, { destination: stop.destination })}</Text>
+            <Badge highlighted label={formatString(copy.pickupGroupCount, { count: stop.requests.length })} />
+          </View>
+          {stop.requests.map(({ checkinId, name, pickup, minutes }) => <View key={checkinId} style={styles.request}>
+            <View style={styles.row}>
+              <Text style={styles.route}>{name || copy.unknownDriver}</Text>
+              {minutes !== null && <Text style={styles.waitTime}>{formatString(copy.pickupWait, { minutes })}</Text>}
+            </View>
+            <Text style={styles.small}>{formatString(copy.pickupTime, { time: time(pickup.requested_at) })}</Text>
+            <Text style={styles.detail}>{pickupStatus(pickup.acknowledged_at)}</Text>
+            {!pickup.acknowledged_at && <Button label={copy.acknowledgePickup} primary disabled={disabled}
+              accessibilityLabel={formatString(copy.pickupAckLabel, { driver: name || copy.unknownDriver, destination: stop.destination })}
+              onPress={() => send(data, { mode: 'manager', action: 'acknowledge_pickup', checkin_id: checkinId, trip_id: pickup.trip_id })} />}
+          </View>)}
+          {stop.trips.length ? <View style={styles.matches}>
+            <Text style={styles.label}>{copy.pickupMatches}</Text>
+            {stop.trips.map(trip => <View key={trip.id} style={styles.match}>
+              <Text style={styles.route}>{formatString(copy.pickupMatchUnit, { unit: trip.unit, driver: trip.driver || copy.unknownDriver })}</Text>
+              <Text style={styles.detail}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text>
+              <Text style={styles.small}>{formatString(copy.tripTime, { time: time(trip.startedAt) })}</Text>
+            </View>)}
+            <Text style={styles.small}>{copy.pickupMatchHint}</Text>
+          </View> : <Text style={styles.small}>{copy.pickupNoMatch}</Text>}
+        </View>)}
+        {waitingCount > 0 && data.active_trips.length > 0 && <Text accessibilityRole="header" style={styles.heading}>{copy.activeTrucks}</Text>}
         {!data.active_trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
         {data.active_trips.map(tripCard)}
       </>}
@@ -239,7 +265,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
                 <Button label={copy.checkOut} disabled={privacyDisabled} onPress={() => Alert.alert(copy.checkOutTitle, checkin.pickup ? copy.checkoutPickup : copy.checkOutDetail,
                   [{ text: copy.cancel, style: 'cancel' }, { text: copy.checkOut, onPress: () => send(data, { mode: 'driver', action: 'check_out', checkin_id: checkin.id }) }])} />
               </View>
-              {pickupCard(checkin)}
+              {driverPickupCard(checkin)}
               <View style={styles.actions}>
                 {trip ? <Button label={copy.endTrip} primary disabled={disabled} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
                   : <Button label={copy.startTrip} primary disabled={disabled || checkin.availability !== 'available'} onPress={() => beginForm('trip')} />}
@@ -336,7 +362,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId }: { mode: FleetOpe
           <Button label={copy.cancel} disabled={work.busy} onPress={() => { setForm(null); setFormError(null); }} /></View>
       </View>}
     </>}
-    <Button label={copy.refresh} disabled={work.busy} onPress={work.refresh} />
+    {!waitingCount && <Button label={copy.refresh} disabled={work.busy} onPress={work.refresh} />}
     {work.pendingRetries.length > 0 && <><Text style={styles.small}>{copy.retryDetail}</Text>
       {work.pendingRetries.map(pending => <Button key={pending.requestId} label={pending.label} disabled={work.busy || pending.disabled}
         onPress={() => { void work.retryUncertain(pending.requestId); }} />)}</>}
@@ -355,6 +381,10 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontSize: 15, fontWeight: '600' },
   route: { color: colors.text, fontSize: 17, lineHeight: 24, fontWeight: '600' },
   card: { backgroundColor: colors.material, borderRadius: 16, padding: 16, gap: 10 },
+  request: { gap: 6, paddingTop: 12, borderTopWidth: 1, borderColor: 'rgba(180,200,215,0.22)' },
+  waitTime: { color: colors.amber, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  matches: { gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(99,210,229,0.09)' },
+  match: { gap: 3 },
   shiftCard: { backgroundColor: colors.materialStrong, borderRadius: 18, padding: 18, gap: 14, borderWidth: 1, borderColor: 'rgba(99,210,229,0.28)' },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
