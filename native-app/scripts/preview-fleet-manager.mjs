@@ -26,7 +26,10 @@ const result = await build({
       export * from 'react-native-web';
       export const Alert = { alert(title, detail, buttons = []) {
         const confirm = buttons.find(button => button.style !== 'cancel');
-        if (confirm) { if (window.confirm(title + '\\n\\n' + detail + '\\n\\n' + confirm.text)) confirm.onPress?.(); }
+        if (confirm) {
+          if (window.confirm(title + '\\n\\n' + detail + '\\n\\n' + confirm.text)) confirm.onPress?.();
+          else buttons.find(button => button.style === 'cancel')?.onPress?.();
+        }
         else window.dispatchEvent(new CustomEvent('fleet-preview-notice', { detail: title + ': ' + detail }));
       } };
       export const Linking = { async openURL() {
