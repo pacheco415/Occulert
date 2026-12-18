@@ -2,7 +2,35 @@
 
 A fleet owner can sign in with the existing email and password in Settings. Home then shows **Fleet dashboard** with the company name. Settings also offers **Open fleet dashboard**. A driver who signs in with a non-owner account can still start monitoring. The Home recovery check runs independently of fleet access.
 
-Accounts created with an email link or passkey can set a password on the website before signing in to the app. **Open full dashboard on occulert.com** opens the default browser, which uses its own sign-in. Fleet creation, invitations, follow-ups, driver edits, exports and billing are available on the website.
+Accounts created with an email link or passkey can set a password on the website before signing in to the app. **Open full dashboard on occulert.com** opens the default browser, which uses its own sign-in. Fleet creation, follow-ups, driver edits, exports and billing are available on the website.
+
+Build 65 contains the owner summary. The expanded source in this change adds
+the driver roster, invitation controls and the [fleet work board](FLEET_OPERATIONS.md).
+These additions require a new native build. The work board also requires its
+database migration and server flag; source preparation does not activate it.
+The owner's two separately named test fleets remain separate accounts and
+datasets.
+
+## Expanded manager and driver tools
+
+The manager's work board has Overview, People, Trucks and Activity tabs.
+It shows checked-in drivers, driver-reported availability, active truck trips,
+the last shared location when a driver explicitly provides one, completed
+movements, and fuel notes. Managers can register trucks. Both roles can read
+their fleet's truck movements; a driver sees only their own check-in, location
+and fuel entries. The Home **My shift** action is independent of the owner
+shortcut and opens check-in/out, available/break, truck departure/arrival and
+fuel entry. These work statuses never alter detection, alerts or safety scores.
+The safety action returns to Home's existing recovery and pre-drive flow.
+
+The roster labels describe membership, not current availability. Invitations
+use the existing owner-authorized API. Creating an invitation does not send
+anything: the owner separately chooses **Share invitation**. The one-time
+link is kept only in memory and cannot be recovered by listing invitations.
+Replacing or revoking a pending invitation requires confirmation and checks
+that it is still eligible after the dialog. Accepted, revoked, expired and
+pending states are distinct; lists show the latest 100 records. Changing
+account, backgrounding or leaving clears any unshared secret link.
 
 ## What the summary shows
 
@@ -10,11 +38,17 @@ The app displays the company and plan, the active count in the loaded roster, th
 
 ## Identity, privacy and refresh
 
-The server verifies the stored bearer token on both requests. The owner lookup uses `GET /api/fleets`. The summary uses `GET /api/fleet-summary?include_events=0`. The app supplies no role, owner ID or fleet ID. Today only the account that owns the fleet qualifies.
+The server verifies the stored bearer token on both summary requests. The owner lookup uses `GET /api/fleets`. The summary uses `GET /api/fleet-summary?include_events=0`. Those requests supply no role, owner ID or fleet ID. Only the account that owns the fleet qualifies for the owner summary. Operations use a separate endpoint whose requested manager/driver context and stale-view preconditions never grant authority; see the work-board contract.
 
 If a login is still saved on the phone but the server rejects it, the screen says the sign-in is no longer accepted and asks the owner to sign out and sign in again in Settings. The fleet read never clears the saved login itself, so pending driver uploads and the sharing switch are unchanged.
 
 Roster and session details stay in memory. The view clears on sign-out, account replacement, backgrounding or leaving the screen. Returning to the screen, returning to the foreground or pulling to refresh requests the current summary. A stale response cannot restore the previous account’s data. The summary excludes events, personal media, coordinates and raw motion. Reading it is independent of the driver’s sharing switch.
+
+The separate work-board response can include an explicitly shared location for
+the current check-in. That point is never added to the safety summary or AI
+report. Maps actions re-read the work board and require the same check-in and
+consent revision before opening the newly verified point. Revoked, expired,
+outage and changed-account responses never fall back to cached coordinates.
 
 ## Next TestFlight device checks
 
@@ -33,3 +67,10 @@ Record the build number and source commit, device, iOS version, date, tester and
 | Browser | Open the full dashboard. Check browser sign-in independently, then return to the app. |
 | VoiceOver | Navigate Home, Settings and the summary. Check button labels and hints, metric labels with values, driver headings and the retry action. |
 | Large text | Use the largest accessibility text size. Check long names and values wrap, actions remain reachable and each session can be read by scrolling. |
+
+Also exercise invitation create/share/replace/revoke, delayed dialogs, expired
+links and account changes on the exact new build. Use synthetic recipients;
+creating and sharing a real invitation is a separate deliberate tester action.
+Complete the [operations device cases](FLEET_OPERATIONS.md#device-acceptance)
+before claiming the work tools accepted on iPhone. English remains the runtime
+language; the seven translation drafts remain hidden pending review.

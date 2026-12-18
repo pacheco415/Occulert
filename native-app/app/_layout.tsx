@@ -43,6 +43,7 @@ export default function RootLayout() {
         />
         <Stack.Screen name="settings" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="fleet" options={{ title: '', headerBackTitle: strings.navigation.home }} />
+        <Stack.Screen name="fleet-work" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="history" options={{ title: '', headerBackTitle: strings.navigation.home }} />
     </Stack>
   );

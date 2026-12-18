@@ -3,17 +3,20 @@ import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RELEASE, validateSourceConfig, validateArchiveReview } from './testflight-policy.mjs';
+import { RELEASE, validateSourceConfig, validateArchiveReview, sourceLocationPolicy, FOREGROUND_LOCATION_PERMISSION } from './testflight-policy.mjs';
 
 const root = resolve(fileURLToPath(new URL('../../', import.meta.url)));
-const requiredPermissions = ['NSCameraUsageDescription', 'NSMotionUsageDescription',
+const baseRequiredPermissions = ['NSCameraUsageDescription', 'NSMotionUsageDescription',
   'NSHealthShareUsageDescription', 'NSHealthUpdateUsageDescription'];
-const permittedPermissions = [...requiredPermissions, 'NSFaceIDUsageDescription', 'NSLocalNetworkUsageDescription'];
+const basePermittedPermissions = [...baseRequiredPermissions, 'NSFaceIDUsageDescription', 'NSLocalNetworkUsageDescription'];
 
 // Derive extension identity and source entitlements from Expo's real, locked
 // config plugins. The target's bundle suffix is not guessed by the inspector.
 export function archiveContract({ app, eas, introspected, source, build, artifact }) {
   validateSourceConfig(app, eas);
+  const location = sourceLocationPolicy(app);
+  const requiredPermissions = [...baseRequiredPermissions, ...(location ? [FOREGROUND_LOCATION_PERMISSION] : [])];
+  const permittedPermissions = [...basePermittedPermissions, ...(location ? [FOREGROUND_LOCATION_PERMISSION] : [])];
   const ios = introspected?._internal?.modResults?.ios;
   assert.ok(ios?.infoPlist && ios?.entitlements, 'Source iOS introspection is missing.');
   const extensions = introspected.extra?.eas?.build?.experimental?.ios?.appExtensions;
@@ -27,6 +30,8 @@ export function archiveContract({ app, eas, introspected, source, build, artifac
   assert.ok(health && health.background === false, 'Health background access is not ordinary production.');
   const permissions = {};
   for (const [key, value] of Object.entries(ios.infoPlist)) {
+    assert.ok(!key.startsWith('NSLocation') || location && key === FOREGROUND_LOCATION_PERMISSION,
+      'Source introduced an unreviewed location capability.');
     if (!key.startsWith('NS') || !key.includes('UsageDescription')) continue;
     assert.ok(permittedPermissions.includes(key), 'Source introduced an unreviewed purpose string.');
     assert.ok(typeof value === 'string' && value.length > 0 && value.length <= 2048, 'Source purpose string is malformed.');
@@ -38,7 +43,7 @@ export function archiveContract({ app, eas, introspected, source, build, artifac
   }
   assert.deepEqual(ios.infoPlist.UIBackgroundModes, ['audio'], 'Source background modes changed.');
   assert.equal(build.sourceSha, source.sourceSha, 'Inspection source differs from the built source.');
-  return { schema: 1, sourceSha: source.sourceSha, nativeTree: source.nativeTree,
+  return { schema: location ? 2 : 1, ...(location ? { foregroundLocation: location } : {}), sourceSha: source.sourceSha, nativeTree: source.nativeTree,
     buildIdSha256: build.idSha256, artifactSha256: artifact.sha256,
     appVersion: build.appVersion, appBuildVersion: build.appBuildVersion,
     appleTeamId: RELEASE.appleTeamId, productionEnvironmentVerified: source.preflight.productionEnvironmentVerified,
