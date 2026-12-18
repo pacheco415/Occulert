@@ -1,9 +1,10 @@
 # App Privacy inputs — draft, not submitted
 
-Source review: October 3, 2026, native runtime from main `e00e2834` plus the
-native audio lifetime change. These are draft inputs for iPhone and its Watch
-companion, not attested App Store Connect selections. No archive, device network
-capture, EAS build or App Store metadata change was performed.
+The fleet and permission sections cover iPhone and Watch 1.0.0 (66) from
+[61b21e9](https://github.com/pacheco415/Occulert/commit/61b21e973b8a3a296c791092d7997a8231578855).
+The remaining source and SDK notes date to October 3, 2026 (`e00e2834`).
+Compare these inputs with the current App Store Connect selections before
+submission. Console answers, Apple processing and device testing remain open.
 
 **The draft overall answer is that data is collected.** Native sign-in/profile
 and enabled session sync establish retained off-device collection independently
@@ -12,11 +13,37 @@ opt-in flows; optional permission alone does not exempt a data type. Its feedbac
 exemption has multiple conditions that this app's Mail flow has not demonstrated.
 [Apple App Privacy details](https://developer.apple.com/app-store/app-privacy-details/)
 
-## Native fleet dashboard review
+## Fleet changes to check for Build 66
 
-The read-only iPhone dashboard displays data the server already stores for the signed-in fleet owner, including driver names, vehicle identifiers, session times, counts and scores. The app requests the summary with events excluded and holds the response in memory. It supplies the existing bearer token and introduces no new collection of roster or session data. Viewing a fleet also works with driver sharing off.
+The existing manager summary reads roster and session data. The new work
+board also saves records when enabled. Work updates use the signed-in account
+and are independent of safety session sync. A driver can decline location
+and still use the other work tools.
 
-**Rich’s review before the next submission.** Compare the current App Store Connect answers for names, identifiers and linked usage data with the flows in the exact archive, including existing uploads and provider behavior. Record whether the answers already cover them or which selections need updating. See the [device checklist](NATIVE_FLEET_DASHBOARD.md).
+| Review in App Store Connect | What the fleet service receives | Draft purpose and linkage |
+| --- | --- | --- |
+| Precise Location | A checked-in driver enables sharing for that shift and taps **Update shared location** for each point. The phone sends latitude, longitude, accuracy and observation time. | App Functionality, linked to the driver, no tracking in this flow. Check Coarse Location as well for reduced-accuracy readings. |
+| Name and User ID | The service associates shifts and trips with accounts and records driver names for trips and completed exchanges. | App Functionality, linked to the account. |
+| Other User Content and usage categories | Check-ins, availability, truck and stop descriptions, trip times, fuel and odometer entries, notes, pickup requests, relief acknowledgments and confirmed key exchanges. | Review the categories for these account-linked work records. They support dispatch and trip history. |
+
+Only the driver and fleet owner can read the last shared point. After 15
+minutes the service excludes it from responses and clears it on the next
+operations read or write. Revoking consent, checking out or changing fleet
+membership clears it immediately. The phone does not record a route.
+A manager opening the point in Maps must first refresh access to that point.
+See the [location rules](FLEET_OPERATIONS.md#location-boundary).
+
+The [Build 66 receipt](https://github.com/pacheco415/Occulert/actions/runs/50253986759)
+and [verification](https://github.com/pacheco415/Occulert/actions/runs/50301716127)
+cover both signed targets and 19 privacy manifests. The phone declares
+foreground precise location. Neither target requests background location or
+microphone access. The Watch has no location permission. The report records
+no tracking declaration. Check partner behavior separately.
+
+The manager can start foreground refreshes while the work board is open.
+Build 66 lacks the Apple push entitlement for dispatch. Review device
+identifier collection and retention before enabling a future
+[push pilot](DISPATCH_PUSH.md). Existing Watch alerts are separate.
 
 ## Source data flows
 
@@ -34,7 +61,7 @@ The read-only iPhone dashboard displays data the server already stores for the s
 | Shown-summary export | Session date/duration, alerts, average fatigue, sensitivity, review and partial-session status | User chooses share sheet and recipient; excludes account/cloud IDs, coordinates, media, audio, raw motion and performance diagnostics |
 | Pilot-progress export | Aggregate review/condition/heat/battery counts, report-generation time | User-chosen recipient; no individual session IDs/dates or raw sensors/media |
 | Support feedback | Editable Mail draft to hello@occulert.com; optional local session ID, summary/aggregate head observations, review/conditions, build and tester-reported heat/battery information | Nothing automatically sent; fallback Share requires a second choice. Mail received by Occulert may be retained/linked through its sender |
-| Maps | Selected search phrase in external Maps with web fallback | User choice after stopping monitoring; Occulert does not request/read/upload coordinates |
+| Rest-stop search | Selected search phrase in external Maps with web fallback | The driver chooses a search after monitoring stops. Fleet location sharing is described above. |
 | SDK/provider diagnostics | Vendor-described ML Kit telemetry; deployed Vercel/Supabase log/IP retention not established by app code | Separate from cloud summary consent; verify actual components, traffic and provider configuration |
 
 The local eye baseline is additionally stored when
@@ -64,14 +91,14 @@ taxonomy. They are not confirmed console answers.
 | Head | Aggregate head-movement observations in manually sent feedback | Category inference to review; not automatic cloud sync; sender may link |
 | Performance Data / Other Diagnostic Data | Vendor-described ML Kit latency/errors/configuration; feedback heat/battery/build information | SDK diagnostic/analytics and support uses; exact SDK linkage unresolved |
 | Device ID | Vendor-described installation identifier | Confirm exact SDK/manifest interpretation and linkage; do not assume anonymization because it is not email or a hardware ID |
-| Name | No native name-entry submission. Server can return previously stored profile and fleet roster names; support users can supply one | Include if actually collected through an app/support path; do not invent a native name form |
+| Name | Profile and roster display, driver names retained with trips and completed handoffs, optional support correspondence | See the fleet review above and verify support use |
 
 Review whether collected eye/fatigue metrics need any additional biometric
 classification. Detection is not identity authentication. Do not label all derived
 sensor data as Usage Data merely to omit a relevant sensitive category.
 
 No app-code collection path was found for camera photos/video, microphone audio,
-contacts, coordinates/routes, raw HealthKit samples or raw headphone motion.
+contacts, route histories, raw HealthKit samples or raw headphone motion.
 Bundled alert sounds are not user recordings. User-directed export to another app
 differs from developer-received support mail; such mail is not necessarily anonymous.
 
@@ -84,7 +111,8 @@ inputs. App-level disclosures should include the Watch and integrated partners.
 
 ## ML Kit and binary verification
 
-Lockfile: Expo 57.0.26, expo-audio 57.0.5, VisionCamera 4.7.3, its face detector
+Build 66 uses Expo SDK 58. The October lockfile listed Expo 57.0.26,
+expo-audio 57.0.5, VisionCamera 4.7.3, its face detector
 1.10.2, HealthKit 14.0.2 and WatchConnectivity 2.0.0. The detector's installed
 podspec pins **GoogleMLKit/FaceDetection 8.0.0**. Google's 8-family release table
 separately lists MLKitFaceDetection 7.0.0 and MLKitCommon 13.0.0; those are distinct
@@ -114,8 +142,9 @@ policy's conditional analytics paragraph does not establish actual native SDK be
 
 Camera text covers front-camera monitoring and the optional parked check of both
 cameras. Motion text describes optional foreground headphone observations. Health
-Share text describes read-only local sleep/HRV context. Health Update is configured
-false because no write feature exists. The unused native location declaration is
-removed; Maps remains an external search-phrase link. Expo audio disables microphone
-permission/recording. Watch notification authorization is explicit and optional.
-Generated archive declarations remain a separate verification step.
+Share text describes read-only local sleep/HRV context. Build 66 also
+contains a Health Update explanation that says the app does not write or
+modify Apple Health data. Confirm the read-only request on a device.
+The phone's When In Use prompt reads “Occulert shares your current location
+with your fleet manager only when you choose Update shared location during
+a checked-in shift.” Watch notification authorization is explicit and optional.
