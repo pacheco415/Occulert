@@ -320,6 +320,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     <Text style={styles.detail}>{trip.driver_name || copy.unknownDriver}</Text>
     <Text style={styles.small}>{formatString(copy.tripTime, { time: time(trip.started_at) })}</Text>
     {trip.ended_at && <Text style={styles.small}>{formatString(copy.arrivedTime, { time: time(trip.ended_at) })}</Text>}
+    {trip.odometer_start !== null && <Text style={styles.detail}>{formatString(copy.startReading, { reading: trip.odometer_start })}</Text>}
+    {trip.odometer_end !== null && <Text style={styles.detail}>{formatString(copy.endReading, { reading: trip.odometer_end })}</Text>}
     {!!trip.start_notes && <><Text style={styles.label}>{copy.startNotes}</Text><Text style={styles.detail}>{trip.start_notes}</Text></>}
     {!!trip.end_notes && <><Text style={styles.label}>{copy.endNotes}</Text><Text style={styles.detail}>{trip.end_notes}</Text></>}
   </View>;
@@ -513,6 +515,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           <Text style={styles.detail}>{entry.quantity === null ? copy.notRecorded : formatString(copy.fuelAmount,
             { amount: entry.quantity, unit: entry.unit === 'liters' ? copy.liters : copy.gallons })}</Text>
           {entry.total_cost !== null && <Text style={styles.detail}>{formatString(copy.fuelCost, { amount: entry.total_cost.toFixed(2) })}</Text>}
+          {entry.odometer !== null && <Text style={styles.detail}>{formatString(copy.fuelReading, { reading: entry.odometer })}</Text>}
           {!!entry.notes && <Text style={styles.detail}>{entry.notes}</Text>}
         </View>)}
       </>}
