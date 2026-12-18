@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, Platform } from 'react-native';
 import { uuid } from 'expo-modules-core';
+import type { DispatchEnvironment } from './dispatchPushDevice';
 import { createAsyncMutationQueue } from './asyncMutationQueue';
 import { createCachedBooleanPreference } from './cachedBooleanPreference';
 import { currentAppBuildInfo, formatAppBuildLabel } from './appBuildInfo';
@@ -772,9 +773,10 @@ export async function getFleetInvitations(): Promise<FleetInvitationResult<Fleet
  */
 type FleetWriteCommonFailure = { status: 'signed_out' | 'expired' | 'unavailable' | 'uncertain' | 'account_changed' };
 async function mutateFleet<T, S extends 'owner' | 'ready', E extends { status: string }>(
-  path: '/api/fleet-invitations' | '/api/fleet-operations', method: 'POST' | 'DELETE', body: Record<string, unknown>,
+  path: '/api/fleet-invitations' | '/api/fleet-operations' | '/api/fleet-dispatch-push', method: 'POST' | 'DELETE', body: Record<string, unknown>,
   expectedAccountVersion: number, select: (body: Record<string, unknown>) => T,
   failure: (status: number, body: Record<string, unknown>) => E | null, success: S,
+  stillCurrent?: () => boolean,
 ): Promise<{ status: S; data: T } | E | FleetWriteCommonFailure> {
   if (SIMULATOR_TRACE) return { status: 'unavailable' };
   if (!Number.isSafeInteger(expectedAccountVersion) || expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
@@ -789,6 +791,7 @@ async function mutateFleet<T, S extends 'owner' | 'ready', E extends { status: s
     if (expectedAccountVersion !== fleetAccountVersion) return { status: 'account_changed' };
     if (!auth) return { status: authCache ? 'expired' : 'signed_out' };
     if (auth.user.id !== initialAuth.user.id || !authIsCurrent(auth, authMutationVersion)) return { status: 'account_changed' };
+    if (stillCurrent && !stillCurrent()) return { status: 'account_changed' };
     dispatched = true;
     const { response, body: resultBody } = await fetchJsonWithTimeout<Record<string, unknown>>(`${API_BASE}${path}`, {
       method, headers: { Accept: 'application/json', Authorization: `Bearer ${auth.access_token}`, 'Content-Type': 'application/json' },
@@ -846,6 +849,8 @@ function operationsFailure(status: number, body: Record<string, unknown>): Fleet
     404: ['truck_not_found', 'trip_not_found'],
     409: ['already_checked_in', 'not_checked_in', 'driver_unavailable', 'truck_unavailable', 'trip_active', 'trip_not_active',
       'pickup_changed', 'pickup_pending',
+      'relief_changed', 'relief_pending',
+      'handoff_changed', 'replacement_unavailable',
       'request_conflict', 'request_scope_changed', 'membership_changed', 'fleet_changed', 'checkin_changed', 'location_changed', 'odometer_reversed', 'truck_limit', 'truck_exists', 'stale_location'],
     429: ['operations_rate_limited'],
     503: ['operations_not_ready', 'fleet_too_large'],
@@ -1220,4 +1225,40 @@ export async function finishCloudSession(
     return (await sessionOutbox.flush(syncContext, item => sendPendingSummary(syncContext, item))).has(sessionId);
   } catch { return false; }
   finally { cloudSessionScopes.delete(sessionId); nativeEventSessionScopes.delete(sessionId); }
+}
+
+export type DispatchPreference = { enabled: boolean; available: boolean; revision: number; expires_at: string | null };
+type DispatchCommand = { action: 'status' } | { action: 'disable'; revision: number }
+  | { action: 'enable'; revision: number; token: string };
+export type DispatchResult = { status: 'ready'; data: DispatchPreference } | FleetWriteCommonFailure
+  | { status: 'changed' | 'conflict' | 'disabled' };
+
+/** A token is passed directly to the authenticated request, never to a cache or retry queue. */
+export async function dispatchPreference(fleetId: string, environment: DispatchEnvironment, command: DispatchCommand,
+  account: number, stillCurrent: () => boolean): Promise<DispatchResult> {
+  if (!stillCurrent() || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(fleetId)
+    || !['production', 'sandbox'].includes(environment) || !['status', 'disable', 'enable'].includes(command.action)
+    || command.action !== 'status' && (!Number.isSafeInteger(command.revision) || command.revision < 0 || command.revision >= 2147483647)
+    || command.action === 'enable' && (typeof command.token !== 'string' || !/^(?:[0-9a-f]{2}){16,256}$/.test(command.token))) {
+    return { status: 'unavailable' };
+  }
+  const payload = { action: command.action, environment, expected_fleet_id: fleetId,
+    ...(command.action !== 'status' ? { revision: command.revision } : {}),
+    ...(command.action === 'enable' ? { token: command.token } : {}) };
+  return mutateFleet('/api/fleet-dispatch-push', 'POST', payload, account, response => {
+    const { enabled, revision, expires_at, available } = record(response.preference);
+    if (typeof enabled !== 'boolean' || typeof available !== 'boolean'
+      || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 || revision > 2147483647
+      || !(expires_at === null || typeof expires_at === 'string' && Number.isFinite(Date.parse(expires_at)))
+      || enabled !== (expires_at !== null)
+      || command.action !== 'status' && (enabled !== (command.action === 'enable') || revision !== command.revision + 1)) {
+      throw Error('invalid_dispatch_preference');
+    }
+    return { enabled, available, revision, expires_at };
+  }, (status, body): { status: 'changed' | 'conflict' | 'disabled' } | null => {
+    if (status === 409 && body.error === 'push_conflict') return { status: 'conflict' };
+    if (status === 409 && (body.error === 'push_changed' || body.error === 'fleet_changed')) return { status: 'changed' };
+    if (status === 501 && body.error === 'dispatch_disabled') return { status: 'disabled' };
+    return null;
+  }, 'ready', stillCurrent);
 }
