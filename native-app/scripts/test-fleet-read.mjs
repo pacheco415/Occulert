@@ -13,7 +13,7 @@ import { FLEET_OPERATION_REJECTIONS, fleetOperationCommandFrom, fleetOperationRe
 const source = readFileSync(new URL('../lib/cloudSync.ts', import.meta.url), 'utf8')
   .replace(/^import[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
 const moduleCode = stripTypeScriptTypes(source) +
-  '\nObject.assign(api, { getManagedFleet, getFleetSummary, getFleetInvitations, createFleetInvitation, replaceFleetInvitation, revokeFleetInvitation, getFleetOperations, writeFleetOperation, createFleetOperationRequestId, getFleetAccountVersion, signInToCloud, signOutOfCloud });';
+  '\nObject.assign(api, { dispatchPreference, getManagedFleet, getFleetSummary, getFleetInvitations, createFleetInvitation, replaceFleetInvitation, revokeFleetInvitation, getFleetOperations, writeFleetOperation, createFleetOperationRequestId, getFleetAccountVersion, signInToCloud, signOutOfCloud });';
 const fleet = { id: 'fleet', company_name: 'Company', plan: 'trial' };
 function fixture({ signedIn = true, locked = false, trace = false, refreshStatus = 200, expiresAt = 4e9 } = {}) {
   const calls = [], storage = [], keyWrites = [], timers = new Map(), api = {};
@@ -582,4 +582,47 @@ test('operation writes are fenced across refresh/account replacement and discard
     response.resolve(read ? Response.json({ ok: true, operations: operationsSnapshot() }) : operationSuccess(operationCommand()));
     assert.deepEqual(structuredClone(await result), { status: 'account_changed' });
   }
+});
+
+test('dispatch scope is captured before registration and only projected fields cross the API', async () => {
+  const f = fixture();
+  const fleetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const call = (command, account = 0, current = () => true) =>
+    f.api.dispatchPreference(fleetId, 'sandbox', command, account, current);
+  const expires_at = new Date(Date.now() + 8 * 3600000).toISOString();
+  const token = 'a0'.repeat(32), valid = { action: 'enable', revision: 0, token };
+  const data = { enabled: true, revision: 1, expires_at, available: true };
+  f.respond = () => Response.json({ ok: true, preference: { ...data, token, phone: 'private' } });
+  await call({ ...valid, token: 'not-a-device' });
+  await call({ ...valid, revision: 0.5 });
+  await call(valid, 1);
+  let current = 0;
+  await call(valid, 0, () => ++current === 1);
+  assert.equal(f.calls.length, 0);
+  const result = await call({ ...valid, owner: 'wrong', location: 'never', user_id: 'ignored' });
+  assert.deepEqual(structuredClone(result), { status: 'ready', data });
+  assert.equal(f.calls.length, 1);
+  const { url, init } = f.calls[0];
+  assert.equal(url, 'https://www.occulert.com/api/fleet-dispatch-push');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.headers.Authorization, 'Bearer first');
+  assert.deepEqual(JSON.parse(init.body), { ...valid, environment: 'sandbox', expected_fleet_id: fleetId });
+  assert.deepEqual([f.storage,f.keyWrites], [[],[]]);
+  for (const command of [{ action: 'status', token }, { action: 'disable', revision: 1, token }]) {
+    await call(command);
+    assert.ok(!Object.hasOwn(JSON.parse(f.calls.at(-1).init.body), 'token'));
+  }
+  for (const preference of [{ ...data, revision: 0 }, { ...data, expires_at: null }, { ...data, enabled: false }, { ...data, available: 1 }]) {
+    f.respond = () => Response.json({ ok: true, preference });
+    assert.equal((await call(valid)).status, 'uncertain');
+  }
+  for (const [error, status] of [['push_changed', 'changed'], ['push_conflict', 'conflict']]) {
+    f.respond = () => Response.json({ error }, { status: 409 });
+    assert.equal((await call(valid)).status, status);
+  }
+  const count = f.calls.length;
+  f.respond = () => { throw Error('connection lost'); };
+  assert.equal((await call(valid)).status, 'uncertain');
+  assert.equal(f.calls.length, count + 1);
+  assert.deepEqual([f.storage,f.keyWrites], [[],[]]);
 });

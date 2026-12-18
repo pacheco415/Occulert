@@ -56,7 +56,9 @@ the same trip and opens a request in one transaction. The truck is released.
 The driver stays on break with a separate **Waiting for pickup** label and
 count. An open request blocks availability changes and new truck assignments.
 No phone location is needed. Coordinate the actual ride through normal fleet
-channels. There are no push notifications or automatic vehicle assignments.
+channels. [Optional manager reminders](DISPATCH_PUSH.md) require separate
+approval, configuration and opt-in. They are off by default. The board
+never assigns a vehicle automatically.
 
 Only the driver and their fleet owner see the pickup details. They appear on
 the current check-in, independent of the 100 most recent trip records. The

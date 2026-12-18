@@ -202,6 +202,15 @@ rollout order, quotas, recovery and device acceptance. Disabling the flag
 stops operations requests; it does not erase retained work records. Do not
 drop these tables as a routine rollback.
 
+**Optional iPhone dispatch reminders**
+
+Before merging the dependent API, obtain database and privacy approval and
+apply and verify `20261218054000_fleet_dispatch_push.sql` after the work board
+migration. Keep `OCCULERT_FLEET_DISPATCH_PUSH_ENABLED` unset. The owner can
+still check or withdraw an enrollment after sends stop. See the
+[dispatch rollout and acceptance guide](docs/DISPATCH_PUSH.md) for the
+separate server, signing, staging and device checks.
+
 `api/pilot-leads.js` will also store validated pilot requests in the
 `pilot_leads` table when the two server-side Supabase variables are present.
 Without Supabase or `PILOT_LEADS_WEBHOOK_URL`, the API reports

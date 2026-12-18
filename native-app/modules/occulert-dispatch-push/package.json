@@ -1,0 +1,9 @@
+{
+  "name": "occulert-dispatch-push",
+  "version": "1.0.0",
+  "description": "Explicit manager notification registration for Occulert on iPhone.",
+  "private": true,
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

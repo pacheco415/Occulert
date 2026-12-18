@@ -5,6 +5,7 @@ import { colors } from '../constants/theme';
 import { getFleetSummary, type FleetDetectorPipeline, type FleetSummary } from '../lib/cloudSync';
 import { formatString, strings } from '../lib/strings';
 import { useFleetRead } from '../hooks/useFleetRead';
+import { ManagerDispatchPush } from '../components/ManagerDispatchPush';
 import { FleetInvitations } from '../components/FleetInvitations';
 import { FleetOperationsPanel } from '../components/FleetOperationsPanel';
 
@@ -81,6 +82,7 @@ function Summary({ data }: { data: FleetSummary }) {
       <Text style={styles.detail}>{driver.active ? copy.rosterActive : copy.rosterInactive}</Text>
       <Metric label={copy.vehicle} value={driver.vehicle_id} />
     </View>)}
+    <ManagerDispatchPush fleetId={data.fleet.id} />
     <FleetInvitations fleet={data.fleet} />
     <Action label={copy.web} hint={copy.browser} onPress={() => { void openPage(dashboard); }} />
     <Text style={styles.detail}>{copy.browser}</Text>

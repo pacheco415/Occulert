@@ -43,6 +43,7 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
   const deps = { react: React, 'react-native': rn, 'expo-router': router, '../lib/cloudSync': cloud,
     '../lib/strings': { strings, formatString }, '../lib/strings.ts': { strings, formatString },
     '../constants/theme': { colors: {}, radii: {} }, '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '../components/ManagerDispatchPush': { ManagerDispatchPush: 'ManagerDispatchPush' },
     '../components/GlassSurface': { AmbientBackground: 'AmbientBackground', GlassSurface: 'GlassSurface' },
     '../components/FleetOperationsPanel': { FleetOperationsPanel: 'FleetOperationsPanel' },
     '../lib/singleFlightAction': { createSingleFlightActionRunner }, '../lib/sessionHistory': {},
