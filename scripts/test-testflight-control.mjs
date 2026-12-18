@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   RELEASE, REQUIRED_WORKFLOWS, OFF_FLAGS, ABSENT_FLAGS,
+  FOREGROUND_LOCATION_PROMPT, FOREGROUND_LOCATION_PERMISSION, sourceLocationPolicy,
   parseInputs, validateContext, validateSourceConfig, validateResolvedConfig,
   validateEnvironmentList, validateProjectInfo, buildSummary, validateReceipt, validateArchiveReview,
   validateRecoverableRun, matchQueuedBuild, matchReceiptInputs,
@@ -70,6 +71,19 @@ const archiveReview = () => {
     productionEnvironmentVerified: true, simulatorPlistDisabled: true,
     javascriptCompileFlagsVerifiedFromBinary: false, appleProcessingAndDeviceAcceptanceVerified: false,
     appleCertificateTrustIndependentlyVerified: false, resolvedNativeDependencyLockAvailableInIpa: false };
+};
+const foregroundArchiveReview = () => {
+  const report = archiveReview();
+  report.schema = 2;
+  report.foregroundLocation = { mode: 'foreground', purpose: FOREGROUND_LOCATION_PROMPT };
+  report.phone.permissionPrompts[FOREGROUND_LOCATION_PERMISSION] = FOREGROUND_LOCATION_PROMPT;
+  report.phone.locationAndMicrophoneAbsent = false;
+  for (const role of ['phone', 'watch']) Object.assign(report[role], {
+    locationPermissionsMatchSource: true, microphoneAbsent: true, backgroundLocationAbsent: true,
+  });
+  Object.assign(report.privacy, { collectedDataEntries: 1, linkedDataEntries: 1,
+    phonePreciseLocationDeclared: true, watchLocationAbsent: true });
+  return report;
 };
 const receipt = mode => ({ schema: 1, mode, repository: RELEASE.repository, runId: '123', runAttempt: 1,
   workflowSha: sha, ...source, easVersion: RELEASE.easVersion,
@@ -681,23 +695,93 @@ test('inspection contract derives Watch identity and purpose strings from actual
   assert.equal(result.phone.permissions.NSFaceIDUsageDescription, 'Allow Occulert to access your Face ID biometric data.');
   assert.equal(result.phone.permissions.NSHealthShareUsageDescription, health.NSHealthShareUsageDescription);
   assert.equal(result.artifactSha256, digest);
+  assert.equal(result.schema, 2);
+  assert.deepEqual(result.foregroundLocation, { mode: 'foreground', purpose: FOREGROUND_LOCATION_PROMPT });
+  assert.ok(result.phone.requiredPermissions.includes(FOREGROUND_LOCATION_PERMISSION));
+  assert.equal(result.phone.permissions[FOREGROUND_LOCATION_PERMISSION], FOREGROUND_LOCATION_PROMPT);
   for (const mutate of [
     value => { value.extra.eas.build.experimental.ios.appExtensions = []; },
     value => { value.extra.eas.build.experimental.ios.appExtensions[0].bundleIdentifier = 'com.other.watch'; },
     value => { value._internal.modResults.ios.infoPlist.NSHealthUpdateUsageDescription = 'write health'; },
     value => { value._internal.modResults.ios.infoPlist.NSMicrophoneUsageDescription = 'record audio'; },
+    value => { delete value._internal.modResults.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION]; },
+    value => { value._internal.modResults.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION] = 'track continuously'; },
+    value => { value._internal.modResults.ios.infoPlist.NSLocationAlwaysUsageDescription = 'always'; },
+    value => { value._internal.modResults.ios.infoPlist.NSLocationTemporaryUsageDescriptionDictionary = {}; },
     value => { value._internal.modResults.ios.entitlements['com.apple.developer.healthkit.background-delivery'] = true; },
   ]) {
     const changed = structuredClone(introspected); mutate(changed);
     assert.throws(() => archiveContract({ ...args, introspected: changed }));
+  }
+  const legacy = structuredClone(config.app);
+  legacy.plugins = legacy.plugins.filter(plugin => !Array.isArray(plugin) || plugin[0] !== 'expo-location');
+  delete legacy.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION]; legacy.ios.privacyManifests = {};
+  const oldOutput = structuredClone(introspected); delete oldOutput._internal.modResults.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION];
+  const oldContract = archiveContract({ ...args, app: legacy, introspected: oldOutput });
+  assert.equal(oldContract.schema, 1); assert.ok(!Object.hasOwn(oldContract, 'foregroundLocation'));
+  assert.throws(() => archiveContract({ ...args, app: legacy }), 'a legacy source cannot acquire a binary location purpose');
+});
+
+test('foreground location source policy requires explicit opt-outs and a linked purpose-matched privacy disclosure', () => {
+  assert.deepEqual(sourceLocationPolicy(config.app), { mode: 'foreground', purpose: FOREGROUND_LOCATION_PROMPT });
+  const plugin = app => app.plugins.find(value => Array.isArray(value) && value[0] === 'expo-location')[1];
+  const failures = [
+    app => { plugin(app).isIosBackgroundLocationEnabled = true; },
+    app => { plugin(app).isAndroidBackgroundLocationEnabled = true; },
+    app => { plugin(app).isAndroidForegroundServiceEnabled = true; },
+    app => { plugin(app).isAndroidMotionActivityEnabled = true; },
+    app => { plugin(app).locationAlwaysPermission = 'always'; },
+    app => { delete plugin(app).locationAlwaysAndWhenInUsePermission; },
+    app => { plugin(app).locationFullAccuracyPermission = 'temporary precision'; },
+    app => { plugin(app).motionUsagePermission = false; },
+    app => { plugin(app).locationWhenInUsePermission = 'different'; },
+    app => { app.ios.infoPlist[FOREGROUND_LOCATION_PERMISSION] = 'different'; },
+    app => { app.ios.infoPlist.NSLocationAlwaysUsageDescription = 'always'; },
+    app => { app.ios.infoPlist.UIBackgroundModes.push('location'); },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes = []; },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes[0].NSPrivacyCollectedDataTypeLinked = false; },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes[0].NSPrivacyCollectedDataTypeTracking = true; },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes[0].NSPrivacyCollectedDataTypePurposes = ['NSPrivacyCollectedDataTypePurposeAnalytics']; },
+    app => { app.ios.privacyManifests.NSPrivacyTracking = true; },
+    app => { app.plugins = app.plugins.filter(value => !Array.isArray(value) || value[0] !== 'expo-location'); },
+  ];
+  for (const mutate of failures) {
+    const app = structuredClone(config.app); mutate(app);
+    assert.throws(() => validateSourceConfig(app, config.eas));
   }
 });
 
 test('actual IPA ZIP/plist and provisioning-policy fixtures run without mocking archive inspection', t => {
   const result = JSON.parse(execFileSync('python3', [resolve(root, 'scripts/test-testflight-ipa.py')],
     { encoding: 'utf8', timeout: 30000, env: { ...publicEnvironment(), PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }));
-  assert.deepEqual(result, { tests: 12, failures: 0, errors: 0 });
-  t.diagnostic('12 Python archive/signing-policy fixtures passed; Apple tool subprocess results are fixtures on Linux, and actual codesign/security inspection is mandatory on the macOS release runner.');
+  assert.deepEqual(result, { tests: 15, failures: 0, errors: 0 });
+  t.diagnostic('15 Python archive/signing-policy fixtures passed; Apple tool subprocess results are fixtures on Linux, and actual codesign/security inspection is mandatory on the macOS release runner.');
+});
+
+test('archive schema2 reports foreground location honestly while schema1 receipts retain their original no-location checks', () => {
+  const context = { source, build: receipt('build').build, artifact: receipt('build').artifact };
+  const legacy = validateArchiveReview(archiveReview(), context);
+  assert.equal(legacy.schema, 1); assert.equal(legacy.phone.locationAndMicrophoneAbsent, true);
+  const reviewed = validateArchiveReview(foregroundArchiveReview(), context);
+  assert.equal(reviewed.schema, 2); assert.equal(reviewed.phone.locationAndMicrophoneAbsent, false);
+  assert.equal(reviewed.watch.locationAndMicrophoneAbsent, true);
+  for (const mutate of [
+    value => { value.schema = 1; }, value => { delete value.foregroundLocation; },
+    value => { value.foregroundLocation.mode = 'background'; }, value => { value.foregroundLocation.purpose = 'different'; },
+    value => { value.phone.locationAndMicrophoneAbsent = true; }, value => { value.phone.locationPermissionsMatchSource = false; },
+    value => { value.phone.microphoneAbsent = false; }, value => { value.phone.backgroundLocationAbsent = false; },
+    value => { value.watch.locationAndMicrophoneAbsent = false; },
+    value => { delete value.phone.permissionPrompts[FOREGROUND_LOCATION_PERMISSION]; },
+    value => { value.phone.permissionPrompts[FOREGROUND_LOCATION_PERMISSION] = 'different'; },
+    value => { value.phone.permissionPrompts.NSLocationAlwaysUsageDescription = 'always'; },
+    value => { value.watch.permissionPrompts[FOREGROUND_LOCATION_PERMISSION] = FOREGROUND_LOCATION_PROMPT; },
+    value => { value.privacy.phonePreciseLocationDeclared = false; }, value => { value.privacy.watchLocationAbsent = false; },
+    value => { value.privacy.linkedDataEntries = 0; },
+  ]) {
+    const changed = foregroundArchiveReview(); mutate(changed); assert.throws(() => validateArchiveReview(changed, context));
+  }
+  const impossibleLegacy = archiveReview(); impossibleLegacy.phone.permissionPrompts[FOREGROUND_LOCATION_PERMISSION] = FOREGROUND_LOCATION_PROMPT;
+  assert.throws(() => validateArchiveReview(impossibleLegacy, context));
 });
 
 test('archive reports bind source, binary, targets and limits and cannot be replaced by an operator checkbox', async () => {

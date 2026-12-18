@@ -67,6 +67,8 @@
     <string>Occulert does not write or modify Apple Health data. Optional Health access only reads sleep and heart rate variability for private pre-drive context on this iPhone.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Expo Dev Launcher uses the local network to discover and connect to development servers running on your computer.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift.</string>
     <key>NSMotionUsageDescription</key>
     <string>Occulert reads motion from compatible connected headphones for optional local-only head-movement observations. An optional development experiment also reads this iPhone's activity estimates during foreground monitoring. These estimates do not prove vehicle movement. These observations do not change fatigue scores or alerts.</string>
     <key>NSUserActivityTypes</key>

@@ -4,6 +4,7 @@ import { readHistorySourceOwners, HISTORY_SOURCE_PATHS } from './lib/history-sou
 import { auditCspPolicy, SUPABASE_HOST } from './lib/csp-policy.mjs';
 import { scriptMarkupPolicy, generatedScriptMarkupPolicy } from './lib/html-script-policy.mjs';
 import { auditWorkflowPolicy } from './lib/workflow-policy.mjs';
+import { sourceLocationPolicy } from './lib/testflight-policy.mjs';
 import { createHash } from 'node:crypto';
 import { asset, assetByStem, cacheName, priorReleaseCacheName } from './lib/current-assets.mjs';
 import "./audit-assets.mjs";
@@ -64,6 +65,24 @@ function assertIncludes(path, needle, message) {
 
 function assertNotIncludes(path, needle, message) {
   if (assertionSource(path).includes(needle)) fail(message);
+}
+
+function nativeFleetPermissionsMatchPolicy(config) {
+  try {
+    // Reuse the source/IPA contract: exact foreground purpose, explicit Always
+    // and background opt-outs, preserved Motion, and linked precise-location disclosure.
+    if (sourceLocationPolicy(config)?.mode !== 'foreground') return false;
+    if (Object.hasOwn(config.ios.infoPlist, 'NSMicrophoneUsageDescription')) return false;
+    const options = name => {
+      const matches = config.plugins.filter(plugin => plugin === name || Array.isArray(plugin) && plugin[0] === name);
+      return matches.length === 1 && Array.isArray(matches[0]) ? matches[0][1] : null;
+    };
+    const camera = options('react-native-vision-camera'), audio = options('expo-audio');
+    if (camera?.enableLocation !== false || camera?.enableMicrophonePermission !== false
+      || audio?.microphonePermission !== false || audio?.recordAudioAndroid !== false || audio?.enableBackgroundPlayback !== false) return false;
+    return Array.isArray(config.android?.permissions) && config.android.permissions.every(permission => typeof permission === 'string'
+      && !/^(?:android\.permission\.)?(?:ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE(?:_[A-Z_]+)?|ACTIVITY_RECOGNITION|RECORD_AUDIO)$/.test(permission));
+  } catch { return false; }
 }
 
 function assertNativeCatalogCopy(path, key, expected, message) {
@@ -534,7 +553,9 @@ assertIncludes("native-app/app/settings.tsx", "formatAppBuildLabel(currentAppBui
 assertNotIncludes("native-app/app/settings.tsx", "Occulert™ · v1.0.0", "native Settings must not hardcode the displayed app version");
 assertNotIncludes("native-app/lib/feedback.ts", "App version: 1.0.0", "native feedback must not hardcode an app version");
 assertIncludes(HISTORY_SOURCE_PATHS.screen, "router.push('/pre-drive')", "native history must route monitoring through the pre-drive safety gate");
-assertNotIncludes("native-app/app.json", "NSLocationWhenInUseUsageDescription", "native Maps search links must not declare an unimplemented coordinate-access feature");
+if (!nativeFleetPermissionsMatchPolicy(JSON.parse(read("native-app/app.json")).expo)) {
+  fail("native fleet location must match the reviewed foreground purpose, plugin options and privacy disclosure, with no microphone, Always or background access");
+}
 assertIncludes("native-app/app.json", "both cameras", "native camera permission text must explain the optional parked dual-camera test");
 assertIncludes("native-app/constants/thresholds.ts", "EARLY_CLOSED_ALERT_MS = 600", "native monitoring must issue a prominent warning after a prolonged blink threshold");
 assertIncludes("native-app/constants/thresholds.ts", "CRITICAL_CLOSED_ALERT_MS = 1_200", "native monitoring must retain a stronger prolonged-closure stage");
