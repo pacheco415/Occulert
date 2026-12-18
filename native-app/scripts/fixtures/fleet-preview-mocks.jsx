@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 // Every record in this file is synthetic. Changes exist only in this component's memory.
 const id = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const timestamp = minutesAgo => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-const driverId = id(11);
+let driverId = id(11);
 const notice = text => window.dispatchEvent(new CustomEvent('fleet-preview-notice', { detail: text }));
 
 function sampleData() {
@@ -49,7 +49,7 @@ function sampleData() {
 // Keep one fictional shift when switching roles. The driver still receives
 // only their own check-in, roster and fuel data.
 let board = sampleData();
-export function resetBoard() { board = sampleData(); }
+export function resetBoard() { driverId = id(11); board = sampleData(); }
 export function resetReliefBoard() {
   resetBoard();
   const shift = board.checkins.find(row => row.driver_id === driverId);
@@ -58,11 +58,37 @@ export function resetReliefBoard() {
     origin: 'North depot', destination: 'Oakland yard', started_at: timestamp(32), ended_at: null, status: 'active',
     odometer_start: 82738, odometer_end: null, start_notes: '', end_notes: '' });
 }
+// The three-role walkthrough starts with an acknowledged request. Keep the
+// viewer separate from the driver's identity on the shared fictional board.
+export function resetHandoffBoard() {
+  resetReliefBoard();
+  board.handoffs = [];
+  const active = board.active_trips.find(row => row.id === id(80));
+  board.recent_trips = board.recent_trips.filter(row =>
+    row.truck_id !== active.truck_id || Date.parse(row.ended_at) <= Date.parse(active.started_at));
+  Object.assign(board.checkins.find(row => row.driver_id === id(11)), {
+    availability: 'break', relief_revision: 1,
+    relief: { trip_id: id(80), requested_at: timestamp(8), acknowledged_at: timestamp(6) },
+  });
+  Object.assign(board.checkins.find(row => row.driver_id === id(13)), {
+    availability: 'available', pickup: null, relief_revision: 0, relief: null,
+  });
+}
+export function chooseViewer(role) { driverId = role === 'replacement' ? id(13) : id(11); }
+export function handoffOperator() {
+  return board.active_trips.find(row => row.truck_id === id(22))?.driver_name ?? 'Trip closed';
+}
 export function reliefProgress() {
-  const shift = board.checkins.find(row => row.driver_id === driverId);
+  if (board.handoffs?.some(row => row.completed_at)) return 'complete';
+  const offer = board.handoffs?.[0];
+  if (offer) return offer.accepted_at ? 'together' : 'assigned';
+  const shift = board.checkins.find(row => row.driver_id === id(11));
   if (!shift) return 'off';
+  if (board.handoffs && shift.relief?.acknowledged_at) {
+    return board.checkins.some(row => row.driver_id === id(13) && row.availability === 'available') ? 'choose' : 'unavailable';
+  }
   if (shift.relief) return shift.relief.acknowledged_at ? 'seen' : 'waiting';
-  if (!board.active_trips.some(row => row.driver_id === driverId)) return 'idle';
+  if (!board.active_trips.some(row => row.driver_id === id(11))) return 'idle';
   return shift.relief_revision ? 'closed' : 'ready';
 }
 function forViewer(mode) {
@@ -72,8 +98,41 @@ function forViewer(mode) {
     data.drivers = data.drivers.filter(row => row.id === driverId);
     data.checkins = data.checkins.filter(row => row.driver_id === driverId);
     data.fuel_entries = data.fuel_entries.filter(row => row.driver_id === driverId);
+    if (data.handoffs) data.handoffs = data.handoffs.filter(row =>
+      row.from_driver_id === driverId || row.to_driver_id === driverId);
   }
   return data;
+}
+
+function simulateHandoff(next, command, newId) {
+  if (command.action === 'assign_relief') {
+    const original = next.checkins.find(row => row.id === command.checkin_id);
+    const replacement = next.checkins.find(row => row.id === command.replacement_checkin_id);
+    const trip = next.active_trips.find(row => row.id === command.trip_id);
+    if (!original?.relief?.acknowledged_at || !trip || replacement?.availability !== 'available') return;
+    original.relief_revision++;
+    next.handoffs.unshift({ id: newId(), trip_id: trip.id, truck_id: trip.truck_id,
+      from_driver_id: original.driver_id, to_driver_id: replacement.driver_id, from_name: trip.driver_name,
+      to_name: next.drivers.find(row => row.id === replacement.driver_id).name,
+      assigned_at: next.as_of, accepted_at: null, completed_at: null });
+  }
+  for (const offer of next.handoffs) {
+    if (offer.completed_at || offer.id !== command.handoff_id) continue;
+    if (command.action === 'accept_handoff' && command.parked_confirmed) offer.accepted_at ??= next.as_of;
+    if (command.action === 'complete_handoff' && offer.accepted_at && command.parked_confirmed) {
+      const original = next.checkins.find(row => row.driver_id === offer.from_driver_id);
+      original.relief = null;
+      original.relief_revision++;
+      next.checkins.find(row => row.driver_id === offer.to_driver_id).availability = 'on_trip';
+      Object.assign(next.active_trips.find(row => row.id === offer.trip_id),
+        { driver_id: offer.to_driver_id, driver_name: offer.to_name });
+      offer.completed_at = next.as_of;
+    }
+  }
+  next.handoffs = next.handoffs.filter(row => row.completed_at || (
+    !(row.id === command.handoff_id && ['withdraw_handoff', 'decline_handoff'].includes(command.action))
+    && next.checkins.some(c => c.driver_id === row.from_driver_id && c.relief?.trip_id === row.trip_id)
+    && next.checkins.some(c => c.driver_id === row.to_driver_id && c.availability === 'available')));
 }
 
 function simulate(data, command) {
@@ -104,7 +163,8 @@ function simulate(data, command) {
   }
   if (command.action === 'start_trip' && shift) {
     shift.availability = 'on_trip';
-    next.active_trips.push({ id: newId(), truck_id: command.truck_id, driver_id: driverId, driver_name: 'Alex Morgan',
+    next.active_trips.push({ id: newId(), truck_id: command.truck_id, driver_id: driverId,
+      driver_name: next.drivers.find(row => row.id === driverId).name,
       origin: command.origin, destination: command.destination, started_at: next.as_of, ended_at: null, status: 'active',
       odometer_start: command.odometer_start ?? null, odometer_end: null, start_notes: command.notes || '', end_notes: '' });
   }
@@ -126,6 +186,7 @@ function simulate(data, command) {
   if (command.action === 'add_fuel') next.fuel_entries.unshift({ id: newId(), driver_id: driverId, recorded_at: next.as_of,
     truck_id: command.truck_id, trip_id: command.trip_id ?? null, quantity: command.quantity ?? null, unit: command.unit || 'gallons',
     total_cost: command.total_cost ?? null, currency: 'USD', odometer: command.odometer ?? null, notes: command.notes || '' });
+  if (next.handoffs) simulateHandoff(next, command, newId);
   return next;
 }
 

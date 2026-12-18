@@ -190,6 +190,13 @@ blocks arrival until the request is closed. Checkout remains available.
 See [driver relief](docs/FLEET_OPERATIONS.md#driver-relief-during-a-trip)
 for visibility, retention, manual coordination and device checks.
 
+Before deploying [replacement assignments](docs/FLEET_OPERATIONS.md#replacement-drivers-and-key-exchange),
+review and verify `20261218062000_fleet_relief_handoffs.sql` after the relief
+migration. Keep the operations flag off. Verify the new handoff table's RLS,
+the shift cleanup trigger, the restricted grants on both renamed base functions
+and their wrappers, and full receipt replay. No new API credentials are used.
+Test with a manager and two drivers on compatible builds before activation.
+
 GET returns at most 200 trucks, roster members, check-ins and active trips,
 plus the latest 100 completed/closed trips and 100 fuel entries. Oversized
 current fleet data fails explicitly. Drivers can see the fleet's truck
