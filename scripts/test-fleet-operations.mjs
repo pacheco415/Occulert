@@ -14,9 +14,10 @@ const FLEET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OTHER_FLEET = 'bbbbbbbb-bb
 const DRIVER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', PEER_DRIVER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const OWNER_DRIVER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', INACTIVE_DRIVER = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const migration = readFileSync(new URL('../supabase/migrations/20261211050208_fleet_operations.sql', import.meta.url), 'utf8');
+const reliefMigration = readFileSync(new URL('../supabase/migrations/20261218050500_fleet_driver_relief.sql', import.meta.url), 'utf8');
 const tables = ['trucks', 'checkins', 'trips', 'fuel', 'requests'].map(suffix => 'fleet_operation_' + suffix);
 
-async function fixture() {
+async function fixture({ beforeRelief = false } = {}) {
   const db = new PGlite();
   await db.exec(`create schema auth; create role anon; create role authenticated; create role service_role bypassrls;
     create table auth.users(id uuid primary key);
@@ -24,6 +25,7 @@ async function fixture() {
   const schema = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists "pgcrypto";', '');
   await db.exec(schema);
   await db.exec(migration);
+  if (!beforeRelief) await db.exec(reliefMigration);
   await db.exec(`grant usage on schema public,auth to anon,authenticated,service_role;
     grant select,insert,update,delete on fleets,drivers to service_role;
     insert into auth.users values ('${OWNER}'),('${OTHER_OWNER}'),('${USER}'),('${PEER}'),('${INACTIVE}');
@@ -174,8 +176,8 @@ test('truck claims are atomic, trip endpoints are owner-scoped, and checkout rel
   assert.equal((await f.read()).recent_trips.find(r => r.id === next.entity_id).status, 'checked_out');
 });
 
-async function pickupFixture(t) {
-  const f = await fixture(); t.after(() => f.db.close());
+async function pickupFixture(t, options) {
+  const f = await fixture(options); t.after(() => f.db.close());
   const truck_id = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Pickup-1' })).entity_id;
   const driver = (action, data, id) => f.run(USER, 'driver', action, data, id);
   const acknowledge = (data, id) => f.run(OWNER, 'manager', 'acknowledge_pickup', data, id);
@@ -331,6 +333,151 @@ test('pickup commands require explicit booleans, matching roles, scoped IDs and 
   }
 });
 
+test('relief upgrades existing trips, keeps the truck claimed and limits the request to the driver and owner', async t => {
+  const f = await pickupFixture(t, { beforeRelief: true });
+  const trip = await f.start(await f.checkIn());
+  const peer = (await f.run(PEER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const before = await f.mine();
+  const board = await f.read(PEER, 'driver');
+  await f.db.exec('reset role');
+  await f.db.exec(reliefMigration);
+  await f.db.exec('set role service_role');
+  assert.deepEqual(await f.mine(), { ...before, relief_revision: 0, relief: null });
+  const open = { ...trip, relief_revision: 0, parked_confirmed: true };
+  for (const parked_confirmed of [undefined, null, false, 'true', 1]) {
+    await assert.rejects(f.driver('request_relief', { ...open, parked_confirmed }), /invalid_request/);
+  }
+  for (const extra of [{ reason: 'private' }, { latitude: 0 }, { relief_revision: 0.5 }, { relief_revision: '0' }]) {
+    await assert.rejects(f.driver('request_relief', { ...open, ...extra }), /invalid_request/);
+  }
+  await assert.rejects(f.run(OWNER, 'manager', 'request_relief', open), /driver_required/);
+  await assert.rejects(f.run(PEER, 'driver', 'request_relief', open), /relief_changed/);
+  await assert.rejects(f.driver('request_relief', { ...open, trip_id: randomUUID() }), /relief_changed/);
+  const receipt = await f.driver('request_relief', open);
+  assert.equal(receipt.entity_id, trip.trip_id);
+  const own = await f.mine(), pending = { ...trip, relief_revision: 1 };
+  assert.ok(Date.parse(own.relief.requested_at) >= Date.parse(board.active_trips[0].started_at));
+  assert.deepEqual(own, { ...before, availability: 'break', relief_revision: 1,
+    relief: { trip_id: trip.trip_id, requested_at: own.relief.requested_at, acknowledged_at: null } });
+  assert.deepEqual((await f.read()).checkins.find(row => row.id === trip.checkin_id), own);
+  const other = await f.read(PEER, 'driver');
+  assert.deepEqual(other.checkins.map(row => row.relief), [null]);
+  assert.deepEqual(other.active_trips, board.active_trips);
+  assert.deepEqual((await f.read(OTHER_OWNER, 'manager')).checkins, []);
+  await assert.rejects(f.run(OTHER_OWNER, 'manager', 'acknowledge_relief', pending), /relief_changed/);
+  await assert.rejects(f.driver('acknowledge_relief', pending), /manager_required/);
+  await assert.rejects(f.run(OWNER, 'manager', 'close_relief', pending), /driver_required/);
+  await assert.rejects(f.run(PEER, 'driver', 'close_relief', pending), /relief_changed/);
+  await assert.rejects(f.run(OWNER, 'manager', 'acknowledge_relief', { ...pending, checkin_id: peer }), /relief_changed/);
+  await assert.rejects(f.driver('request_relief', { ...open, relief_revision: 1 }), /relief_pending/);
+  await assert.rejects(f.driver('end_trip', { ...trip, needs_pickup: true }), /relief_pending/);
+  await assert.rejects(f.driver('set_availability', { checkin_id: trip.checkin_id, availability: 'available' }), /trip_active/);
+  await assert.rejects(f.start(trip.checkin_id), /driver_unavailable/);
+  await assert.rejects(f.run(PEER, 'driver', 'start_trip', {
+    checkin_id: peer, truck_id: board.active_trips[0].truck_id, origin: 'Depot', destination: 'Branch',
+  }), /truck_unavailable/);
+  assert.deepEqual(await f.mine(), own);
+});
+
+test('first acknowledgment is stable and delayed relief commands cannot affect a reopened request on the same trip', async t => {
+  const f = await pickupFixture(t);
+  const trip = await f.start(await f.checkIn());
+  const start = { ...trip, parked_confirmed: true, relief_revision: 0 }, first = { ...trip, relief_revision: 1 };
+  const request = randomUUID(), ack = randomUUID(), close = randomUUID();
+  const acknowledge = (data, id) => f.run(OWNER, 'manager', 'acknowledge_relief', data, id);
+  await f.driver('request_relief', start, request);
+  const opened = await f.mine();
+  assert.equal((await acknowledge(first, ack)).entity_id, trip.trip_id);
+  const seen = await f.mine();
+  assert.ok(Date.parse(seen.relief.acknowledged_at) >= Date.parse(opened.relief.requested_at));
+  assert.deepEqual(seen, { ...opened, relief: { ...opened.relief, acknowledged_at: seen.relief.acknowledged_at } });
+  await acknowledge(first);
+  assert.deepEqual(await f.mine(), seen);
+  assert.equal((await f.driver('close_relief', first, close)).entity_id, trip.trip_id);
+  const closed = await f.mine();
+  assert.deepEqual(closed, { ...opened, availability: 'on_trip', relief: null, relief_revision: 2 });
+  assert.equal((await f.read()).active_trips[0].id, trip.trip_id);
+  await assert.rejects(f.driver('request_relief', start), /relief_changed/);
+  const second = { ...start, relief_revision: 2 };
+  await assert.rejects(f.driver('request_relief', second, request), /request_conflict/);
+  await f.driver('request_relief', second);
+  const pending = await f.mine();
+  assert.equal(pending.relief_revision, 3);
+  assert.equal(pending.relief.acknowledged_at, null);
+  assert.equal((await f.driver('request_relief', start, request)).replayed, true);
+  assert.equal((await acknowledge(first, ack)).replayed, true);
+  assert.equal((await f.driver('close_relief', first, close)).replayed, true);
+  await assert.rejects(acknowledge(first), /relief_changed/);
+  await assert.rejects(f.driver('close_relief', first), /relief_changed/);
+  assert.deepEqual(await f.mine(), pending);
+  await f.driver('close_relief', { ...trip, relief_revision: 3 });
+  await f.driver('end_trip', { ...trip, needs_pickup: true });
+  const delivered = await f.mine();
+  assert.equal(delivered.pickup.trip_id, trip.trip_id);
+  assert.equal(delivered.relief, null);
+  await assert.rejects(f.driver('request_relief', { ...start, relief_revision: 4 }), /relief_changed/);
+});
+
+test('checkout and membership changes clear pending relief without recording an arrival or leaking into history', async t => {
+  const f = await pickupFixture(t);
+  for (const status of ['checked_out', 'membership_changed']) {
+    const trip = await f.start(await f.checkIn());
+    await f.driver('request_relief', { ...trip, relief_revision: 0, parked_confirmed: true });
+    const pending = { ...trip, relief_revision: 1 };
+    await f.run(OWNER, 'manager', 'acknowledge_relief', pending);
+    if (status === 'checked_out') await f.driver('check_out', { checkin_id: trip.checkin_id });
+    else await f.db.query('update drivers set fleet_id=$1 where id=$2', [OTHER_FLEET, DRIVER]);
+    const record = (await f.db.query('select status,relief_requested_at,relief_acknowledged_at from fleet_operation_trips where id=$1', [trip.trip_id])).rows[0];
+    assert.deepEqual(record, { status, relief_requested_at: null, relief_acknowledged_at: null });
+    const view = await f.read();
+    assert.deepEqual(view.checkins, []);
+    assert.deepEqual(view.active_trips, []);
+    assert.doesNotMatch(JSON.stringify(view.recent_trips), /relief|requested_at|acknowledged_at/);
+    await assert.rejects(f.run(OWNER, 'manager', 'acknowledge_relief', pending), /relief_changed/);
+  }
+  assert.deepEqual((await f.read(OTHER_OWNER, 'manager')).checkins, []);
+});
+
+test('relief payloads require exact roles, parked confirmation, identifiers, integer revisions and trip-bound receipts', () => {
+  for (const action of ['request_relief', 'acknowledge_relief', 'close_relief']) {
+    const data = { expected_fleet_id: FLEET, checkin_id: randomUUID(), trip_id: randomUUID(), relief_revision: 0 };
+    if (action === 'request_relief') data.parked_confirmed = true;
+    const mode = action === 'acknowledge_relief' ? 'manager' : 'driver';
+    const request_id = randomUUID(), command = { action, mode, request_id, ...data };
+    const operation = parseOperation(command);
+    assert.deepEqual(operation, { action, mode, request_id, data });
+    for (const invalid of [{ mode: mode === 'driver' ? 'manager' : 'driver' }, { checkin_id: null }, { trip_id: null },
+      { expected_fleet_id: null }, { driver_id: DRIVER }, { notes: 'private' }, { reason: 'private' }, { latitude: 0 },
+      { acknowledged_at: null }, { relief_revision: undefined }, { relief_revision: -1 }, { relief_revision: 1.1 },
+      { relief_revision: '0' }, { relief_revision: 2147483648 }]) assert.equal(parseOperation({ ...command, ...invalid }), null);
+    for (const parked_confirmed of action === 'request_relief' ? [undefined, null, 'true', 1, false] : [true]) {
+      assert.equal(parseOperation({ ...command, parked_confirmed }), null);
+    }
+    const receipt = { request_id, action, entity_id: data.trip_id, replayed: false };
+    assert.deepEqual(projectMutation(receipt, operation), receipt);
+    assert.throws(() => projectMutation({ ...receipt, entity_id: data.checkin_id }, operation), /invalid_operations_response/);
+  }
+});
+
+test('relief responses must refer to the same active driver and trip, with no embedded health or position details', async t => {
+  const f = await pickupFixture(t);
+  const trip = await f.start(await f.checkIn());
+  await f.driver('request_relief', { ...trip, parked_confirmed: true, relief_revision: 0 });
+  const view = await f.read(USER, 'driver'), shift = view.checkins[0];
+  const project = (changes, active_trips = view.active_trips) =>
+    projectSnapshot({ ...view, checkins: [{ ...shift, ...changes }], active_trips }, 'driver');
+  assert.deepEqual(project({ relief: { ...shift.relief, reason: 'private', latitude: 5, fatigue_score: 20 } }), view);
+  for (const changes of [{ relief: undefined }, { relief_revision: undefined }, { relief_revision: 1.5 }, { availability: 'on_trip' },
+    { pickup: { ...shift.relief, destination: 'Depot' } }]) assert.throws(() => project(changes), /invalid_operations_response/);
+  const future = new Date(Date.parse(view.as_of) + 60000).toISOString();
+  for (const invalid of [{ trip_id: randomUUID() }, { requested_at: 'unknown' }, { requested_at: '1970-01-01T00:00:00Z' },
+    { acknowledged_at: '1970-01-01T00:00:00Z' }, { requested_at: future }, { acknowledged_at: future }]) {
+    assert.throws(() => project({ relief: { ...shift.relief, ...invalid } }), /invalid_operations_response/);
+  }
+  assert.throws(() => project({}, []), /invalid_operations_response/);
+  assert.throws(() => project({}, [{ ...view.active_trips[0], driver_id: PEER_DRIVER }]), /invalid_operations_response/);
+});
+
 test('fuel supports unknown quantity, actual zero cost, owned trip scope and stable UUID retries', async t => {
   const f = await fixture(); t.after(() => f.db.close());
   const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Fuel-1' })).entity_id;
@@ -452,6 +599,20 @@ test('API gate, strict queries and write projection derive all identity from the
   assert.equal(calls.at(-1).options.body.p_actor_id, OWNER);
   actor = USER;
   assert.equal((await invoke('POST', '', { ...payload, request_id: randomUUID(), unit_number: 'Unauthorized' })).statusCode, 403);
+  const checkin_id = (await f.run(USER, 'driver', 'check_in', { location_sharing: false })).entity_id;
+  const trip_id = (await f.run(USER, 'driver', 'start_trip', {
+    checkin_id, truck_id: (await f.read()).trucks[0].id, origin: 'Depot', destination: 'Branch',
+  })).entity_id;
+  const relief = { mode: 'driver', action: 'request_relief', request_id: randomUUID(),
+    expected_fleet_id: FLEET, checkin_id, trip_id, parked_confirmed: true, relief_revision: 0 };
+  assert.equal((await invoke('POST', '', { ...relief, reason: 'private' })).statusCode, 400);
+  assert.equal((await invoke('POST', '', relief)).body.result.entity_id, trip_id);
+  assert.equal((await invoke('POST', '', relief)).body.result.replayed, true);
+  assert.equal((await invoke('GET', '?mode=driver')).body.operations.checkins[0].relief.trip_id, trip_id);
+  for (const [relief_revision, error] of [[0, 'relief_changed'], [1, 'relief_pending']]) {
+    const conflict = await invoke('POST', '', { ...relief, relief_revision, request_id: randomUUID() });
+    assert.equal(conflict.statusCode, 409); assert.equal(conflict.body.error, error);
+  }
   actor = null; assert.equal((await invoke('GET', '?mode=manager')).statusCode, 401);
   actor = OWNER; verified = false; assert.equal((await invoke('GET', '?mode=manager')).body.error, 'email_not_verified');
   verified = true; failure = { details: { code: 'PGRST202' } };
@@ -487,12 +648,15 @@ test('rate limiting never blocks location opt-out or checkout and request digest
   const truck = (await f.run(OWNER, 'manager', 'register_truck', { unit_number: 'Quota-1' })).entity_id;
   const shift = (await f.run(USER, 'driver', 'check_in', { location_sharing: true })).entity_id;
   await f.run(USER, 'driver', 'update_location', { checkin_id: shift, location_revision: 0, latitude: 38, longitude: -121, accuracy_m: 5, observed_at: new Date().toISOString() });
-  await f.run(USER, 'driver', 'start_trip', { checkin_id: shift, truck_id: truck, origin: 'Fixture A', destination: 'Fixture B' });
+  const trip = await f.run(USER, 'driver', 'start_trip', { checkin_id: shift, truck_id: truck, origin: 'Fixture A', destination: 'Fixture B' });
+  await f.run(USER, 'driver', 'request_relief', { checkin_id: shift, trip_id: trip.entity_id, parked_confirmed: true, relief_revision: 0 });
   await f.db.query(`insert into fleet_operation_requests(actor_id,request_id,fleet_id,mode,action,request_hash)
     select $1,gen_random_uuid(),$2,'driver','fixture',repeat('a',64) from generate_series(1,300)`, [USER, FLEET]);
   await assert.rejects(f.run(USER, 'driver', 'add_fuel', { checkin_id: shift, truck_id: truck, notes: 'Blocked by quota' }), /operations_rate_limited/);
   await f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 0, enabled: false });
-  assert.equal((await f.read(USER, 'driver')).checkins[0].location, null);
+  const paused = (await f.read(USER, 'driver')).checkins[0];
+  assert.equal(paused.location, null);
+  assert.equal(paused.relief.trip_id, trip.entity_id);
   const beforeNoop = (await f.db.query('select count(*)::integer as count from fleet_operation_requests where actor_id=$1', [USER])).rows[0].count;
   await assert.rejects(f.run(USER, 'driver', 'set_location_sharing', { checkin_id: shift, location_revision: 1, enabled: false }), /operations_rate_limited/);
   assert.equal((await f.db.query('select count(*)::integer as count from fleet_operation_requests where actor_id=$1', [USER])).rows[0].count, beforeNoop);

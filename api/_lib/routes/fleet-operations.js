@@ -4,6 +4,7 @@ const { pgFetch, verifyAccessToken, bearerToken } = require('../supabase');
 const { validJsonBody, isUuid } = require('../validation');
 const { json } = require('../responses');
 const { MODES, ERROR_STATUS, parseOperation, projectSnapshot, projectMutation } = require('../fleet-operations');
+const { notifyDispatch } = require('../dispatch-push');
 
 function queryMode(request) {
   try {
@@ -45,7 +46,9 @@ module.exports = async function handler(request, response) {
       p_actor_id: user.id, p_mode: operation.mode, p_request_id: operation.request_id,
       p_action: operation.action, p_data: operation.data,
     } });
-    return json(response, 200, { ok: true, result: projectMutation(result, operation) });
+    const receipt = projectMutation(result, operation);
+    await notifyDispatch(user.id, operation, receipt);
+    return json(response, 200, { ok: true, result: receipt });
   } catch (error) {
     const code = error?.details?.code, message = error?.details?.message;
     if (code === 'P0001' && Object.hasOwn(ERROR_STATUS, message)) {
