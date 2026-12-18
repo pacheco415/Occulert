@@ -27,6 +27,7 @@ Availability is a driver's work status, never a computed safety clearance.
 | Fuel | Read fleet fuel entries | Record own fuel stop, optional amount, gallons/liters, USD cost, odometer and notes |
 | Location | Read a driver's voluntarily shared last point and its time/accuracy | Opt in per check-in; explicitly update one point; remove sharing |
 | Invitations | Create, share, replace or revoke one-time invitation links | Accept invitation using the existing website flow |
+| Driver relief | Review open requests and acknowledge each one | Confirm you are parked on an active trip, request relief and close the request after coordinating |
 | Safety | Read the existing protected session summary | Open Home's pre-drive path and use existing monitoring |
 
 The current manager role is the verified account that owns the fleet. It does
@@ -89,6 +90,36 @@ manager receives fleet fuel entries; a driver receives only their own.
 The operations tables retain work history until the applicable driver/fleet
 deletion cascade; this version adds no scheduled retention purge or history
 export. The request receipt ledger is retained to support duplicate detection.
+
+### Driver relief during a trip
+
+When parked during an active trip, select **Request a relief driver** and
+confirm **I’m parked · Send request**. This is a driver statement. The app
+does not detect parking. It places the driver on break and keeps the trip
+open with the same truck. Other drivers cannot claim the truck. The driver
+cannot mark themselves available or record arrival with an open request.
+
+Contact dispatch directly to arrange help. This board sends no push alert,
+calls no emergency service and does not assign a replacement. The manager
+must refresh to see requests on the overview, oldest first. Acknowledgment
+records the first time the manager acknowledged the request. The driver
+refreshes to see it. Acknowledgment by itself changes no assignment.
+
+After coordinating, only the driver can use **Close relief request** to
+return the work status to **On a trip**. This is not clearance to drive.
+If the driver instead checks out, the request closes, shared location is
+removed and the trip ends without a confirmed arrival. Membership changes
+also close the request. Ending a shift and recording an arrival are distinct.
+
+Only the requesting driver and the manager receive the request on the
+driver's current check-in. Shared trip records contain no relief fields.
+The request adds no reason, health information, camera data or position.
+Separately shared points follow the existing location rules. Closing clears
+the request and acknowledgment timestamps. The shift revision and ordinary
+operation receipts, including action names, remain. Request and close both
+advance the revision so delayed commands cannot change a later request on
+the same trip. Retrying a request after a lost response requires refreshing,
+confirming that the driver is parked again and reusing the original UUID.
 
 ## Location boundary
 
@@ -166,6 +197,9 @@ sync, and does not claim to resolve a lost response across app termination.
    Pickup support is included in that pending migration. If an environment
    already applied a draft of it, stop and prepare a forward migration for
    that environment instead of reapplying the file.
+   For relief support, review and apply the separate forward migration
+   `20261218050500_fleet_driver_relief.sql` after the base operations schema.
+   Do not replay the original migration on an upgraded database.
 3. Independently verify tables, indexes, constraints, service grants, RLS,
    function execution ACLs and the driver-membership cleanup trigger. Use
    synthetic accounts to verify cross-fleet denial and receipt replay.
@@ -181,6 +215,9 @@ sync, and does not claim to resolve a lost response across app termination.
 7. Enable the flag only for the approved testing environment/fleets and complete
    the physical cases below. The flag applies to the environment, not an
    individual fleet; restrict testing accounts and environment accordingly.
+   Confirm both the manager and the driver have builds with relief support
+   first. Older managers cannot see these requests. On a pre-relief server the
+   updated driver UI hides relief controls when the check-in lacks a revision.
 
 Disabling the flag stops both reads and writes to these operations routes and
 leaves existing safety paths available. It does not delete retained work data
@@ -208,6 +245,14 @@ cloud, authentication and location modules, blocks network requests, and
 replaces Maps/navigation with explanatory notices. This is a review tool,
 not an iOS simulator, live account session or evidence of device acceptance.
 
+For the relief walkthrough, run
+`node native-app/scripts/preview-fleet-manager.mjs --relief` and open
+`native-app/.cache/fleet-preview/relief.html`. Alex starts with Truck 102.
+Request relief, switch to **Manager** to acknowledge, then switch back to
+**Driver** to review and close it. **Reset sample** restores the initial trip.
+The role switch reads the shared fictional board. Two real devices require a
+manual refresh.
+
 ## Device acceptance
 
 Record exact build/source, device/iOS, tester, date and result. Use parked
@@ -231,6 +276,8 @@ unverified until exercised on that binary.
 | Revocation and expiry | Turn sharing off, check out, change membership, or wait past expiry. Manager's fresh read and Maps action cannot reuse the former point. Off/on rejects an older delayed update. |
 | Outage | Reads show unavailable; uncertain writes require review. Cached locations never open after failed revalidation. Local safety remains independent. |
 | Accessibility | VoiceOver, large text, long unit/names, keyboard, small screen and landscape: tabs, fields, status and actions remain reachable and labeled. |
+| Driver relief | On a parked device, confirm the request, refresh the manager board and acknowledge it. Verify the driver's break and truck assignment persist, another driver sees no request, and closing the request leaves the trip open. |
+| Relief recovery | Reopen on the same trip and test an old acknowledgment and close. Neither changes the new request. Exercise lost responses, location opt-out and checkout while waiting. |
 | Safety continuity | Use the existing pre-drive/recovery flow and monitoring, Watch and audio acceptance. Work records do not change thresholds or delivery. |
 
 Automated evidence includes real migration replay and role denial in PGlite,

@@ -25,6 +25,9 @@ function actionLabel(command: FleetOperationCommand): string {
     case 'register_truck': return copy.addTruck;
     case 'check_in': return copy.checkIn;
     case 'check_out': return copy.checkOut;
+    case 'request_relief': return copy.requestRelief;
+    case 'close_relief': return copy.closeRelief;
+    case 'acknowledge_relief': return copy.acknowledgeRelief;
     case 'set_availability': return command.availability === 'break' ? copy.takeBreak : copy.markAvailable;
     case 'set_location_sharing': return command.enabled ? copy.allowLocation : copy.stopLocation;
     case 'update_location': return copy.updateLocation;
@@ -66,6 +69,8 @@ export function fleetOperationMessage(result: Exclude<FleetOperationsResult<unkn
   if (result.status === 'rejected') {
     switch (result.reason) {
       case 'checkin_changed': return copy.errors.shiftChanged;
+      case 'relief_changed': return copy.reliefChanged;
+      case 'relief_pending': return copy.reliefPending;
       case 'pickup_pending': return copy.pickupPending;
       case 'pickup_changed': return copy.pickupChanged;
       case 'location_changed': return copy.errors.locationChanged;
@@ -304,6 +309,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   const result = view && current(view.scope) ? view.result : null;
   const pendingRetries = !needsRefresh.current && result?.status === 'ready' ? uncertain.current.map(pending => ({
     requestId: pending.command.request_id, label: copy.retrySame + ' · ' + actionLabel(pending.command),
+    confirmParked: pending.command.action === 'request_relief',
     disabled: locationRetryBlocked(pending.command, uncertain.current),
   })) : [];
   return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,

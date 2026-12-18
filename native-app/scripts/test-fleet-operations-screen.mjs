@@ -761,3 +761,99 @@ test('uncertain arrival with pickup can only retry the same request after a fres
   await f.press(retryLabel(copy.requestPickup));
   assert.deepEqual(f.writes[1], f.writes[0]);
 });
+
+function reliefTripSnapshot() {
+  return snapshot('driver', {
+    checkins: [shift({ availability: 'on_trip', relief: null, relief_revision: 0 })],
+    active_trips: [trip({ driver_id: DRIVER, driver_name: 'Avery Example' })],
+  });
+}
+const openRelief = (trip_id = TRIP, minutes = 4) => ({ trip_id, requested_at: stamp(minutes), acknowledged_at: null });
+const ackRelief = (driver = 'Blair Example', unit = 'Truck 12') => formatString(copy.reliefAckLabel, { driver, unit });
+
+test('a parked driver can request and close relief without releasing the truck, claiming an arrival or requesting GPS', async t => {
+  const data = reliefTripSnapshot();
+  const checkin = data.checkins[0];
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'request_relief') Object.assign(checkin, { availability: 'break', relief: openRelief(), relief_revision: 1 });
+    if (command.action === 'close_relief') Object.assign(checkin, { availability: 'on_trip', relief: null, relief_revision: 2 });
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.requestRelief);
+  assert.equal(f.writes.length, 0);
+  assert.ok(f.alerts.at(-1)[1].includes(copy.reliefConsent)); assert.ok(f.alerts.at(-1)[1].includes(copy.reliefHint));
+  await f.confirm(copy.parkedRelief);
+  const request = f.writes[0].command;
+  assert.deepEqual(request, { mode: 'driver', action: 'request_relief', parked_confirmed: true, relief_revision: 0,
+    checkin_id: SHIFT, trip_id: TRIP, expected_fleet_id: FLEET, request_id: request.request_id });
+  assert.ok(f.text().includes(copy.reliefWaiting)); assert.ok(f.text().includes(copy.reliefTrip));
+  assert.equal(f.props(copy.markAvailable).disabled, true);
+  assert.equal(f.props(copy.endTrip).disabled, true);
+  assert.equal(f.props(copy.checkOut).disabled, false);
+  assert.ok(!f.has(copy.requestRelief)); assert.ok(!f.has(ackRelief()));
+  await f.press(copy.checkOut); assert.equal(f.alerts.at(-1)[1], copy.checkoutRelief);
+  checkin.relief.acknowledged_at = stamp(1);
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(formatString(copy.reliefSeen, { time: new Date(stamp(1)).toLocaleString() })));
+  await f.press(copy.closeRelief); assert.equal(f.writes.length, 1);
+  assert.equal(f.alerts.at(-1)[1], copy.reliefCloseDetail);
+  await f.confirm(copy.closeRelief);
+  const close = f.writes[1].command;
+  assert.deepEqual(close, { mode: 'driver', action: 'close_relief', checkin_id: SHIFT, trip_id: TRIP,
+    relief_revision: 1, expected_fleet_id: FLEET, request_id: close.request_id });
+  assert.ok(f.has(copy.requestRelief)); assert.ok(!f.has(copy.closeRelief));
+  assert.equal(f.props(copy.markAvailable).disabled, true); assert.equal(f.props(copy.endTrip).disabled, false);
+  assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('the manager sees oldest relief first, acknowledges only the correct driver and cannot close the request', async t => {
+  const data = snapshot();
+  const first = data.checkins[1], second = data.checkins[0];
+  Object.assign(first, { availability: 'break', relief: openRelief(TRIP, 12), relief_revision: 3 });
+  const other = randomUUID();
+  Object.assign(second, { availability: 'break', relief: openRelief(other), relief_revision: 1 });
+  data.active_trips.push(trip({ id: other, driver_id: DRIVER, driver_name: 'Avery Example', truck_id: SECOND_TRUCK }));
+  const f = await mount({ read: async () => ready(data), write: async command => {
+    first.relief.acknowledged_at = stamp(1); return receipt(command);
+  } }); t.after(f.close);
+  assert.deepEqual(f.text().filter(v => ['Blair Example', 'Avery Example'].includes(v)).slice(0, 2), ['Blair Example', 'Avery Example']);
+  assert.equal(f.stat(copy.available), '0');
+  assert.ok(!f.has(copy.closeRelief)); assert.ok(!f.has(copy.requestRelief));
+  await f.press(ackRelief());
+  const ack = f.writes[0].command;
+  assert.deepEqual(ack, { mode: 'manager', action: 'acknowledge_relief', expected_fleet_id: FLEET,
+    request_id: ack.request_id, trip_id: TRIP, checkin_id: first.id, relief_revision: 3 });
+  assert.ok(!f.has(ackRelief())); assert.ok(f.has(ackRelief('Avery Example', 'Van 3')));
+  assert.equal(f.text().filter(v => v === copy.reliefTrip).length, 2);
+  await f.press(copy.activity);
+  assert.ok(!f.has(ackRelief('Avery Example', 'Van 3'))); assert.ok(!f.text().includes(copy.reliefWaiting));
+  assert.deepEqual([f.urls, f.locationCalls], [[], []]);
+});
+
+test('stale parked prompts, stale close prompts and legacy or off-trip snapshots cannot submit relief', async t => {
+  const data = reliefTripSnapshot();
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.requestRelief); await f.changeAccount(); await f.confirm(copy.parkedRelief);
+  data.checkins[0] = shift({ availability: 'break', relief: openRelief(), relief_revision: 1 });
+  await f.press(copy.refresh); await f.press(copy.closeRelief);
+  data.checkins[0].relief_revision = 3; await f.press(copy.refresh); await f.confirm(copy.closeRelief);
+  data.checkins[0] = shift({ availability: 'on_trip' }); await f.press(copy.refresh);
+  assert.ok(!f.has(copy.requestRelief));
+  data.active_trips = []; data.checkins[0] = shift({ relief_revision: 0, relief: null });
+  await f.press(copy.refresh); assert.ok(!f.has(copy.requestRelief));
+  assert.deepEqual(f.writes, []);
+});
+
+test('a lost relief response needs a fresh read and parked reconfirmation before retrying the same command', async t => {
+  const data = reliefTripSnapshot();
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  const retry = retryLabel(copy.requestRelief);
+  await f.press(copy.requestRelief); await f.confirm(copy.parkedRelief);
+  assert.ok(!f.has(retry));
+  await f.press(copy.refresh); assert.equal(f.props(copy.checkOut).disabled, false);
+  await f.press(retry); assert.equal(f.writes.length, 1);
+  await f.press(copy.refresh); await f.confirm(copy.parkedRelief); assert.equal(f.writes.length, 1);
+  await f.press(retry); await f.confirm(copy.parkedRelief);
+  assert.equal(f.writes.length, 2); assert.deepEqual(f.writes[1], f.writes[0]);
+});

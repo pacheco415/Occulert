@@ -10,10 +10,11 @@ const native = resolve(root, 'native-app');
 const require = createRequire(resolve(native, 'package.json'));
 const fixtures = resolve(native, 'scripts/fixtures');
 const mocks = resolve(fixtures, 'fleet-preview-mocks.jsx');
-const output = resolve(native, '.cache/fleet-preview/index.html');
+const relief = process.argv.includes('--relief');
+const output = resolve(native, '.cache/fleet-preview', relief ? 'relief.html' : 'index.html');
 const result = await build({
   absWorkingDir: native,
-  entryPoints: [resolve(fixtures, 'fleet-preview.jsx')],
+  entryPoints: [resolve(fixtures, relief ? 'fleet-relief-preview.jsx' : 'fleet-preview.jsx')],
   bundle: true, write: false, minify: true, metafile: true,
   platform: 'browser', format: 'iife', target: 'es2022', jsx: 'automatic',
   define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false', global: 'globalThis' },
@@ -24,7 +25,7 @@ const result = await build({
       export * from 'react-native-web';
       export const Alert = { alert(title, detail, buttons = []) {
         const confirm = buttons.find(button => button.style !== 'cancel');
-        if (confirm) { if (window.confirm(title + '\\n\\n' + detail)) confirm.onPress?.(); }
+        if (confirm) { if (window.confirm(title + '\\n\\n' + detail + '\\n\\n' + confirm.text)) confirm.onPress?.(); }
         else window.dispatchEvent(new CustomEvent('fleet-preview-notice', { detail: title + ': ' + detail }));
       } };
       export const Linking = { async openURL() {
