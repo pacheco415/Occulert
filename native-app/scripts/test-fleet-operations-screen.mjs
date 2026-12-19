@@ -634,6 +634,90 @@ test('manager work board renders checked-in states, people, truck routes and fue
     'Keys collected', 'Truck parked; arrival not confirmed']) assert.ok(f.text().includes(text), text);
 });
 
+test('Activity searches the displayed truck number across movements, fuel and completed handoffs without a network call', async t => {
+  const data = handoffBoard('manager');
+  Object.assign(data.handoffs[0], { accepted_at: stamp(3), completed_at: stamp(1) });
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  const transfer = formatString(copy.handoffRecord, { from: 'Blair Example', unit: 'Truck 12', to: 'Avery Example' });
+  const all = f.text();
+  assert.ok(all.includes(transfer));
+  await f.input(copy.searchUnit, '  vAn 3  ');
+  assert.ok(f.text().includes('East branch → West depot'));
+  for (const text of [copy.handoffHistory, 'Truck 12', 'Company fuel card', 'North depot → South branch', copy.noFuel]) {
+    assert.ok(!f.text().includes(text), text);
+  }
+  await f.input(copy.searchUnit, '12');
+  for (const text of [transfer, 'North depot → South branch', 'Company fuel card']) assert.ok(f.text().includes(text), text);
+  assert.ok(!f.text().includes('Van 3'));
+  await f.input(copy.searchUnit, 'Company fuel card');
+  assert.ok(f.text().includes(copy.noUnitActivity), 'do not search notes or suggest the board is empty');
+  assert.ok(!f.text().includes(copy.noTrips) && !f.text().includes(copy.noFuel));
+  await f.press(copy.clearUnit);
+  assert.deepEqual(f.text(), all);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+});
+
+test('fuel uses its own recorder and the exact trip on that truck, even after a driver change', async t => {
+  const data = snapshot();
+  data.fuel_entries[0].driver_id = DRIVER;
+  data.recent_trips.push(trip({ id: randomUUID(), status: 'completed', ended_at: stamp(20),
+    started_at: stamp(80), origin: 'Other yard', destination: 'Different route' }));
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  const fuel = () => f.text().slice(f.text().indexOf(copy.fuel));
+  const author = formatString(copy.fuelBy, { driver: 'Avery Example' });
+  assert.ok(fuel().includes(author));
+  assert.ok(fuel().includes('North depot → South branch'));
+  assert.ok(!fuel().includes('Other yard → Different route'));
+  assert.ok(!fuel().some(line => line.includes('Blair Example')));
+  data.fuel_entries[0].trip_id = data.recent_trips[1].id;
+  await f.press(copy.refresh);
+  assert.ok(fuel().includes('Other yard → Different route'));
+  data.drivers = data.drivers.filter(row => row.id !== DRIVER);
+  for (const tripId of [null, randomUUID(), data.recent_trips[0].id]) {
+    data.fuel_entries[0].trip_id = tripId;
+    await f.press(copy.refresh);
+    assert.ok(!fuel().some(line => line.includes('→') || line.includes('Example') || line.includes(DRIVER)));
+    assert.ok(fuel().includes('Company fuel card'));
+  }
+});
+
+test('a driver can find a fuel-only unit without disclosing another driver or keeping the search after leaving Activity', async t => {
+  const data = snapshot('driver', { fuel_entries: [{ ...snapshot().fuel_entries[0], driver_id: DRIVER, trip_id: null }] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  await f.input(copy.searchUnit, '12');
+  assert.ok(f.text().includes('Company fuel card'));
+  assert.ok(!f.text().includes(copy.noUnitActivity));
+  assert.ok(!f.text().some(line => line.includes('Example')));
+  await f.press(copy.trucks);
+  await f.press(copy.activity);
+  assert.equal(f.props(copy.searchUnit).value, '');
+  await f.input(copy.searchUnit, '12');
+  await f.changeAccount();
+  assert.equal(f.props(copy.searchUnit).value, '');
+  await f.input(copy.searchUnit, '12');
+  await f.state('background'); assert.ok(!f.has(copy.searchUnit));
+  await f.state('active'); assert.equal(f.props(copy.searchUnit).value, '');
+});
+
+test('Activity filters fresh dispatch data without pausing request checks or losing the search', async t => {
+  const data = snapshot();
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.startDispatch);
+  await f.press(copy.activity);
+  await f.input(copy.searchUnit, '12');
+  data.active_trips[0].destination = 'Revised stop';
+  await f.advance(30000);
+  assert.equal(f.reads.length, 3);
+  assert.equal(f.props(copy.searchUnit).value, '12');
+  assert.ok(f.text().includes('North depot → Revised stop'));
+  assert.ok(!f.text().includes('Van 3'));
+  assert.deepEqual(f.writes, []);
+});
+
 test('trip cards and the fuel log show only recorded odometer readings, including zero and decimals', async t => {
   const data = snapshot();
   data.active_trips[0].odometer_start = 0;
@@ -1163,6 +1247,46 @@ test('disabled operations, outages and a mismatched displayed fleet remain disti
 const waitingShift = (acknowledged_at = null) => shift({ availability: 'break',
   pickup: { trip_id: TRIP, destination: 'South branch', requested_at: stamp(5), acknowledged_at } });
 const acknowledgeLabel = (driver, destination = 'South branch') => formatString(copy.pickupAckLabel, { driver, destination });
+
+for (const [button, lowerReading] of [[copy.save, '14999.9'], [copy.requestPickup, '0']]) {
+  test(button + ' keeps arrival notes and the draft when the ending odometer is too low', async t => {
+    const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER, odometer_start: 15000 })],
+      checkins: [shift({ availability: 'on_trip' })] });
+    const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+    await f.press(copy.endTrip);
+    await f.input(copy.notes, 'Keys left at the counter');
+    await f.input(copy.odometerEnd, lowerReading);
+    await f.press(button);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.reads.length, 1, 'a local correction must not reload the work board');
+    assert.ok(f.text().includes(copy.errors.odometerReversed));
+    assert.equal(f.props(copy.odometerEnd).value, lowerReading);
+    assert.equal(f.props(copy.notes).value, 'Keys left at the counter');
+
+    await f.input(copy.odometerEnd, '15000');
+    await f.press(button);
+    assert.equal(f.writes.length, 1);
+    const { command } = f.writes[0];
+    assert.equal(command.action, 'end_trip');
+    assert.equal(command.odometer_end, 15000);
+    assert.equal(command.notes, 'Keys left at the counter');
+    assert.equal(command.needs_pickup, button === copy.requestPickup ? true : undefined);
+    assert.ok(!f.text().includes(copy.errors.odometerReversed));
+  });
+}
+
+test('arrival keeps missing readings optional and accepts a recorded zero', async t => {
+  const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.endTrip); await f.press(copy.save);
+  assert.equal(f.writes[0].command.odometer_end, null);
+  for (const start of [null, 0]) {
+    data.active_trips[0].odometer_start = start;
+    await f.press(copy.refresh); await f.press(copy.endTrip);
+    await f.input(copy.odometerEnd, '0'); await f.press(copy.requestPickup);
+  }
+  assert.deepEqual(f.writes.map(row => row.command.odometer_end), [null, 0, 0]);
+});
 
 test('driver can request pickup at arrival without GPS, then explicitly close it and remain on break', async t => {
   const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });

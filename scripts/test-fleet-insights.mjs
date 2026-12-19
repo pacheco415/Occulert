@@ -75,14 +75,15 @@ function setup(t, { user = { id: ownerId }, fleets = [{ id: fleetId, company_nam
     delete require.cache[require.resolve(path)];
   }
   const dispatch = require('../api/[endpoint]');
-  async function invoke(query = 'days=7', method = 'GET', token = 'owner-token') {
+  async function invoke(query = 'days=7', method = 'GET', token = 'owner-token', extraHeaders = {}) {
     const headers = {};
     const res = { setHeader: (k,v) => { headers[k.toLowerCase()] = v; }, end(raw) { this.body = JSON.parse(raw); } };
-    await dispatch({ method, url: '/api/fleet-insights?' + query, headers: { authorization: 'Bearer ' + token } }, res);
+    await dispatch({ method, url: '/api/fleet-insights?' + query, headers: { authorization: 'Bearer ' + token, ...extraHeaders } }, res);
     assert.equal(headers['cache-control'], 'no-store');
     assert.equal(headers.vary, 'Authorization');
     const result = { status: res.statusCode, body: res.body };
     if (headers['retry-after'] !== undefined) result.retryAfter = headers['retry-after'];
+    if (headers['x-occulert-fleet-verified'] !== undefined) result.fleetVerified = headers['x-occulert-fleet-verified'];
     return result;
   }
   return { invoke, auth, database, fetch, logs };
@@ -110,6 +111,43 @@ test('method, period and owner checks run before any provider call', async t => 
   assert.equal(app.database.mock.callCount(), 0);
   assert.equal((await app.invoke()).status, 403);
   assert.equal(app.database.mock.callCount(), 1);
+  assert.equal(app.fetch.mock.callCount(), 0);
+});
+
+test('only an authenticated owner requesting their exact fleet gets a verification header', async t => {
+  const app = setup(t);
+  const expected = { 'X-Occulert-Expected-Fleet': fleetId };
+  assert.deepEqual(await app.invoke('days=7', 'GET', 'wrong', expected),
+    { status: 401, body: { ok: false, error: 'unauthorized' } });
+  assert.equal((await app.invoke()).fleetVerified, undefined);
+  for (const headers of [expected, { 'x-occulert-expected-fleet': fleetId }]) {
+    const res = await app.invoke('days=7', 'GET', 'owner-token', headers);
+    assert.equal(res.status, 200);
+    assert.equal(res.fleetVerified, '1');
+    assert.equal(res.body.summary, 'Summary.');
+  }
+});
+
+test('a stale, malformed or repeated expected fleet stops before billing, summary claims and generation', async t => {
+  const app = setup(t);
+  const name = 'x-occulert-expected-fleet';
+  for (const headers of [{ [name]: ownerId }, { [name]: '' }, { [name]: 'bad' }, { [name]: fleetId + ' ' },
+    { [name]: [fleetId] }, { [name]: [fleetId, fleetId] }, { [name]: fleetId + ', ' + fleetId },
+    { [name]: fleetId, 'X-Occulert-Expected-Fleet': fleetId }]) {
+    assert.deepEqual(await app.invoke('days=7', 'GET', 'owner-token', headers),
+      { status: 409, body: { ok: false, error: 'fleet_changed' } });
+  }
+  assert.ok(app.database.mock.calls.every(call => call.arguments[0] === 'fleets'));
+  assert.equal(paidAccess.paidAccessConfig.mock.callCount(), 0);
+  assert.equal(paidAccess.hasPaidFleetAccess.mock.callCount(), 0);
+  assert.equal(app.fetch.mock.callCount(), 0);
+});
+
+test('matching the expected fleet does not unlock a cached summary without paid access', async t => {
+  const app = setup(t, { paid: false, cachedEntry: { summary: 'previously paid' } });
+  assert.deepEqual(await app.invoke('days=7', 'GET', 'owner-token', { 'x-occulert-expected-fleet': fleetId }),
+    { status: 403, body: { ok: false, error: 'paid_plan_required' }, fleetVerified: '1' });
+  assert.deepEqual(app.database.mock.calls.map(call => call.arguments[0]), ['fleets']);
   assert.equal(app.fetch.mock.callCount(), 0);
 });
 

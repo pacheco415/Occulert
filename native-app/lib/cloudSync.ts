@@ -139,6 +139,7 @@ async function withCloudReadDeadline<T>(read: () => Promise<T>): Promise<T> {
 async function fetchJsonWithTimeout<T>(
   url: string,
   init?: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<{ response: Response; body: T }> {
   if (SIMULATOR_TRACE) throw new Error('Cloud transport is disabled for synthetic simulator input.');
   const controller = new AbortController();
@@ -147,7 +148,7 @@ async function fetchJsonWithTimeout<T>(
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error('Cloud request timed out.'));
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
   });
   try {
     return await Promise.race([
@@ -685,6 +686,57 @@ export function getFleetSummary() {
   return readFleet('/api/fleet-summary?include_events=0', 403, summaryFrom);
 }
 
+const fleetUuidIsValid = (value: unknown): value is string => typeof value === 'string'
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+export type InsightDays = 7 | 30;
+export type FleetInsight =
+  | { status: 'ready'; summary: string; model: string; start: string; end: string; generated: string }
+  | { status: 'unavailable'; retryAt?: string }
+  | { status: 'pending' | 'paid' | 'changed' };
+
+function reportTime(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 40 && /^\d{4}-\d{2}-\d{2}T/.test(value)
+    && Number.isFinite(Date.parse(value));
+}
+
+// This GET can spend a generation attempt. Never use the automatic read/retry
+// path or upload local history. Scope this one tap to the visible owner view.
+export async function requestFleetInsight(fleetId: string, days: InsightDays, account: number,
+  stillVisible: () => boolean): Promise<FleetInsight> {
+  const current = () => account === fleetAccountVersion && stillVisible();
+  if (SIMULATOR_TRACE || !fleetUuidIsValid(fleetId) || (days !== 7 && days !== 30)) return { status: 'unavailable' };
+  if (!current()) return { status: 'changed' };
+  try {
+    const auth = await refreshIfNeeded(false, true);
+    if (!current() || !auth || !authIsCurrent(auth, authMutationVersion)) return { status: 'changed' };
+    const { response, body } = await fetchJsonWithTimeout<Record<string, unknown>>(
+      API_BASE + '/api/fleet-insights?days=' + days, {
+        method: 'GET', cache: 'no-store', headers: {
+          Accept: 'application/json', Authorization: 'Bearer ' + auth.access_token, 'X-Occulert-Expected-Fleet': fleetId,
+        },
+      }, 15_000); // Allow for the server's 12-second generation budget and transit.
+    if (!current() || response.status === 401 || response.status === 409 || body.error === 'fleet_not_found') {
+      return { status: 'changed' };
+    }
+    if (response.headers.get('X-Occulert-Fleet-Verified') !== '1') return { status: 'unavailable' };
+    if (response.status === 403 && body.error === 'paid_plan_required') return { status: 'paid' };
+    if (response.status === 202 && body.error === 'insights_pending') return { status: 'pending' };
+    if (response.status >= 500 && body.error === 'insights_unavailable' && reportTime(body.retry_after)) {
+      return { status: 'unavailable', retryAt: body.retry_after };
+    }
+    const { summary, model, window_start: start, window_end: end, generated_at: generated } = body;
+    if (response.status !== 200 || body.ok !== true || body.ai_generated !== true || body.days !== days
+      || typeof summary !== 'string' || !summary.trim() || summary.length > 1200
+      || typeof model !== 'string' || !/^[a-zA-Z0-9._:-]{1,100}$/.test(model)
+      || !reportTime(start) || !reportTime(end) || !reportTime(generated)
+      || Date.parse(end) - Date.parse(start) !== days * 86_400_000) return { status: 'unavailable' };
+    return { status: 'ready', summary: summary.trim(), model, start, end, generated };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
 export interface FleetInvitation {
   id: string;
   email: string;
@@ -701,8 +753,6 @@ export type FleetInvitationResult<T> = { status: 'owner'; data: T } | { status:
   | 'rate_limited' | 'unavailable' | 'uncertain' | 'account_changed' };
 type FleetInvitationFailure = Exclude<FleetInvitationResult<never>, { status: 'owner' }>;
 const INVITATION_PATH = '/api/fleet-invitations';
-const invitationIdIsValid = (value: unknown): value is string => typeof value === 'string'
-  && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 function invitationEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -718,7 +768,7 @@ function invitationDate(value: unknown): string {
 }
 function invitationFrom(value: unknown): FleetInvitation {
   const row = record(value), email = invitationEmail(row.email);
-  if (!invitationIdIsValid(row.id) || !email) throw Error('invalid_invitation');
+  if (!fleetUuidIsValid(row.id) || !email) throw Error('invalid_invitation');
   return { id: row.id, email, expires_at: invitationDate(row.expires_at),
     accepted_at: row.accepted_at === null ? null : invitationDate(row.accepted_at),
     revoked_at: row.revoked_at === null ? null : invitationDate(row.revoked_at),
@@ -726,7 +776,7 @@ function invitationFrom(value: unknown): FleetInvitation {
 }
 function createdInvitationFrom(body: Record<string, unknown>): CreatedFleetInvitation {
   const row = record(body.invitation), email = invitationEmail(row.email);
-  if (body.ok !== true || !invitationIdIsValid(row.id) || !email || typeof row.accept_path !== 'string'
+  if (body.ok !== true || !fleetUuidIsValid(row.id) || !email || typeof row.accept_path !== 'string'
     || !/^\/accept-invite\.html#token=[A-Za-z0-9_-]{43}$/.test(row.accept_path)) throw Error('invalid_invitation');
   return { id: row.id, email, expires_at: invitationDate(row.expires_at), url: API_BASE + row.accept_path };
 }
@@ -818,7 +868,7 @@ export function createFleetInvitation(email: string, expectedAccountVersion: num
   }, invitationFailure, 'owner');
 }
 export function replaceFleetInvitation(invitationId: string, expectedAccountVersion: number): Promise<FleetInvitationResult<CreatedFleetInvitation>> {
-  if (!invitationIdIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
+  if (!fleetUuidIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
   return mutateFleet(INVITATION_PATH, 'POST', { replace_invitation_id: invitationId }, expectedAccountVersion, body => {
     const invitation = createdInvitationFrom(body);
     if (invitation.id.toLowerCase() === invitationId.toLowerCase()) throw Error('invitation_not_replaced');
@@ -826,7 +876,7 @@ export function replaceFleetInvitation(invitationId: string, expectedAccountVers
   }, invitationFailure, 'owner');
 }
 export function revokeFleetInvitation(invitationId: string, expectedAccountVersion: number): Promise<FleetInvitationResult<FleetInvitation>> {
-  if (!invitationIdIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
+  if (!fleetUuidIsValid(invitationId)) return Promise.resolve({ status: 'invalid_invitation' });
   return mutateFleet(INVITATION_PATH, 'DELETE', { invitation_id: invitationId }, expectedAccountVersion, body => {
     const invitation = invitationFrom(body.invitation);
     if (invitation.id.toLowerCase() !== invitationId.toLowerCase() || !invitation.revoked_at || invitation.accepted_at) throw Error('invitation_not_revoked');
