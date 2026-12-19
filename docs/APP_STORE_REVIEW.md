@@ -1,9 +1,9 @@
 # App Review notes — draft for native source
 
-Reviewed October 3, 2026. This document is source-based draft material, not a
-submission or assurance of approval. A production archive and physical audio,
-permission, Watch and network checks have not been performed for this change.
-Privacy inputs and unresolved SDK details are in [APP_STORE_PRIVACY.md](APP_STORE_PRIVACY.md).
+Updated December 19, 2026 for iPhone and Watch build 1.0.0 (67).
+The [archive report](https://github.com/pacheco415/Occulert/actions/runs/50526747833)
+covers signatures, capabilities and privacy manifests. Parked device testing
+and [App Privacy review](APP_STORE_PRIVACY.md) remain open.
 
 ## Draft feature notes
 
@@ -45,15 +45,36 @@ clear that separate outbox. Experimental baseline builds suppress session sync.
 
 History exports use a user-selected share sheet. Support feedback opens an editable
 Mail draft, with a second Share choice if Mail is unavailable; nothing is sent
-automatically. Maps receives a selected search phrase in an external app after
-monitoring stops; Occulert does not read coordinates. Local HealthKit values, raw
+automatically. Safe-stop search sends a selected phrase to an external app
+after monitoring stops. Local HealthKit values, raw
 motion, media and local performance diagnostics are excluded from automatic sync.
 SDK diagnostics are separate and require the privacy review described above.
 
+## Parked review of fleet features
+
+Use dedicated review accounts with sample records. Keep session sync off to
+verify that work actions have separate controls.
+
+1. As a joined driver, open **My shift** and tap **Check in for work**.
+   Availability, truck movements, fuel and pickup requests work without GPS.
+   Fleet drivers can see trip notes. Use fictional stops and notes.
+2. To test one position, select **Allow location sharing for this check-in**,
+   then tap **Update shared location**. Declining the iPhone permission
+   leaves the other shift tools available. Each update requires another tap.
+3. On the fleet owner's phone, refresh the board to see the last point and its
+   time. Only the owner and that driver can view it. Opening the point in Maps
+   passes the coordinates to Apple Maps after an access check. Remove sharing
+   or check out as the driver, then refresh the owner view to verify removal.
+   A new check-in starts with sharing off.
+4. With eligible paid access and summaries enabled, the owner can choose
+   7 or 30 days and tap **Write summary**. New summaries use aggregate
+   counts and dates sent to Anthropic. Opening the dashboard alone never
+   starts generation. Reviewers can test other features without this step.
+
 ## Evidence to supply with the actual submission
 
-Use a dedicated review account if enabled cloud/fleet features require sign-in;
-none is invented or supplied here. Confirm final version/build and environment
+Provide working review credentials through App Store Connect and keep them
+out of this document. Confirm final version/build and environment
 flags, generated purpose strings, Health read authorization without a write prompt,
 optional denied permissions, short-cue completion/overlap, foreground loss, Stop,
 screen disposal, restored navigation/music volume and Watch behavior on devices.
