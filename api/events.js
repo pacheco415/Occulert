@@ -15,6 +15,46 @@ const { json } = require("./_lib/responses");
 
 const ALLOWED_TYPES = ["drowsy", "distracted", "head_nod", "yawn", "phone_use", "ok_check_in", "emergency"];
 
+// Public response fields stay independent of any columns added to the SQL row.
+function eventReceipt(response, result, body, protocolEnabled) {
+  const statuses = { invalid_event: 400, invalid_occurred_at: 400,
+    session_not_found: 404, session_ended: 409, event_id_conflict: 409,
+    event_rate_limited: 429, session_event_limit: 429 };
+  if (typeof result?.error === "string" && Object.hasOwn(statuses, result.error)) {
+    if (result.error === "event_rate_limited") {
+      const delay = result.retry_after;
+      const seconds = typeof delay === "number" || typeof delay === "string" ? Math.ceil(Number(delay)) : NaN;
+      response.setHeader("Retry-After", String(Math.max(1, Math.min(60, seconds || 60))));
+    } else if (result.error === "session_event_limit") {
+      // Minimum backoff only. This session cap does not reset.
+      response.setHeader("Retry-After", "60");
+    }
+    return json(response, statuses[result.error], { ok: false, error: result.error });
+  }
+
+  const keyed = Object.hasOwn(body, "client_event_id");
+  const event = result?.event;
+  if (!result || Object.hasOwn(result, "error") || !isUuid(event?.id)
+    || !isUuid(event.session_id) || event.session_id.toLowerCase() !== body.session_id.toLowerCase()
+    || event.type !== body.type || typeof result.replayed !== "boolean"
+    || (keyed ? !isUuid(result.client_event_id) || result.client_event_id.toLowerCase() !== body.client_event_id.toLowerCase()
+      : result.client_event_id !== null || result.replayed)
+    || (event.created_at !== undefined && !validTimestamp(event.created_at))
+    || [event.fatigue_score, event.confidence, event.latitude, event.longitude]
+      .some(value => value != null && !Number.isFinite(value))) {
+    return json(response, 502, { ok: false, error: "event_not_saved" });
+  }
+
+  const { id, session_id, type, fatigue_score, confidence, latitude, longitude, created_at } = event;
+  return json(response, 200, {
+    ok: true,
+    event: { id, session_id, type, fatigue_score, confidence, latitude, longitude, created_at },
+    ...(protocolEnabled ? { client_event_id: result.client_event_id, replayed: result.replayed } : {}),
+    telemetry_trust: "unverified_client_report",
+    message: "Client-reported telemetry is not independently measured or attested.",
+  });
+}
+
 module.exports = async function handler(request, response) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return json(response, 501, {
@@ -74,26 +114,7 @@ module.exports = async function handler(request, response) {
           p_occurred_at: occurredAt,
         },
       });
-      const statuses = { invalid_event: 400, invalid_occurred_at: 400,
-        session_not_found: 404, session_ended: 409, event_id_conflict: 409,
-        event_rate_limited: 429, session_event_limit: 429 };
-      if (result && Object.hasOwn(statuses, result.error)) {
-        if (result.error === "event_rate_limited") {
-          response.setHeader("Retry-After", String(Math.max(1, Math.min(60, Number(result.retry_after) || 60))));
-        }
-        return json(response, statuses[result.error], { ok: false, error: result.error });
-      }
-      if (!result || !isUuid(result.event?.id)
-        || result.event.session_id?.toLowerCase() !== body.session_id.toLowerCase()
-        || typeof result.replayed !== "boolean"
-        || (keyed ? result.client_event_id?.toLowerCase() !== body.client_event_id.toLowerCase() : result.client_event_id !== null)) {
-        return json(response, 502, { ok: false, error: "event_not_saved" });
-      }
-      return json(response, 200, { ok: true, event: result.event,
-        client_event_id: result.client_event_id, replayed: result.replayed,
-        telemetry_trust: "unverified_client_report",
-        message: "Client-reported telemetry is not independently measured or attested.",
-      });
+      return eventReceipt(response, result, body, true);
     }
     const drivers = await pgFetch("drivers", {
       params: { select: "id", user_id: "eq." + user.id, limit: "1" },
@@ -154,30 +175,7 @@ module.exports = async function handler(request, response) {
         p_occurred_at: occurredAt,
       },
     });
-    const statuses = { invalid_event: 400, invalid_occurred_at: 400,
-      session_not_found: 404, session_ended: 409,
-      event_rate_limited: 429, session_event_limit: 429 };
-    if (result && Object.hasOwn(statuses, result.error)) {
-      if (result.error === "event_rate_limited") {
-        response.setHeader("Retry-After", String(Math.max(1, Math.min(60, Math.ceil(Number(result.retry_after)) || 60))));
-      } else if (result.error === "session_event_limit") {
-        // This is a minimum backoff, not a promise that the session cap resets.
-        response.setHeader("Retry-After", "60");
-      }
-      return json(response, statuses[result.error], { ok: false, error: result.error });
-    }
-    if (!result || result.error || !isUuid(result.event?.id)
-      || typeof result.event.session_id !== "string"
-      || result.event.session_id?.toLowerCase() !== body.session_id.toLowerCase()
-      || result.client_event_id !== null || result.replayed !== false) {
-      return json(response, 502, { ok: false, error: "event_not_saved" });
-    }
-    return json(response, 200, {
-      ok: true,
-      event: result.event,
-      telemetry_trust: "unverified_client_report",
-      message: "Client-reported telemetry is not independently measured or attested.",
-    });
+    return eventReceipt(response, result, body, false);
   } catch (error) {
     return json(response, supabaseErrorStatus(error), { ok: false, error: "supabase_error" });
   }
