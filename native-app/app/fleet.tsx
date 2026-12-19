@@ -6,6 +6,7 @@ import { getFleetSummary, type FleetDetectorPipeline, type FleetSummary } from '
 import { formatString, strings } from '../lib/strings';
 import { useFleetRead } from '../hooks/useFleetRead';
 import { ManagerDispatchPush } from '../components/ManagerDispatchPush';
+import { FleetInsightCard } from '../components/FleetInsightCard';
 import { FleetInvitations } from '../components/FleetInvitations';
 import { FleetOperationsPanel } from '../components/FleetOperationsPanel';
 
@@ -75,6 +76,7 @@ function Summary({ data, board }: { data: FleetSummary; board: React.ReactNode }
     </View>
     <Text style={styles.detail}>{copy.limits}</Text>
     {!!sourceNote && <Text style={styles.detail}>{sourceNote}</Text>}
+    <FleetInsightCard key={data.fleet.id} fleetId={data.fleet.id} />
     <Text accessibilityRole="header" style={styles.heading}>{copy.drivers}</Text>
     {!data.drivers.length && <Text style={styles.detail}>{copy.rosterEmpty}</Text>}
     {data.drivers.map(driver => <View key={driver.id} style={styles.card}>

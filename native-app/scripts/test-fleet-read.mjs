@@ -13,7 +13,7 @@ import { FLEET_OPERATION_REJECTIONS, fleetOperationCommandFrom, fleetOperationRe
 const source = readFileSync(new URL('../lib/cloudSync.ts', import.meta.url), 'utf8')
   .replace(/^import[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
 const moduleCode = stripTypeScriptTypes(source) +
-  '\nObject.assign(api, { dispatchPreference, getManagedFleet, getFleetSummary, getFleetInvitations, createFleetInvitation, replaceFleetInvitation, revokeFleetInvitation, getFleetOperations, writeFleetOperation, createFleetOperationRequestId, getFleetAccountVersion, signInToCloud, signOutOfCloud });';
+  '\nObject.assign(api, { dispatchPreference, getManagedFleet, getFleetSummary, requestFleetInsight, getFleetInvitations, createFleetInvitation, replaceFleetInvitation, revokeFleetInvitation, getFleetOperations, writeFleetOperation, createFleetOperationRequestId, getFleetAccountVersion, signInToCloud, signOutOfCloud });';
 const fleet = { id: 'fleet', company_name: 'Company', plan: 'trial' };
 function fixture({ signedIn = true, locked = false, trace = false, refreshStatus = 200, expiresAt = 4e9 } = {}) {
   const calls = [], storage = [], keyWrites = [], timers = new Map(), api = {};
@@ -831,4 +831,95 @@ test('dispatch scope is captured before registration and only projected fields c
   assert.equal((await call(valid)).status, 'uncertain');
   assert.equal(f.calls.length, count + 1);
   assert.deepEqual([f.storage,f.keyWrites], [[],[]]);
+});
+
+const insightFleet = '11111111-1111-4111-8111-111111111111';
+const insight = { ok: true, ai_generated: true, days: 7, summary: 'Four sessions were recorded.', model: 'claude-test',
+  window_start: '2026-11-01T00:00:00+00:00', window_end: '2026-11-08T00:00:00+00:00', generated_at: '2026-11-08T00:00:05.000Z' };
+const verified = { 'X-Occulert-Fleet-Verified': '1' };
+const requestInsight = (f, days = 7, current = () => true) =>
+  f.api.requestFleetInsight(insightFleet, days, f.api.getFleetAccountVersion(), current);
+
+test('AI reports are explicit, use one scoped request and retain only display fields', async () => {
+  for (const days of [7, 30]) {
+    const f = fixture();
+    const start = days === 7 ? insight.window_start : '2026-10-09T00:00:00.000Z';
+    f.respond = () => Response.json({ ...insight, days, window_start: start, drivers: ['private'] }, { headers: verified });
+    assert.deepEqual(structuredClone(await requestInsight(f, days)), { status: 'ready', summary: insight.summary,
+      model: insight.model, start, end: insight.window_end, generated: insight.generated_at });
+    assert.equal(f.calls.length, 1);
+    const [{ url, init }] = f.calls;
+    assert.equal(url, 'https://www.occulert.com/api/fleet-insights?days=' + days);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.body, undefined);
+    assert.equal(init.cache, 'no-store');
+    assert.deepEqual(structuredClone(init.headers), { Accept: 'application/json', Authorization: 'Bearer first',
+      'X-Occulert-Expected-Fleet': insightFleet });
+    assert.deepEqual([f.storage, f.keyWrites], [[], []]);
+  }
+});
+
+test('AI errors, missing fleet verification and malformed summaries never expose server text or trigger retries', async () => {
+  for (const [status, body, expected, headers = verified] of [
+    [401, { error: 'unauthorized' }, 'changed'], [409, { error: 'fleet_changed' }, 'changed'],
+    [403, { error: 'fleet_not_found' }, 'changed'], [403, { error: 'paid_plan_required' }, 'paid'],
+    [202, { error: 'insights_pending' }, 'pending'], [501, { error: 'insights_not_configured' }, 'unavailable'],
+    [200, insight, 'unavailable', {}], [200, { ...insight, days: 30 }, 'unavailable'],
+    [200, { ...insight, ai_generated: false }, 'unavailable'], [200, { ...insight, summary: ' ' }, 'unavailable'],
+    [200, { ...insight, summary: 'x'.repeat(1201) }, 'unavailable'], [200, { ...insight, model: null }, 'unavailable'],
+    [200, { ...insight, generated_at: 'bad' }, 'unavailable'], [200, { ...insight, window_start: insight.window_end }, 'unavailable'],
+  ]) {
+    const f = fixture();
+    f.respond = () => Response.json({ debug: 'private', ...body }, { status, headers });
+    assert.deepEqual(structuredClone(await requestInsight(f)), { status: expected });
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual([f.storage, f.keyWrites], [[], []]);
+  }
+  const f = fixture();
+  f.respond = () => Response.json({ error: 'insights_unavailable', retry_after: insight.generated_at }, { status: 502, headers: verified });
+  assert.deepEqual(structuredClone(await requestInsight(f)), { status: 'unavailable', retryAt: insight.generated_at });
+});
+
+test('AI refuses invalid input, changed accounts, inactive screens and simulator data before requesting a summary', async () => {
+  for (const options of [{ signedIn: false }, { locked: true }, { trace: true }]) {
+    const f = fixture(options);
+    assert.notEqual((await requestInsight(f)).status, 'ready');
+    assert.deepEqual(f.calls, []);
+  }
+  const f = fixture();
+  await requestInsight(f, 14);
+  await requestInsight(f, 7, () => false);
+  await f.api.requestFleetInsight('wrong', 7, 0, () => true);
+  await f.api.requestFleetInsight(insightFleet, 7, 1, () => true);
+  assert.deepEqual(f.calls, []);
+  const refreshing = fixture({ expiresAt: 0 });
+  const paused = Promise.withResolvers(), release = Promise.withResolvers();
+  const refresh = refreshing.refreshRespond;
+  refreshing.refreshRespond = async () => { paused.resolve(); await release.promise; return refresh(); };
+  let visible = true;
+  const result = requestInsight(refreshing, 7, () => visible);
+  await paused.promise;
+  visible = false;
+  release.resolve();
+  assert.notEqual((await result).status, 'ready');
+  assert.ok(!refreshing.calls.some(call => call.url.includes('fleet-insights')));
+});
+
+test('AI deadlines allow the 12-second server budget and discard stale or late answers', async () => {
+  for (const action of ['timeout', 'account', 'hidden']) {
+    const f = fixture(), started = Promise.withResolvers(), response = Promise.withResolvers();
+    let visible = true;
+    f.respond = () => { started.resolve(); return response.promise; };
+    const result = requestInsight(f, 7, () => visible);
+    await started.promise;
+    if (action === 'timeout') {
+      assert.equal(f.timers.size, 1);
+      for (const { delay, fn } of f.timers.values()) { assert.equal(delay, 15000); fn(); }
+      assert.equal(f.calls[0].init.signal.aborted, true);
+    } else if (action === 'account') await f.api.signOutOfCloud();
+    else visible = false;
+    response.resolve(Response.json(insight, { headers: verified }));
+    assert.notEqual((await result).status, 'ready');
+    assert.equal(f.calls.filter(c => c.url.includes('fleet-insights')).length, 1);
+  }
 });

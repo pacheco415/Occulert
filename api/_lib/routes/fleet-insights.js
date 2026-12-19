@@ -87,6 +87,15 @@ module.exports = withProviderBudget(async function handler(request, response) {
     if (error.status === 504 && remainingInsightMs() === 0) return insufficientClaimBudget(response);
     return periodReportError(response, error);
   }
+  // The phone may still be displaying a former fleet. Only the verified owner lookup grants access.
+  const expected = Object.keys(request.headers).filter(name => name.toLowerCase() === 'x-occulert-expected-fleet');
+  if (expected.length) {
+    // Exact equality also rejects duplicate values joined by Node or supplied as an array.
+    if (expected.length !== 1 || request.headers[expected[0]] !== owner.fleet.id) {
+      return json(response, 409, { ok: false, error: 'fleet_changed' });
+    }
+    response.setHeader('X-Occulert-Fleet-Verified', '1');
+  }
   const identity = { p_actor_id: owner.actorId, p_fleet_id: owner.fleet.id, p_days: owner.days };
   const model = process.env.OCCULERT_INSIGHTS_MODEL?.trim() || 'claude-haiku-5-5';
   try {

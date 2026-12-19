@@ -36,6 +36,30 @@ account, backgrounding or leaving clears any unshared secret link.
 
 The app displays the company and plan, the active count in the loaded roster, the number of loaded sessions, their alert total, and the server’s count of active drivers this month when available. The two active-driver counts describe different things. The latest 50 sessions appear newest first, with driver name, start time, duration, alerts, maximum fatigue, safety score and score source (web, iPhone or Android app). The website and phone apps calculate safety scores differently, so a note appears when the loaded scores come from more than one app or some omit their source, matching the website. Plans use the website's names (Free trial, Starter, Growth). A dash indicates a missing measurement or source. Zero is a reported value. Drivers’ phones supply these unverified reports. The figures cannot determine fitness to drive.
 
+## AI fleet summary
+
+On the owner dashboard, choose **7 days** or **30 days**, then **Write summary**.
+This requests the same period report and daily summary as the web dashboard.
+The server uses the full reporting window, independent of the latest 50 sessions
+shown on the phone. It may send reporting dates, aggregate counts and comparisons
+to Claude. No local history, names, coordinates or media are supplied by the app.
+Check the reporting window and generation time against the full report. **Hide
+summary** clears the text on this phone. The server keeps its existing daily cache.
+
+Only the button requests a summary. Opening the screen, changing the period,
+refreshing the dashboard and returning from the background never generate one.
+If a request is already in progress, the app leaves the next check to the owner.
+A timeout can occur after generation started. The app does not retry automatically.
+
+The phone sends the displayed fleet ID as an extra precondition in the
+`X-Occulert-Expected-Fleet` header to `GET /api/fleet-insights?days=7` or
+`?days=30`. The server verifies the current session and resolves the owner’s
+fleet. A mismatch returns 409 before checking billing or reserving generation.
+The phone requires `X-Occulert-Fleet-Verified: 1` to display a summary.
+Deploy this server support before distributing a build with the card. Existing
+web requests omit the header and keep their current response. The existing
+[plan and quota checks](FLEET_INSIGHTS.md) apply to both clients.
+
 ## Identity, privacy and refresh
 
 The server verifies the stored bearer token on both summary requests. The owner lookup uses `GET /api/fleets`. The summary uses `GET /api/fleet-summary?include_events=0`. Those requests supply no role, owner ID or fleet ID. Only the account that owns the fleet qualifies for the owner summary. Operations use a separate endpoint whose requested manager/driver context and stale-view preconditions never grant authority; see the work-board contract.
@@ -57,6 +81,7 @@ Record the build number and source commit, device, iOS version, date, tester and
 | Check | Action and expected result |
 |---|---|
 | Fleet owner | Sign in with sharing off. Look for the company shortcut on Home and the row in Settings. Compare roster, session order, zero and missing measurements, and monthly count with the same fleet on the web. Pull to refresh, switch apps and return. Sharing stays off. |
+| AI fleet summary | On an approved test fleet, request each period. Check the window, timestamp and totals against the web report. Tap twice quickly and confirm a single request. Switch accounts or background the app while waiting. Confirm the answer stays cleared. A noneligible account must receive no summary. |
 | Non-owner | Sign in with an ordinary driver account. Home and Settings omit the shortcut. Open the fleet route directly and confirm it offers website onboarding. |
 | Signed out | Open the fleet route with no stored login. Follow the Settings action and check the fleet sign-in guidance. |
 | Airplane mode | Go offline before opening the dashboard. Check the retry state and confirm Home allows Start after local recovery finishes. Restore connectivity and retry. |
