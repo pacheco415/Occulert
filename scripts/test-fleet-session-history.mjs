@@ -23,7 +23,13 @@ test('manager history is scoped through fleet sessions and excludes location fie
   assert.match(api, /owner_user_id: "eq\." \+ user\.id/);
   assert.match(api, /fleet_id: "eq\." \+ fleet\.id/);
   assert.match(api, /session_id: "in\.\(" \+ sessionIds\.join\(","\) \+ "\)"/);
-  assert.match(api, /select: "id,session_id,type,fatigue_score,confidence,created_at"/);
+  assert.match(api, /const EVENT_FIELDS = "id,session_id,type,fatigue_score,confidence,created_at";/);
+  for (const fields of ['FLEET_FIELDS', 'DRIVER_FIELDS', 'SESSION_FIELDS', 'EVENT_FIELDS']) {
+    assert.ok(api.includes('select: ' + fields));
+    const list = api.split('const ' + fields + ' = "')[1].split('"')[0];
+    assert.doesNotMatch(list, /latitude|longitude|raw_motion|personal_media|email/i);
+  }
+  assert.match(api, /summaryRows\(eventRows, EVENT_FIELDS, 200\)/);
   assert.doesNotMatch(api, /select: "[^"]*(?:latitude|longitude)/i);
   assert.match(api, /includes_location: false/);
   assert.match(api, /includes_personal_media: false/);
