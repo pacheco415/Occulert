@@ -1164,6 +1164,46 @@ const waitingShift = (acknowledged_at = null) => shift({ availability: 'break',
   pickup: { trip_id: TRIP, destination: 'South branch', requested_at: stamp(5), acknowledged_at } });
 const acknowledgeLabel = (driver, destination = 'South branch') => formatString(copy.pickupAckLabel, { driver, destination });
 
+for (const [button, lowerReading] of [[copy.save, '14999.9'], [copy.requestPickup, '0']]) {
+  test(button + ' keeps arrival notes and the draft when the ending odometer is too low', async t => {
+    const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER, odometer_start: 15000 })],
+      checkins: [shift({ availability: 'on_trip' })] });
+    const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+    await f.press(copy.endTrip);
+    await f.input(copy.notes, 'Keys left at the counter');
+    await f.input(copy.odometerEnd, lowerReading);
+    await f.press(button);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.reads.length, 1, 'a local correction must not reload the work board');
+    assert.ok(f.text().includes(copy.errors.odometerReversed));
+    assert.equal(f.props(copy.odometerEnd).value, lowerReading);
+    assert.equal(f.props(copy.notes).value, 'Keys left at the counter');
+
+    await f.input(copy.odometerEnd, '15000');
+    await f.press(button);
+    assert.equal(f.writes.length, 1);
+    const { command } = f.writes[0];
+    assert.equal(command.action, 'end_trip');
+    assert.equal(command.odometer_end, 15000);
+    assert.equal(command.notes, 'Keys left at the counter');
+    assert.equal(command.needs_pickup, button === copy.requestPickup ? true : undefined);
+    assert.ok(!f.text().includes(copy.errors.odometerReversed));
+  });
+}
+
+test('arrival keeps missing readings optional and accepts a recorded zero', async t => {
+  const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.endTrip); await f.press(copy.save);
+  assert.equal(f.writes[0].command.odometer_end, null);
+  for (const start of [null, 0]) {
+    data.active_trips[0].odometer_start = start;
+    await f.press(copy.refresh); await f.press(copy.endTrip);
+    await f.input(copy.odometerEnd, '0'); await f.press(copy.requestPickup);
+  }
+  assert.deepEqual(f.writes.map(row => row.command.odometer_end), [null, 0, 0]);
+});
+
 test('driver can request pickup at arrival without GPS, then explicitly close it and remain on break', async t => {
   const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
   const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
