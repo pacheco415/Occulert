@@ -53,6 +53,7 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
     '../lib/singleFlightAction': { createSingleFlightActionRunner }, '../lib/sessionHistory': {},
     '../lib/sessionRecovery': { loadActiveSessionCheckpoint: recovery }, '../lib/sessionRecoveryModel': {} };
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
+  deps['../components/FleetInsightCard'] = load('../components/FleetInsightCard.tsx', deps);
   deps['../components/FleetInvitations'] = load('../components/FleetInvitations.tsx', deps);
   const Component = page === 'invitations' ? deps['../components/FleetInvitations'].FleetInvitations
     : page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
@@ -374,4 +375,83 @@ test('a replacement response for a different recipient never exposes the returne
   assert.ok(!f.text().some(line => line.includes('different@example.test')));
   assert.ok(f.text().includes(c.errors.uncertain)); assert.equal(reads, 1);
   assert.equal(f.props(formatString(c.revokeLabel, { email: row.email })).disabled, true);
+});
+
+const ai = copy.insights;
+const report = { status: 'ready', summary: 'Two sessions have no recorded end.', model: 'claude-fixture',
+  start: '2026-11-01T00:00:00Z', end: '2026-11-08T00:00:00Z', generated: '2026-11-08T00:00:01Z' };
+
+test('AI stays owner-only and idle through navigation, foreground, refresh and period changes', async t => {
+  let result = { status: 'not_owner' };
+  const calls = [];
+  const f = await mount(async () => result, { manager: { requestFleetInsight: async (...args) => {
+    calls.push(args.slice(0, 3)); return report;
+  } } });
+  t.after(f.close);
+  for (const status of ['not_owner', 'signed_out', 'expired', 'unavailable']) {
+    result = { status }; await f.refresh();
+    assert.ok(!f.has(ai.request));
+  }
+  result = owner(); await f.refresh();
+  await f.state('background'); await f.state('active'); await f.refresh();
+  assert.ok(f.text().includes(ai.notice));
+  assert.equal(f.props(ai.week).accessibilityState.selected, true);
+  await f.press(ai.month);
+  assert.equal(f.props(ai.month).accessibilityState.selected, true);
+  assert.deepEqual(calls, []);
+  await f.press(ai.request);
+  assert.deepEqual(calls, [['fleet-one', 30, 0]]);
+  assert.ok(f.text().includes(report.summary));
+  assert.ok(f.text().some(line => line.includes(report.model)));
+  assert.ok(f.text().includes(ai.caution));
+  await f.press(ai.week);
+  assert.ok(!f.text().includes(report.summary));
+  await f.press(ai.request);
+  await f.press(ai.dismiss);
+  assert.ok(!f.text().includes(report.summary));
+  assert.deepEqual(calls, [['fleet-one', 30, 0], ['fleet-one', 7, 0]]);
+});
+
+test('AI blocks double taps and discards responses after a fleet, focus or account change', async t => {
+  for (const exit of ['account', 'background', 'fleet']) {
+    let current = owner(), visible;
+    const reply = Promise.withResolvers(), calls = [];
+    const f = await mount(async () => current, { manager: { requestFleetInsight: (...args) => {
+      calls.push(args[0]); visible = args[3]; return reply.promise;
+    } } });
+    t.after(f.close);
+    const tap = f.props(ai.request).onPress;
+    await act(async () => { tap(); tap(); });
+    assert.deepEqual(calls, ['fleet-one']);
+    assert.ok(visible());
+    assert.ok(f.text().includes(ai.loading));
+    assert.ok(f.props(ai.month).disabled);
+    if (exit === 'account') await f.changeAccount();
+    if (exit === 'background') { await f.state('background'); await f.state('active'); }
+    if (exit === 'fleet') {
+      current = owner('Other fleet'); current.data.fleet.id = 'other';
+      await f.refresh();
+    }
+    assert.ok(!visible());
+    await act(async () => { reply.resolve(report); tap(); });
+    assert.ok(!f.text().includes(report.summary));
+    assert.deepEqual(calls, ['fleet-one']);
+    assert.ok(f.has(ai.request));
+  }
+});
+
+test('AI explains pending, plan, sign-in and recovery states without polling or echoing errors', async t => {
+  let answer, calls = 0;
+  const f = await mount(async () => owner(), { manager: { requestFleetInsight: async () => { calls++; return answer; } } });
+  t.after(f.close);
+  for (const status of ['pending', 'paid', 'changed', 'unavailable']) {
+    answer = { status, message: 'private provider detail' };
+    await f.press(ai.request);
+    assert.ok(f.text().includes(ai[status]));
+    assert.ok(!f.text().includes(answer.message));
+  }
+  answer = { status: 'unavailable', retryAt: report.generated };
+  await f.press(ai.request);
+  assert.ok(f.text().includes(formatString(ai.retryAt, { time: new Date(report.generated).toLocaleString() })));
+  assert.equal(calls, 5);
 });
