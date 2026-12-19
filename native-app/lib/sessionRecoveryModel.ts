@@ -13,6 +13,9 @@ export interface ActiveSessionCheckpoint {
   alertCount: number;
   avgFatigue: number;
   maxFatigue: number;
+  // Only new checkpoints with no usable score set this marker. Older zero
+  // measurements cannot be distinguished from missing data retroactively.
+  fatigueUnscored?: true;
   headNodObservations: number;
   cameraHeadNodObservations: number;
   headphoneHeadNodObservations: number;
@@ -26,7 +29,10 @@ export interface ActiveSessionCheckpoint {
   appBuildNumber?: string;
 }
 
-export interface RecoveredSessionRecord extends Omit<ActiveSessionCheckpoint, 'startedAt' | 'checkpointedAt'> {
+export interface RecoveredSessionRecord extends Omit<ActiveSessionCheckpoint,
+  'startedAt' | 'checkpointedAt' | 'avgFatigue' | 'maxFatigue' | 'fatigueUnscored'> {
+  avgFatigue: number | null;
+  maxFatigue: number | null;
   savedAt: string;
   recoveredFromInterruption: true;
   recoveryNote: string;
@@ -73,6 +79,8 @@ export function isActiveSessionCheckpoint(value: unknown): value is ActiveSessio
     && Number.isSafeInteger(checkpoint.alertCount)
     && finiteNonnegative(checkpoint.avgFatigue) && checkpoint.avgFatigue <= 100
     && finiteNonnegative(checkpoint.maxFatigue) && checkpoint.maxFatigue <= 100
+    && (checkpoint.fatigueUnscored === undefined || (checkpoint.fatigueUnscored === true
+      && checkpoint.avgFatigue === 0 && checkpoint.maxFatigue === 0))
     && ['headNodObservations', 'cameraHeadNodObservations', 'headphoneHeadNodObservations', 'headphoneMotionSamples'].every(key => {
       const value = (checkpoint as unknown as Record<string, unknown>)[key];
       return value === undefined || (finiteNonnegative(value) && Number.isSafeInteger(value));
@@ -115,9 +123,11 @@ export function recoveredSessionFromCheckpoint(
     return null;
   }
 
-  const { startedAt: _startedAt, checkpointedAt, ...record } = value;
+  const { startedAt: _startedAt, checkpointedAt, fatigueUnscored, ...record } = value;
   return {
     ...record,
+    avgFatigue: fatigueUnscored ? null : record.avgFatigue,
+    maxFatigue: fatigueUnscored ? null : record.maxFatigue,
     ...(record.unansweredAlerts === undefined ? {} : { unansweredAlerts: copyUnansweredAlertSnapshot(record.unansweredAlerts) }),
     savedAt: new Date(checkpointedAt).toISOString(),
     recoveredFromInterruption: true,

@@ -38,6 +38,35 @@ test('checkpoint model preserves local recovery identity, averaging and its boun
   assert.equal(buildMonitorCheckpoint({ ...input, fatigueSum: 0, fatigueSamples: 1 }).avgFatigue, 0);
 });
 
+test('interrupted drives preserve missing fatigue separately from a measured zero', () => {
+  const input = { sessionId: 'partial', startedAt: 1_000, checkpointedAt: 31_000, alertCount: 0,
+    fatigueSum: 0, fatigueSamples: 0, maxFatigue: 0, headNodObservations: 0, headphoneHeadNodObservations: 0,
+    headphoneMotionSamples: 0, headphoneMotionStatus: 'unavailable', monitorPerformance: { samples: 24 },
+    sensitivity: 'medium', buildInfo: {} };
+  function recover(checkpoint) {
+    const parsed = parseActiveSessionCheckpoint(JSON.stringify(checkpoint));
+    const recovered = recoveredSessionFromCheckpoint(parsed, 32_000);
+    const saved = prependRecoveredSession([], recovered).sessions[0];
+    assert.equal(saved.recoveredFromInterruption, true);
+    assert.equal(Object.hasOwn(saved, 'fatigueUnscored'), false);
+    assert.equal(Object.hasOwn(saved, 'fatigueSamples'), false);
+    return [saved.avgFatigue, saved.maxFatigue];
+  }
+  const unscored = buildMonitorCheckpoint(input);
+  assert.deepEqual(recover(unscored), [null, null]);
+  assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, fatigueSamples: 1 })), [0, 0]);
+  assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, fatigueSamples: 2, fatigueSum: 63, maxFatigue: 40 })), [32, 40]);
+  const { fatigueUnscored: _marker, ...legacy } = unscored;
+  assert.deepEqual(recover(legacy), [0, 0], 'old zeros have no reliable sample evidence');
+  for (const patch of [{ fatigueSamples: -1 }, { fatigueSamples: 1, fatigueSum: Infinity },
+    { fatigueSamples: 1, maxFatigue: 101 }]) {
+    assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, ...patch })), [null, null]);
+  }
+  for (const patch of [{ fatigueUnscored: 'true' }, { avgFatigue: 12 }, { maxFatigue: 12 }]) {
+    assert.throws(() => parseActiveSessionCheckpoint(JSON.stringify({ ...unscored, ...patch })), /checkpoint could not be read/);
+  }
+});
+
 test('optional observation counts are copied into checkpoints and recovered History without a resumable window', () => {
   const diagnostics = { version: 1, mode: 'observation-only', evidence: 'software-output-accepted', candidates: 1,
     byMotion: { unknown: 1, unavailable: 0, denied: 0, stale: 0, 'not-moving': 0, 'reported-activity': 0 } };
