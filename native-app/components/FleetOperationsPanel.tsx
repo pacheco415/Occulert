@@ -177,7 +177,12 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           command = { ...base, action: 'start_trip', truck_id: form.truckId, origin: fields.origin.trim(), destination: fields.destination.trim(),
             odometer_start: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
         } else if (form.kind === 'arrival') {
-          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: optionalNumber(fields.odometer),
+          const ending = optionalNumber(fields.odometer);
+          if (arrival && arrival.odometer_start !== null && ending !== null && ending < arrival.odometer_start) {
+            setFormError(copy.errors.odometerReversed);
+            return;
+          }
+          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: ending,
             ...(data.handoffs && checkin.relief_revision !== undefined ? { relief_revision: checkin.relief_revision } : {}),
             notes: fields.notes?.trim() || '', ...(needsPickup ? { needs_pickup: true } : {}) };
         } else {
