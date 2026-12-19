@@ -10,7 +10,7 @@ const deleteAuthUser = supabaseLib.deleteAuthUser;
 const bearerToken = supabaseLib.bearerToken;
 const stripe = require("./_lib/stripe-test");
 
-const { validJsonBody } = require("./_lib/validation");
+const { isUuid, validJsonBody } = require("./_lib/validation");
 const { json } = require("./_lib/responses");
 
 function validBody(request) {
@@ -25,32 +25,37 @@ function billingCleanupUnavailable(cause) {
   return error;
 }
 
-// Database cascades remove the billing row, but Stripe would keep the customer
-// (email plus fleet and owner IDs) and keep renewing its subscription. Delete
-// the customer first; that also cancels its active subscriptions. Fail closed
-// so billing never outlives the account. Reads only: nothing is pre-deleted.
-async function deleteBillingCustomer(userId) {
-  let row = null;
+// Resolve the verified owner's test customer before any external revocation.
+// An empty result is expected for most drivers. A malformed response is not
+// evidence that there is nothing to clean up.
+async function testCustomerForDeletion(userId) {
   try {
     const fleets = await supabaseLib.pgFetch("fleets", {
-      params: { select: "id", owner_user_id: "eq." + userId, limit: "1" },
+      params: { select: "id,owner_user_id", owner_user_id: "eq." + userId, limit: "2" },
     });
-    if (!Array.isArray(fleets) || !fleets[0]) return;
-    const rows = await supabaseLib.pgFetch("fleet_billing_test", {
-      params: { select: "stripe_customer_id", fleet_id: "eq." + fleets[0].id, limit: "1" },
-    });
-    row = Array.isArray(rows) ? rows[0] : null;
+    if (!Array.isArray(fleets) || fleets.length > 1) throw new Error("invalid_cleanup_result");
+    if (!fleets.length) return null;
+    const fleet = fleets[0];
+    if (!isUuid(fleet?.id) || fleet.owner_user_id !== userId) throw new Error("invalid_cleanup_fleet");
+
+    let rows;
+    try {
+      rows = await supabaseLib.pgFetch("fleet_billing_test", {
+        params: { select: "fleet_id,stripe_customer_id", fleet_id: "eq." + fleet.id, limit: "2" },
+      });
+    } catch (error) {
+      // Only the test billing table is optional on older installations.
+      if (["42P01", "PGRST205"].includes(error?.details?.code)) return null;
+      throw error;
+    }
+    if (!Array.isArray(rows) || rows.length > 1) throw new Error("invalid_cleanup_result");
+    if (!rows.length) return null;
+    const row = rows[0];
+    if (row?.fleet_id !== fleet.id || typeof row.stripe_customer_id !== "string"
+      || !/^cus_[A-Za-z0-9]+$/.test(row.stripe_customer_id)) throw new Error("invalid_cleanup_customer");
+    return row.stripe_customer_id;
   } catch (error) {
-    // Databases without the test-billing migration have no billing rows.
-    if (["42P01", "PGRST205"].includes(error && error.details && error.details.code)) return;
     throw billingCleanupUnavailable(error);
-  }
-  if (!row || !row.stripe_customer_id) return;
-  try {
-    // Validates the stored customer ID and refuses anything but test keys.
-    await stripe.deleteTestCustomer(row.stripe_customer_id);
-  } catch (error) {
-    throw billingCleanupUnavailable();
   }
 }
 
@@ -70,6 +75,7 @@ module.exports = async function handler(request, response) {
     const user = await verifyAccessToken(accessToken, { freshUser: true });
     if (!user || !user.id) return json(response, 401, { ok: false, error: "unauthorized" });
     if (!hasRecentAuthentication(accessToken, user)) return json(response, 401, { ok: false, error: "reauth_required" });
+    const initialCustomer = await testCustomerForDeletion(user.id);
     try {
       await require("./_lib/apple-account").revokeForDeletion(user);
     } catch {
@@ -79,7 +85,15 @@ module.exports = async function handler(request, response) {
     try {
       await require('./_lib/live-subscription-cleanup').cancelLiveSubscriptions(user.id);
     } catch { throw billingCleanupUnavailable(); }
-    await deleteBillingCustomer(user.id);
+    // Checkout may have completed during Apple or Stripe reconciliation.
+    // A newly registered customer still needs cleanup. If a known mapping
+    // changed or disappeared, keep the account and avoid either stale ID.
+    const testCustomer = await testCustomerForDeletion(user.id);
+    if (initialCustomer && initialCustomer !== testCustomer) throw billingCleanupUnavailable();
+    if (testCustomer) {
+      try { await stripe.deleteTestCustomer(testCustomer); }
+      catch { throw billingCleanupUnavailable(); }
+    }
     // Database foreign keys perform cleanup in the Auth deletion transaction.
     // Never pre-delete rows: any constraint/storage failure must roll back all data.
     await deleteAuthUser(user.id);

@@ -873,6 +873,36 @@ assert.deepEqual(fleetSummaryResult.body.privacy, {
 assert.equal(Object.hasOwn(fleetSummaryResult.body.events[0], "latitude"), false);
 assert.equal(Object.hasOwn(fleetSummaryResult.body.events[0], "longitude"), false);
 
+// Model a provider returning extra columns despite the narrow selects. The
+// public contract must also be enforced at the final response boundary.
+{
+  const rows = {
+    fleets: [{ id: "fleet-1", company_name: "Transit", plan: "trial", owner_user_id: "private-owner" }],
+    drivers: [{ id: "driver-1", name: "Driver", active: false, vehicle_id: null, email: "private-email", user_id: "private-user" }],
+    sessions: [{ id: fleetSessionId, driver_id: "driver-1", safety_score: 0, average_fatigue: null,
+      device: "private-device", raw_motion: ["private-motion"], location: "private-location" }],
+    events: [{ id: "event-1", session_id: fleetSessionId, type: "drowsy", confidence: 0, personal_media: "private-media" }],
+    fleet_billing_test: [],
+  };
+  const handler = loadHandler("../api/fleet-summary.js", async table => rows[table] ?? null);
+  const result = await invoke(handler, request("GET"));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.fleet, { id: "fleet-1", company_name: "Transit", plan: "trial" });
+  assert.deepEqual(result.body.drivers, [{ id: "driver-1", name: "Driver", active: false, vehicle_id: null }]);
+  assert.deepEqual(result.body.sessions, [{ id: fleetSessionId, driver_id: "driver-1", safety_score: 0, average_fatigue: null }]);
+  assert.deepEqual(result.body.events, [{ id: "event-1", session_id: fleetSessionId, type: "drowsy", confidence: 0 }]);
+  assert.doesNotMatch(JSON.stringify(result.body), /private-/);
+  rows.events[0].session_id = "22222222-2222-4222-8222-222222222222";
+  const unrelated = await invoke(handler, request("GET"));
+  assert.equal(unrelated.status, 502);
+  assert.deepEqual(unrelated.body, { ok: false, error: "supabase_error" });
+  rows.events = [];
+  rows.drivers[0].name = { email: "private-nested" };
+  assert.equal((await invoke(handler, request("GET"))).status, 502);
+  rows.drivers = Array(501).fill({ id: "driver-1" });
+  assert.equal((await invoke(handler, request("GET"))).status, 502);
+}
+
 const lightweightSummaryCalls = [];
 const lightweightSummary = loadHandler("../api/fleet-summary.js", async (table) => {
   lightweightSummaryCalls.push(table);

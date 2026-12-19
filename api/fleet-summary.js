@@ -14,6 +14,34 @@ const ROSTER_LIMIT = 500;
 const { monthlyActivity } = require('./_lib/fleet-monthly-activity');
 const { entitlementSummary, testBillingState } = require('./_lib/fleet-entitlements');
 
+// Apply the same field limits to the returned rows as to the database query.
+// A provider adding a column must not silently change a manager's response.
+const FLEET_FIELDS = "id,company_name,plan";
+const DRIVER_FIELDS = "id,name,active,vehicle_id";
+const SESSION_FIELDS = "id,driver_id,started_at,ended_at,average_fatigue,max_fatigue,safety_score,alert_count,head_nod_count,detector_pipeline,detector_version,app_version";
+const EVENT_FIELDS = "id,session_id,type,fatigue_score,confidence,created_at";
+
+function summaryRows(rows, fields, limit) {
+  if (!Array.isArray(rows) || rows.length > limit) throw new Error("invalid_summary_rows");
+  const keys = fields.split(",");
+  return rows.map(row => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("invalid_summary_row");
+    const result = {};
+    for (const key of keys) {
+      if (!Object.hasOwn(row, key)) continue;
+      const value = row[key];
+      // The SQL adapter returns Date for timestamps. PostgREST returns text.
+      if (value instanceof Date && ["started_at", "ended_at", "created_at"].includes(key)) {
+        result[key] = value.toISOString();
+      } else {
+        if (value !== null && typeof value === "object") throw new Error("invalid_summary_field");
+        result[key] = value;
+      }
+    }
+    return result;
+  });
+}
+
 function shouldIncludeEvents(request) {
   let value = request.query && request.query.include_events;
   if (Array.isArray(value)) value = value[0];
@@ -47,9 +75,9 @@ module.exports = async function handler(request, response) {
     }
     const requestStartedAt = Date.now();
     const fleets = await pgFetch("fleets", {
-      params: { select: "id,company_name,plan", owner_user_id: "eq." + user.id, limit: "1" },
+      params: { select: FLEET_FIELDS, owner_user_id: "eq." + user.id, limit: "1" },
     });
-    const fleet = fleets[0];
+    const [fleet] = summaryRows(fleets, FLEET_FIELDS, 1);
     if (!fleet) {
       return json(response, 403, { ok: false, error: "fleet_not_found" });
     }
@@ -58,48 +86,46 @@ module.exports = async function handler(request, response) {
     const rosterStartedAt = Date.now();
     const rosterResults = await Promise.all([pgFetch("drivers", {
       params: {
-        select: "id,name,active,vehicle_id",
+        select: DRIVER_FIELDS,
         fleet_id: "eq." + fleet.id,
         order: "id.asc",
         limit: String(ROSTER_LIMIT),
       },
     }), pgFetch("sessions", {
       params: {
-        select: "id,driver_id,started_at,ended_at,average_fatigue,max_fatigue,safety_score,alert_count,head_nod_count,detector_pipeline,detector_version,app_version",
+        select: SESSION_FIELDS,
         fleet_id: "eq." + fleet.id,
         order: "started_at.desc,id.desc",
         limit: "50",
       },
     })]);
-    const drivers = rosterResults[0];
-    const sessions = rosterResults[1];
+    const drivers = summaryRows(rosterResults[0], DRIVER_FIELDS, ROSTER_LIMIT);
+    // An unusable session ID cannot identify a dashboard row or authorize
+    // an event lookup. Discard those rows before bounding the usable snapshot.
+    const sessions = summaryRows(rosterResults[1].filter(row => isUuid(row?.id)), SESSION_FIELDS, 50);
     const rosterLookupMs = Date.now() - rosterStartedAt;
 
     const includeEvents = shouldIncludeEvents(request);
-    const sessionIds = sessions
-      .map(function (session) { return session.id; })
-      .filter(isUuid);
+    const sessionIds = sessions.map(session => session.id);
     let events = [];
     const eventsStartedAt = Date.now();
     if (includeEvents && sessionIds.length) {
       const eventRows = await pgFetch("events", {
         params: {
-          select: "id,session_id,type,fatigue_score,confidence,created_at",
+          select: EVENT_FIELDS,
           session_id: "in.(" + sessionIds.join(",") + ")",
           order: "created_at.desc,id.desc",
           limit: "200",
         },
       });
-      events = eventRows.map(function (event) {
-        return {
-          id: event.id,
-          session_id: event.session_id,
-          type: String(event.type || "").slice(0, 40),
-          fatigue_score: event.fatigue_score,
-          confidence: event.confidence,
-          created_at: event.created_at,
-        };
-      });
+      const requested = new Set(sessionIds.map(id => id.toLowerCase()));
+      events = summaryRows(eventRows, EVENT_FIELDS, 200);
+      for (const event of events) {
+        if (!isUuid(event.session_id) || !requested.has(event.session_id.toLowerCase())) {
+          throw new Error("unexpected_event_session");
+        }
+        event.type = String(event.type || "").slice(0, 40);
+      }
     }
     const eventsLookupMs = Date.now() - eventsStartedAt;
 
