@@ -141,6 +141,20 @@ The operations tables retain work history until the applicable driver/fleet
 deletion cascade; this version adds no scheduled retention purge or history
 export. The request receipt ledger is retained to support duplicate detection.
 
+### Find a truck in Activity
+
+In **Activity**, enter all or part of the unit number to narrow the visible
+trips, completed handoffs and fuel log together. **Clear search** restores
+the list. The filter works on the records already on the phone. It does
+not look up older trips outside the recent history window. A dispatch
+update refreshes matches without clearing the search. Leaving Activity,
+backgrounding the app or changing accounts clears it.
+
+On the manager board a fuel entry shows who recorded it when that driver
+has a name in the current roster. A route appears only when the linked trip
+and truck both match a trip on the board. A change of driver during a
+handoff leaves the original fuel entry with the person who recorded it.
+
 ### Driver relief during a trip
 
 When parked during an active trip, select **Request a relief driver** and
@@ -374,6 +388,7 @@ unverified until exercised on that binary.
 | Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |
 | Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
 | Departure and arrival | Both roles see from/to, unit, driver and notes. Arrival records an end; check-out without arrival remains unconfirmed. |
+| Search by truck | Search a partial unit number in Activity. Check trips, handoffs and fuel for that unit. Clear the filter. After a handoff, confirm the fuel record still credits the driver who entered it. |
 | Fuel and missing values | Record amount/cost/odometer/notes; verify manager visibility, driver self-scope and absence of peer fuel. Omitted values stay missing. |
 | Lost write response | Interrupt transport after a possible accepted write, refresh, then explicitly retry its named action. The original UUID produces one record. Privacy exits remain accessible after the refresh. |
 | Location denied | Deny the OS prompt. Check-in, trip and fuel workflows remain available. No point is sent. |

@@ -80,6 +80,63 @@ function ReplacementPicker({ data, disabled, assign, cancel }: {
   </View>;
 }
 
+// Keep the query local to the visible board. Dispatch can replace the data
+// without interrupting a search, while leaving Activity drops the query.
+function TruckActivity({ data, renderTrip }: {
+  data: FleetOperationsSnapshot; renderTrip: (trip: FleetOperationTrip) => React.ReactElement;
+}) {
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const units = new Map(data.trucks.map(row => [row.id, row.unit_number]));
+  const matches = (row: { truck_id: string }) => !query || units.get(row.truck_id)?.toLowerCase().includes(query);
+  const history = (data.handoffs ?? []).filter(row => row.completed_at && matches(row));
+  const trips = [...data.active_trips, ...data.recent_trips].filter(matches);
+  const fuel = data.fuel_entries.filter(matches);
+  const tripsById = new Map(trips.map(row => [row.id, row]));
+  const names = new Map(data.drivers.map(row => [row.id, row.name]));
+  return <>
+    <View style={styles.field}>
+      <Text style={styles.label}>{copy.searchUnit}</Text>
+      <TextInput accessibilityLabel={copy.searchUnit} value={search} onChangeText={setSearch} autoCorrect={false}
+        autoCapitalize="none" maxLength={40} returnKeyType="search" style={styles.input} />
+      {!!search && <Button label={copy.clearUnit} onPress={() => setSearch('')} />}
+    </View>
+    <Text style={styles.small}>{copy.historyLimit}</Text>
+    {!!query && !history.length && !trips.length && !fuel.length &&
+      <Text accessibilityLiveRegion="polite" style={styles.detail}>{copy.noUnitActivity}</Text>}
+    {history.length > 0 && <>
+      <Text accessibilityRole="header" style={styles.heading}>{copy.handoffHistory}</Text>
+      {history.map(row => <View key={row.id} style={styles.handoffBox}>
+        <Text style={styles.route}>{formatString(copy.handoffRecord, {
+          from: row.from_name || copy.unknownDriver, unit: units.get(row.truck_id) || copy.unknownTruck, to: row.to_name || copy.unknownDriver,
+        })}</Text>
+        <Text style={styles.small}>{formatString(copy.handoffTime, { time: time(row.completed_at!) })}</Text>
+      </View>)}
+    </>}
+    {trips.map(renderTrip)}
+    {!query && !trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
+    {(!query || fuel.length > 0) && <Text accessibilityRole="header" style={styles.heading}>{copy.fuel}</Text>}
+    {!query && !fuel.length && <Text style={styles.detail}>{copy.noFuel}</Text>}
+    {fuel.map(entry => {
+      // A handoff changes the trip operator. Only the fuel record identifies its author.
+      const driver = data.viewer.role === 'manager' && names.get(entry.driver_id)?.trim();
+      const trip = entry.trip_id ? tripsById.get(entry.trip_id) : undefined;
+      return <View key={entry.id} style={styles.card}>
+        <Text style={styles.cardTitle}>{units.get(entry.truck_id) || copy.unknownTruck}</Text>
+        <Text style={styles.detail}>{formatString(copy.fuelRecorded, { time: time(entry.recorded_at) })}</Text>
+        {!!driver && <Text style={styles.detail}>{formatString(copy.fuelBy, { driver })}</Text>}
+        {trip && trip.truck_id === entry.truck_id &&
+          <Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text>}
+        <Text style={styles.detail}>{entry.quantity === null ? copy.notRecorded : formatString(copy.fuelAmount,
+          { amount: entry.quantity, unit: entry.unit === 'liters' ? copy.liters : copy.gallons })}</Text>
+        {entry.total_cost !== null && <Text style={styles.detail}>{formatString(copy.fuelCost, { amount: entry.total_cost.toFixed(2) })}</Text>}
+        {entry.odometer !== null && <Text style={styles.detail}>{formatString(copy.fuelReading, { reading: entry.odometer })}</Text>}
+        {!!entry.notes && <Text style={styles.detail}>{entry.notes}</Text>}
+      </View>;
+    })}
+  </>;
+}
+
 function optionalNumber(value = ''): number | null {
   if (!value.trim()) return null;
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) throw Error('invalid_number');
@@ -222,7 +279,6 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
 
   const handoffs = data?.handoffs ?? [];
   const offers = handoffs.filter(row => !row.completed_at);
-  const history = handoffs.filter(row => row.completed_at);
   const incoming = (driverId: string) => offers.find(row => row.to_driver_id === driverId);
   const shiftStatus = (row?: FleetCheckIn) => row && incoming(row.driver_id) ? copy.incomingHandoff : availability(row);
   const truckLabel = (truckId: string) => data?.trucks.find(row => row.id === truckId)?.unit_number || copy.unknownTruck;
@@ -519,32 +575,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         {!data.trucks.length && <Text style={styles.detail}>{copy.noTrucks}</Text>}
         {data.trucks.map(truckCard)}
       </>}
-      {tab === 'activity' && <>
-        {history.length > 0 && <>
-          <Text accessibilityRole="header" style={styles.heading}>{copy.handoffHistory}</Text>
-          {history.map(row => <View key={row.id} style={styles.handoffBox}>
-            <Text style={styles.route}>{formatString(copy.handoffRecord, {
-              from: row.from_name || copy.unknownDriver, unit: truckLabel(row.truck_id), to: row.to_name || copy.unknownDriver,
-            })}</Text>
-            <Text style={styles.small}>{formatString(copy.handoffTime, { time: time(row.completed_at!) })}</Text>
-          </View>)}
-        </>}
-        <Text style={styles.small}>{copy.historyLimit}</Text>
-        {data.active_trips.map(tripCard)}
-        {data.recent_trips.map(tripCard)}
-        {!data.active_trips.length && !data.recent_trips.length && <Text style={styles.detail}>{copy.noTrips}</Text>}
-        <Text accessibilityRole="header" style={styles.heading}>{copy.fuel}</Text>
-        {!data.fuel_entries.length && <Text style={styles.detail}>{copy.noFuel}</Text>}
-        {data.fuel_entries.map(entry => <View key={entry.id} style={styles.card}>
-          <Text style={styles.cardTitle}>{data.trucks.find(row => row.id === entry.truck_id)?.unit_number || copy.unknownTruck}</Text>
-          <Text style={styles.detail}>{formatString(copy.fuelRecorded, { time: time(entry.recorded_at) })}</Text>
-          <Text style={styles.detail}>{entry.quantity === null ? copy.notRecorded : formatString(copy.fuelAmount,
-            { amount: entry.quantity, unit: entry.unit === 'liters' ? copy.liters : copy.gallons })}</Text>
-          {entry.total_cost !== null && <Text style={styles.detail}>{formatString(copy.fuelCost, { amount: entry.total_cost.toFixed(2) })}</Text>}
-          {entry.odometer !== null && <Text style={styles.detail}>{formatString(copy.fuelReading, { reading: entry.odometer })}</Text>}
-          {!!entry.notes && <Text style={styles.detail}>{entry.notes}</Text>}
-        </View>)}
-      </>}
+      {tab === 'activity' && <TruckActivity key={[data.fleet.id, mode, data.viewer.driver_id].join('/')}
+        data={data} renderTrip={tripCard} />}
       {form && form.proof === data && <View style={styles.form}>
         <Text accessibilityRole="header" style={styles.heading}>{({ truck: copy.addTruck, trip: copy.startTrip, arrival: copy.endTrip, fuel: copy.addFuel })[form.kind]}</Text>
         {form.kind === 'truck' ? <>
