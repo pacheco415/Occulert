@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const transport = require('../api/_lib/supabase');
+const { remainingProviderMs } = require('../api/_lib/provider-budget');
 const ownerId = '11111111-1111-4111-8111-111111111111';
 const fleetId = '22222222-2222-4222-8222-222222222222';
 const driverId = '33333333-3333-4333-8333-333333333333';
@@ -35,13 +37,14 @@ function paidSubscription() {
 }
 
 function setup(t, { pilotGrant = null, pilotFlag = '', companyName = 'Private Transit', roster = [{ id: driverId, name: 'María O’Brien', vehicle_id: 'Van-K4' }], activeTestSubscription = false, testOwner = ownerId, cacheEnabled = false, releaseFails = false, owned = true, allowed = true, quotaError = 'account_write_rate_limited', remaining = 49, subscription = paidSubscription, results = 1,
-  provider = async () => providerReply('Three sessions need review.') } = {}) {
+  onDatabaseCall, provider = async () => providerReply('Three sessions need review.') } = {}) {
   // A question spends quota and a model call, so only a fresh Supabase Auth check
   // (which rejects signed-out sessions) may authorize it; a cached JWT check may not.
   t.mock.method(transport, 'verifyAccessToken', async (token, options) =>
     token === 'owner' && options?.freshUser === true && options.cachedIdentity !== true ? { id: ownerId } : null);
   let cache;
   const db = t.mock.method(transport, 'pgFetch', async (path, { params, body, mergeDuplicates }) => {
+    onDatabaseCall?.(path, remainingProviderMs(8000));
     if (path === 'rpc/fleet_active_pilot') {
       assert.deepEqual(body, { p_actor_id: ownerId, p_fleet_id: fleetId });
       return pilotGrant;
@@ -404,6 +407,63 @@ test('the shared request deadline cancels a slow model call without logging its 
   assert.equal(result.status, 504);
   assert.equal(app.send.mock.callCount(), 1);
   assert.ok(!JSON.stringify(app.logs.mock.calls.map(call => call.arguments)).includes(question));
+});
+
+test('a slow roster check leaves both quotas untouched when too little time remains', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const app = setup(t, { onDatabaseCall(path) {
+    if (path === 'drivers') now += 5501;
+  } });
+  const result = await app.invoke();
+  assert.equal(result.status, 504);
+  assert.deepEqual(result.body, { ok: false, error: 'ask_unavailable' });
+  assert.equal(app.db.mock.calls.at(-1).arguments[0], 'drivers');
+  assert.equal(app.send.mock.callCount(), 0);
+});
+
+for (const pilot of [false, true]) test('a report timeout preserves time to restore one monthly ' +
+  (pilot ? 'pilot' : 'subscription') + ' question', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const reserve = pilot ? 'rpc/reserve_fleet_pilot_question' : 'rpc/reserve_fleet_question';
+  const reportBudgets = [], releaseBudgets = [];
+  const app = setup(t, {
+    ...(pilot ? { pilotFlag: '1', pilotGrant: { expires_at: new Date(Date.now() + 60000).toISOString(), monthly_question_cap: 3 }, remaining: 2 } : {}),
+    onDatabaseCall(path, budget) {
+      if (path === 'drivers') now += 5200;
+      if (path === reserve) now += 100;
+      if (path === 'rpc/fleet_period_report' || path === 'rpc/fleet_time_of_day_report') reportBudgets.push(budget);
+      if (path === 'rpc/fleet_time_of_day_report') {
+        now += budget;
+        throw Object.assign(new Error('report timeout'), { status: 504 });
+      }
+      if (path === 'rpc/release_fleet_question') releaseBudgets.push(budget);
+    },
+  });
+  const result = await app.invoke();
+  assert.equal(result.status, 504);
+  assert.deepEqual(reportBudgets, [4200, 4200, 4200]);
+  assert.deepEqual(releaseBudgets, [2500]);
+  assert.deepEqual(result.body, { ok: false, error: 'ask_unavailable', attempt_released: true,
+    ...(!pilot && { monthly_remaining: 50 }) });
+  assert.equal(app.db.mock.calls.filter(call => call.arguments[0] === reserve).length, 1);
+  assert.equal(app.send.mock.callCount(), 0);
+});
+
+test('a late confirmed reservation goes straight to recovery without claiming an unconfirmed credit', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const app = setup(t, { releaseFails: true, onDatabaseCall(path) {
+    if (path === 'drivers') now += 5500;
+    if (path === 'rpc/reserve_fleet_question') now += 4000;
+  } });
+  const result = await app.invoke();
+  assert.equal(result.status, 504);
+  assert.deepEqual(result.body, { ok: false, error: 'ask_unavailable' });
+  assert.deepEqual(app.db.mock.calls.map(call => call.arguments[0]).filter(path => path.startsWith('rpc/')),
+    ['rpc/reserve_fleet_question', 'rpc/release_fleet_question']);
+  assert.equal(app.send.mock.callCount(), 0);
 });
 
 test('a failed credit keeps its original error and never promises a restored slot', async t => {
