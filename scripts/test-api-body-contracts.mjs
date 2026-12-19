@@ -40,6 +40,10 @@ function harness(entry, options = {}) {
     pgFetch: async (table, opts = {}) => {
       calls.push({ table, ...opts });
       if (options.pgFetch) return options.pgFetch(table, opts, mutations);
+      if (entry.route === 'account' && !opts.method) {
+        if (table === 'fleets') return [{ id: uuid, owner_user_id: verifiedUser.id }];
+        if (table === 'fleet_billing_test') return [];
+      }
       if (table === 'rpc/reserve_account_write') {
         assert.equal(opts.method, 'POST');
         assert.deepEqual(JSON.parse(JSON.stringify(opts.body)), {
