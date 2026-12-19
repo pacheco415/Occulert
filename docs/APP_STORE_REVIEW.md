@@ -3,7 +3,8 @@
 Updated December 19, 2026 for iPhone and Watch build 1.0.0 (67).
 The [archive report](https://github.com/pacheco415/Occulert/actions/runs/50526747833)
 covers signatures, capabilities and privacy manifests. Parked device testing
-and [App Privacy review](APP_STORE_PRIVACY.md) remain open.
+and [App Privacy review](APP_STORE_PRIVACY.md) remain open. Confirm the
+general feature notes from the October 3 review on the intended devices.
 
 ## Draft feature notes
 
@@ -52,21 +53,28 @@ SDK diagnostics are separate and require the privacy review described above.
 
 ## Parked review of fleet features
 
-Use dedicated review accounts with sample records. Keep session sync off to
-verify that work actions have separate controls.
+Confirm the work board is enabled in the review environment. Use matching
+builds and dedicated accounts in a test fleet with sample records. Keep
+session sync off to verify that work actions have separate controls.
 
 1. As a joined driver, open **My shift** and tap **Check in for work**.
    Availability, truck movements, fuel and pickup requests work without GPS.
-   Fleet drivers can see trip notes. Use fictional stops and notes.
+   Mark yourself available, choose a truck and start a trip. Use fictional
+   stops and notes because fleet drivers can see them.
 2. To test one position, select **Allow location sharing for this check-in**,
    then tap **Update shared location**. Declining the iPhone permission
    leaves the other shift tools available. Each update requires another tap.
 3. On the fleet owner's phone, refresh the board to see the last point and its
-   time. Only the owner and that driver can view it. Opening the point in Maps
+   time for up to 15 minutes. Only the owner and that driver can view it.
+   Opening the point in Maps
    passes the coordinates to Apple Maps after an access check. Remove sharing
    or check out as the driver, then refresh the owner view to verify removal.
    A new check-in starts with sharing off.
-4. With eligible paid access and summaries enabled, the owner can choose
+4. While parked on the test trip, request relief. The owner acknowledges
+   the request and assigns an available second driver. That driver confirms
+   arrival before the first driver confirms the key exchange. Coordinate
+   directly. Foreground dispatch updates require the manager board to stay open.
+5. With eligible paid access and summaries enabled, the owner can choose
    7 or 30 days and tap **Write summary**. New summaries use aggregate
    counts and dates sent to Anthropic. Opening the dashboard alone never
    starts generation. Reviewers can test other features without this step.

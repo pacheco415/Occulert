@@ -6,6 +6,9 @@ The [archive inspection](https://github.com/pacheco415/Occulert/actions/runs/505
 verified both signatures and checked 19 privacy manifests, including the Watch
 root manifest. None declared tracking. The team still needs to check device
 traffic, SDK behavior and the App Store Connect answers before publication.
+The fleet, permission and package details below reflect build 67. The
+remaining sensor, support and SDK notes originated in the October 3 source
+review and need confirmation against the release candidate.
 
 **The draft overall answer is that data is collected.** Native sign-in/profile
 and enabled session sync establish retained off-device collection independently
@@ -89,7 +92,7 @@ taxonomy. They are not confirmed console answers.
 | Candidate category | Evidence / draft treatment | Purpose and linkage input |
 | --- | --- | --- |
 | Email Address | Native sign-in/profile, fleet invitations and support sender | App Functionality; account-linked |
-| Precise Location | One position per voluntary update during a shift. The iPhone manifest declares this type. | App Functionality, linked to the driver, tracking false in the manifest |
+| Precise Location | One position per voluntary update during a shift. The iPhone manifest declares this type. Check Coarse Location for reduced-accuracy readings too. | App Functionality, linked to the driver, tracking false in the manifest |
 | Other User Content | Review typed stops, truck descriptions, trip and fuel notes and any personal information entered in them | App Functionality, linked to the account and fleet |
 | User ID | Auth account ID, driver association and derived profile handle | App Functionality; account-linked |
 | Health | Collected fatigue/eye-probability-derived summaries/events require category review. Recommend conservative inclusion for collected fatigue metrics; local-only HealthKit readings do not establish that all Health data is uncollected | Functionality for cloud; linked to account or feedback sender |
@@ -156,6 +159,14 @@ Camera text covers front-camera monitoring and the optional parked check of both
 cameras. Motion text covers optional headphone observations and a foreground
 activity experiment. The Health Share and Update descriptions explain the
 read-only sleep and HRV feature. Verify the read-only prompt on a device.
-The iPhone requests When In Use location permission for the driver's explicit
-shift update. Background location is disabled. Expo audio disables microphone
-permission and recording. Watch notification authorization is optional.
+Background location is disabled. Expo audio disables microphone permission
+and recording. Watch notification authorization is optional.
+
+Compare the iPhone When In Use prompt with the text from `app.json`.
+
+> Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift.
+
+For comparison, the [build 66 receipt](https://github.com/pacheco415/Occulert/actions/runs/50253986759)
+and [verification](https://github.com/pacheco415/Occulert/actions/runs/50301716127)
+cover the earlier foreground location disclosure on iPhone. Use the build 67
+report above for the current archive.
