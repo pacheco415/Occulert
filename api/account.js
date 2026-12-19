@@ -75,7 +75,7 @@ module.exports = async function handler(request, response) {
     const user = await verifyAccessToken(accessToken, { freshUser: true });
     if (!user || !user.id) return json(response, 401, { ok: false, error: "unauthorized" });
     if (!hasRecentAuthentication(accessToken, user)) return json(response, 401, { ok: false, error: "reauth_required" });
-    const testCustomer = await testCustomerForDeletion(user.id);
+    const initialCustomer = await testCustomerForDeletion(user.id);
     try {
       await require("./_lib/apple-account").revokeForDeletion(user);
     } catch {
@@ -85,7 +85,11 @@ module.exports = async function handler(request, response) {
     try {
       await require('./_lib/live-subscription-cleanup').cancelLiveSubscriptions(user.id);
     } catch { throw billingCleanupUnavailable(); }
-    // A database cascade alone would leave the Stripe customer behind.
+    // Checkout may have completed during Apple or Stripe reconciliation.
+    // A newly registered customer still needs cleanup. If a known mapping
+    // changed or disappeared, keep the account and avoid either stale ID.
+    const testCustomer = await testCustomerForDeletion(user.id);
+    if (initialCustomer && initialCustomer !== testCustomer) throw billingCleanupUnavailable();
     if (testCustomer) {
       try { await stripe.deleteTestCustomer(testCustomer); }
       catch { throw billingCleanupUnavailable(); }

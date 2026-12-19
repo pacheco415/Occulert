@@ -134,7 +134,8 @@ result = await deletion();
 assert.equal(result.statusCode, 200);
 assert.deepEqual(stripeCalls, [{ url: 'https://api.stripe.com/v1/customers/cus_Fixture1', method: 'DELETE' }]);
 assert.deepEqual(calls.map(call => call[0]), ['stripe', 'auth'], 'Stripe cleanup runs before the Auth deletion');
-assert.deepEqual(reads, ['fleets', 'fleet_billing_test'], 'cleanup only reads the owned fleet and its billing row');
+assert.deepEqual(reads, ['fleets', 'fleet_billing_test', 'fleets', 'fleet_billing_test'],
+  'confirm the owned fleet and customer again after external cleanup');
 stripeResponse = { status: 404, body: { error: { code: 'resource_missing', message: 'No such customer' } } };
 result = await deletion();
 assert.equal(result.statusCode, 200, 'an already-deleted customer does not block account deletion'); assert.equal(deletedUser, '11111111-1111-4111-8111-111111111119');
@@ -188,6 +189,25 @@ lookupOverride = { table: 'fleets', failure: { provider: 'supabase', status: 504
 assert.equal((await deletion()).statusCode, 504);
 assert.deepEqual(calls, []);
 lookupOverride = null;
+// Simulate checkout finishing while the external providers are still working.
+const liveCleanup = require('../api/_lib/live-subscription-cleanup');
+const originalCancel = liveCleanup.cancelLiveSubscriptions;
+try {
+  billingCustomer = null;
+  liveCleanup.cancelLiveSubscriptions = async () => { billingCustomer = 'cus_Fixture1'; };
+  assert.equal((await deletion()).statusCode, 200);
+  assert.deepEqual(calls.map(call => call[0]), ['stripe', 'auth'], 'clean up a late registration before deleting Auth');
+  assert.equal(stripeCalls[0].url, 'https://api.stripe.com/v1/customers/cus_Fixture1');
+  for (const replacement of ['cus_Other', null, 'invalid']) {
+    billingCustomer = 'cus_Fixture1';
+    liveCleanup.cancelLiveSubscriptions = async () => { billingCustomer = replacement; };
+    assert.equal((await deletion()).body.error, 'billing_cleanup_unavailable');
+    assert.deepEqual(calls, [], 'do not act on a stale or contradictory billing reference');
+  }
+} finally {
+  liveCleanup.cancelLiveSubscriptions = originalCancel;
+  billingCustomer = null;
+}
 ownedFleet = null;
 console.log("Occulert account deletion tests passed.");
 
