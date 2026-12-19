@@ -1,8 +1,8 @@
 # App Review notes — draft for native source
 
-Reviewed October 3, 2026. This document is source-based draft material, not a
-submission or assurance of approval. A production archive and physical audio,
-permission, Watch and network checks have not been performed for this change.
+The fleet notes cover [Build 66](https://github.com/pacheco415/Occulert/actions/runs/50253986759).
+Other feature notes reflect the October 3, 2026 source review. Verify them
+on the submitted devices before sending these notes to Apple.
 Privacy inputs and unresolved SDK details are in [APP_STORE_PRIVACY.md](APP_STORE_PRIVACY.md).
 
 ## Draft feature notes
@@ -46,9 +46,27 @@ clear that separate outbox. Experimental baseline builds suppress session sync.
 History exports use a user-selected share sheet. Support feedback opens an editable
 Mail draft, with a second Share choice if Mail is unavailable; nothing is sent
 automatically. Maps receives a selected search phrase in an external app after
-monitoring stops; Occulert does not read coordinates. Local HealthKit values, raw
+monitoring stops. This search is separate from fleet sharing. Local HealthKit values, raw
 motion, media and local performance diagnostics are excluded from automatic sync.
 SDK diagnostics are separate and require the privacy review described above.
+
+## Fleet Operations in Build 66
+
+Confirm the work board is enabled for the review environment before offering
+these steps. Use parked devices and dedicated accounts in a test fleet.
+
+1. Sign in as a joined driver, check in and mark yourself available. Choose
+   a truck, enter the stops and record a trip. Fuel and odometer entries are
+   optional. The owner can review work records on the manager dashboard.
+2. Leave location sharing off or deny the phone prompt and verify the trip
+   controls still work. To test sharing, opt in for the shift and choose
+   **Update shared location**. Each tap requests one foreground reading.
+   The driver and fleet owner can see the last shared point for up to 15
+   minutes. Turn sharing off and refresh the manager board to verify removal.
+3. While parked on an active trip, request relief. The owner acknowledges
+   the request and assigns an available replacement. The replacement confirms
+   arrival and the original driver confirms the key exchange. Coordinate
+   directly. This build only checks for dispatch updates with the board open.
 
 ## Evidence to supply with the actual submission
 
