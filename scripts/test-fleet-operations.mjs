@@ -574,7 +574,11 @@ test('API gate, strict queries and write projection derive all identity from the
       calls.push({ table, options }); if (failure) throw failure;
       const b = options.body;
       try {
-        if (table === 'rpc/fleet_operations_snapshot') return (await f.db.query('select fleet_operations_snapshot($1,$2) as value', [b.p_actor_id, b.p_mode])).rows[0].value;
+        if (table === 'rpc/fleet_operations_snapshot') {
+          const snapshot = (await f.db.query('select fleet_operations_snapshot($1,$2) as value', [b.p_actor_id, b.p_mode])).rows[0].value;
+          // An upgraded database can precede feature activation.
+          return { ...snapshot, rides: [] };
+        }
         assert.equal(table, 'rpc/fleet_operations_mutate');
         return (await f.db.query('select fleet_operations_mutate($1,$2,$3,$4,$5) as value', [b.p_actor_id, b.p_mode, b.p_request_id, b.p_action, JSON.stringify(b.p_data)])).rows[0].value;
       } catch (error) { error.details = { code: error.code, message: error.message }; throw error; }
@@ -593,6 +597,20 @@ test('API gate, strict queries and write projection derive all identity from the
   }
   const good = await invoke('GET', '?mode=manager'); assert.equal(good.statusCode, 200); assert.equal(good.headers['cache-control'], 'no-store'); assert.equal(good.headers.vary, 'Authorization');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].options.body)), { p_actor_id: OWNER, p_mode: 'manager' });
+  assert.equal(Object.hasOwn(good.body.operations, 'rides'), false);
+  const offer = { mode: 'manager', action: 'offer_pickup', request_id: randomUUID(), expected_fleet_id: FLEET,
+    trip_id: randomUUID(), checkin_id: randomUUID(), ride_trip_id: randomUUID(), ride_checkin_id: randomUUID() };
+  const priorCalls = calls.length;
+  assert.equal((await invoke('POST', '', offer)).body.error, 'operations_disabled');
+  assert.equal(calls.length, priorCalls, 'off means no ride write reaches the database');
+  env.OCCULERT_FLEET_PICKUP_RIDES_ENABLED = '1';
+  assert.deepEqual((await invoke('GET', '?mode=manager')).body.operations.rides, []);
+  failure = { details: { code: 'P0001', message: 'pickup_changed' } };
+  assert.equal((await invoke('POST', '', offer)).statusCode, 409);
+  assert.equal(calls.at(-1).options.body.p_actor_id, OWNER);
+  assert.equal(calls.at(-1).options.body.p_data.ride_checkin_id, offer.ride_checkin_id);
+  failure = null;
+  delete env.OCCULERT_FLEET_PICKUP_RIDES_ENABLED;
   const payload = { mode: 'manager', action: 'register_truck', request_id: 'AbCDef12-1234-4123-8123-123456789ABC', expected_fleet_id: FLEET, unit_number: 'API-1' };
   assert.equal((await invoke('POST', '', { ...payload, owner_id: OTHER_OWNER })).statusCode, 400);
   const saved = await invoke('POST', '', payload);

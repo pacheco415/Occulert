@@ -197,6 +197,20 @@ the shift cleanup trigger, the restricted grants on both renamed base functions
 and their wrappers, and full receipt replay. No new API credentials are used.
 Test with a manager and two drivers on compatible builds before activation.
 
+**Pickup offers** are a separate, default-off extension. Keep the server-only
+`OCCULERT_FLEET_PICKUP_RIDES_ENABLED` unset during initial rollout. After
+review, apply `20261222010000_fleet_pickup_rides.sql` following the handoff
+migration. Verify service-only grants and RLS, opt-in, denial to unrelated
+accounts, request replay, simultaneous offers, cancellation during acceptance
+and cleanup during handoffs. Test with a manager, two participants and an
+unrelated driver before enabling the flag with the exact value `1`.
+Review the [visibility and device checks](docs/FLEET_OPERATIONS.md#optional-pickup-offers).
+
+To disable, unset the ride flag and redeploy. Existing fleet operations keep
+working. A disabled API omits offers and consent from responses and rejects
+the five new actions. Disabling alone does not delete existing assignments.
+Resolve pending rides with dispatch before switching off or re-enabling.
+
 GET returns at most 200 trucks, roster members, check-ins and active trips,
 plus the latest 100 completed/closed trips and 100 fuel entries. Oversized
 current fleet data fails explicitly. Drivers can see the fleet's truck

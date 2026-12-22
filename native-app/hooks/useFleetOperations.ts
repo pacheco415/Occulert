@@ -8,7 +8,7 @@ import {
 import type {
   FleetOperationCommand, FleetOperationsMode, FleetOperationsResult, FleetOperationsSnapshot,
 } from '../lib/fleetOperationsModel';
-import { strings } from '../lib/strings';
+import { formatString, strings } from '../lib/strings';
 
 const copy = strings.operations;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -19,7 +19,7 @@ type Prepared = { command: FleetOperationDraft } | { notice: string } | null;
 type Pending = { scope: Scope; command: FleetOperationCommand };
 
 const isPrivacyExit = (command: FleetOperationDraft) => command.mode === 'driver'
-  && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
+  && (command.action === 'check_out' || command.action === 'cancel_pickup' || command.action === 'set_location_sharing' && !command.enabled);
 function actionLabel(command: FleetOperationCommand): string {
   switch (command.action) {
     case 'register_truck': return copy.addTruck;
@@ -38,6 +38,11 @@ function actionLabel(command: FleetOperationCommand): string {
     case 'update_location': return copy.updateLocation;
     case 'start_trip': return copy.startTrip;
     case 'end_trip': return command.needs_pickup ? copy.requestPickup : copy.endTrip;
+    case 'allow_pickup_offer': return copy.allowPickupOffer;
+    case 'offer_pickup': return copy.offerPickup;
+    case 'withdraw_pickup': return copy.withdrawPickup;
+    case 'accept_pickup_ride': return copy.acceptRide;
+    case 'decline_pickup_ride': return copy.declineRide;
     case 'acknowledge_pickup': return copy.acknowledgePickup;
     case 'confirm_pickup': return copy.confirmPickup;
     case 'cancel_pickup': return copy.cancelPickup;
@@ -57,7 +62,19 @@ function obsoletePrivacyExit(command: FleetOperationCommand, snapshot: FleetOper
   const checkin = snapshot.checkins.find(row => row.id === command.checkin_id && row.driver_id === snapshot.viewer.driver_id);
   return !checkin || command.action === 'set_location_sharing' && checkin.location_revision !== command.location_revision;
 }
+// A later pickup on the same shift must never inherit permission, even after a lost response.
+function obsoletePickupRequest(command: FleetOperationCommand, snapshot: FleetOperationsSnapshot): boolean {
+  if (command.action !== 'allow_pickup_offer' && command.action !== 'offer_pickup' && command.action !== 'cancel_pickup') return false;
+  const pickup = snapshot.checkins.find(row => row.id === command.checkin_id
+    && (command.mode === 'manager' || row.driver_id === snapshot.viewer.driver_id))?.pickup;
+  if (pickup?.trip_id !== command.trip_id) return true;
+  if (command.action === 'cancel_pickup') return false;
+  return !snapshot.rides || pickup.offers_allowed !== (command.action === 'offer_pickup');
+}
 function samePrivacyExit(pending: FleetOperationCommand, next: FleetOperationDraft): boolean {
+  if (pending.action === 'cancel_pickup' && next.action === 'cancel_pickup') {
+    return pending.checkin_id === next.checkin_id && pending.trip_id === next.trip_id;
+  }
   if (pending.action === 'check_out' && next.action === 'check_out') return pending.checkin_id === next.checkin_id;
   return pending.action === 'set_location_sharing' && !pending.enabled
     && next.action === 'set_location_sharing' && !next.enabled
@@ -66,7 +83,7 @@ function samePrivacyExit(pending: FleetOperationCommand, next: FleetOperationDra
 function locationRetryBlocked(command: FleetOperationCommand, pending: Pending[]): boolean {
   if (command.action !== 'update_location'
     && !(command.action === 'set_location_sharing' && command.enabled)) return false;
-  return pending.some(entry => isPrivacyExit(entry.command)
+  return pending.some(entry => entry.command.action !== 'cancel_pickup' && isPrivacyExit(entry.command)
     && 'checkin_id' in entry.command && entry.command.checkin_id === command.checkin_id);
 }
 
@@ -107,7 +124,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   context.current = { account, mode, expectedFleetId, editing };
   const generation = useRef(0), focused = useRef(false), active = useRef(AppState.currentState === 'active');
   const request = useRef<object | null>(null), needsRefresh = useRef(false);
-  // At most one original unresolved update plus one removal and one checkout.
+  // One unresolved update plus at most one location removal, pickup cancellation and checkout.
   // Repeating either privacy exit retries its exact UUID rather than adding work.
   const uncertain = useRef<Pending[]>([]);
   const permissionPause = useRef<object | null>(null);
@@ -147,12 +164,14 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
       } else {
         const retiredLocation = uncertain.current.some(pending => obsoleteLocationRequest(pending.command, checked.data));
         const retiredExit = uncertain.current.some(pending => obsoletePrivacyExit(pending.command, checked.data));
-        if (retiredLocation || retiredExit) {
+        const retiredPickup = uncertain.current.some(pending => obsoletePickupRequest(pending.command, checked.data));
+        if (retiredLocation || retiredExit || retiredPickup) {
           // The changed shift/revision fences the old mutation out. Retire its
           // payload without resending it or claiming its earlier result.
           uncertain.current = uncertain.current.filter(pending => !obsoleteLocationRequest(pending.command, checked.data)
-            && !obsoletePrivacyExit(pending.command, checked.data));
-          setMessage([retiredLocation ? copy.locationRequestRetired : '', retiredExit ? copy.privacyExitRetired : ''].filter(Boolean).join(' '));
+            && !obsoletePrivacyExit(pending.command, checked.data) && !obsoletePickupRequest(pending.command, checked.data));
+          setMessage([retiredLocation ? copy.locationRequestRetired : '', retiredExit ? copy.privacyExitRetired : '',
+            retiredPickup ? copy.pickupRetryRetired : ''].filter(Boolean).join(' '));
         }
       }
       needsRefresh.current = false; setBlocked(uncertain.current.length > 0);
@@ -303,7 +322,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
           await retryUncertain(pendingExit.command.request_id);
           return false;
         }
-        if (uncertain.current.length >= 3) return false;
+        if (uncertain.current.length >= 4) return false;
       }
       // The displayed fleet and shift are preconditions, never authority. The server resolves both independently.
       const command = { ...prepared.command, expected_fleet_id: snapshot.fleet.id,
@@ -366,7 +385,8 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   const result = view && current(view.scope) ? view.result : null;
   const pickupUpdating = mode === 'driver' && overview && !editing && !blocked && !busy
     && result?.status === 'ready' && result.data.viewer.role === 'driver'
-    && result.data.checkins.some(row => row.driver_id === result.data.viewer.driver_id && row.pickup);
+    && (result.data.checkins.some(row => row.driver_id === result.data.viewer.driver_id && row.pickup)
+      || !!result.data.rides?.some(ride => ride.driver_id === result.data.viewer.driver_id));
   useEffect(() => {
     if (!pickupUpdating || view?.result.status !== 'ready') return;
     // An automatic driver read never holds the write lock. Checkout, location
@@ -390,7 +410,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
           return;
         }
       }
-      // Only a newly adopted waiting board schedules another check.
+      // Another check requires an open pickup or an offer for this driver.
       adopt(scope, next);
     }, 30_000);
     return () => { retired = true; clearTimeout(timer); };
@@ -398,6 +418,8 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   const pendingRetries = !needsRefresh.current && result?.status === 'ready' ? uncertain.current.map(pending => ({
     requestId: pending.command.request_id, label: copy.retrySame + ' · ' + actionLabel(pending.command),
     action: pending.command.action,
+    rideConsent: pending.command.action === 'accept_pickup_ride'
+      ? formatString(copy.rideConsent, { seats: pending.command.seats, minutes: pending.command.eta_minutes }) : null,
     disabled: locationRetryBlocked(pending.command, uncertain.current),
   })) : [];
   return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,

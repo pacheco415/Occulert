@@ -169,3 +169,76 @@ test('legacy responses omit handoffs and a later replacement can request relief 
   view.checkins[0].checked_in_at = at(5);
   assert.throws(() => projectSnapshot(view, 'manager'), invalid);
 });
+
+test('ride offers, driver replies and withdrawal share the exact native and API contract', async () => {
+  const { fleetOperationCommandFrom, fleetOperationReceiptFrom } = await import('../native-app/lib/fleetOperationsModel.ts');
+  const base = { trip_id: uuid(), checkin_id: uuid(), expected_fleet_id: uuid(), request_id: uuid() };
+  for (const fields of [
+    { mode: 'driver', action: 'allow_pickup_offer', sharing_confirmed: true },
+    { mode: 'manager', action: 'offer_pickup', ride_trip_id: uuid(), ride_checkin_id: uuid() },
+    { mode: 'manager', action: 'withdraw_pickup', ride_id: uuid() },
+    { mode: 'driver', action: 'accept_pickup_ride', ride_id: uuid(), parked_confirmed: true, eta_minutes: 12, seats: 2 },
+    { mode: 'driver', action: 'decline_pickup_ride', ride_id: uuid() },
+  ]) {
+    const command = { ...base, ...fields };
+    const parsed = parseOperation(command);
+    const { mode, action, request_id, ...data } = command;
+    assert.deepEqual(parsed, { mode, action, request_id, data });
+    assert.deepEqual(fleetOperationCommandFrom(command), command);
+    const receipt = { request_id, action, entity_id: command.trip_id, replayed: true };
+    assert.deepEqual(projectMutation(receipt, parsed), receipt);
+    assert.deepEqual(fleetOperationReceiptFrom(receipt, command), receipt);
+    assert.throws(() => projectMutation({ ...receipt, entity_id: uuid() }, parsed), invalid);
+    const changes = [{ mode: mode === 'driver' ? 'manager' : 'driver' }, { driver_id: uuid() }, { latitude: 1 },
+      { checkin_id: null }, { trip_id: null }, { parked_confirmed: false }, { eta_minutes: '2' }, { seats: 1.5 }];
+    if (command.sharing_confirmed) changes.push({ sharing_confirmed: undefined }, { sharing_confirmed: false });
+    if (command.ride_trip_id) changes.push({ ride_checkin_id: null }, { ride_checkin_id: base.checkin_id }, { ride_trip_id: base.trip_id }, { ride_trip_id: null });
+    if (command.ride_id) changes.push({ ride_id: null });
+    if (command.parked_confirmed) changes.push({ parked_confirmed: undefined }, { eta_minutes: 0 }, { eta_minutes: 181 },
+      { eta_minutes: 2.5 }, { seats: 13 }, { seats: 0 }, { seats: '1' });
+    for (const patch of changes) {
+      const bad = { ...command, ...patch };
+      assert.equal(parseOperation(bad), null);
+      assert.throws(() => fleetOperationCommandFrom(bad));
+    }
+  }
+});
+
+test('ride snapshots use current check-ins, disclose no extra fields and cannot turn an offer into a confirmed ride', async () => {
+  const { fleetOperationsFrom } = await import('../native-app/lib/fleetOperationsModel.ts');
+  const snapshot = board();
+  snapshot.handoffs = [];
+  const [driver, rider] = snapshot.checkins;
+  Object.assign(driver, { availability: 'on_trip', relief: null });
+  Object.assign(rider, { availability: 'break', pickup: {
+    trip_id: uuid(), destination: 'East', requested_at: at(4), acknowledged_at: at(5), offers_allowed: true,
+  } });
+  const ride = { id: uuid(), trip_id: rider.pickup.trip_id, ride_trip_id: snapshot.active_trips[0].id,
+    rider_driver_id: rider.driver_id, driver_id: driver.driver_id, offered_at: at(6), accepted_at: null, eta_minutes: null, seats: null };
+  assert.equal(fleetOperationsFrom(snapshot, 'manager').rides, undefined);
+  const rejectBoth = view => {
+    assert.throws(() => projectSnapshot(view, view.viewer.role), invalid);
+    assert.throws(() => fleetOperationsFrom(view, view.viewer.role));
+  };
+  for (const accepted of [false, true]) {
+    const row = accepted ? { ...ride, accepted_at: at(7), eta_minutes: 15, seats: 2 } : ride;
+    snapshot.rides = [row];
+    for (const view of [snapshot, ...snapshot.drivers.map(d => forDriver(snapshot, d.id))]) {
+      const raw = structuredClone(view);
+      Object.assign(raw.rides[0], { token: 'private', checkin_id: uuid(), longitude: 42 });
+      assert.deepEqual(projectSnapshot(raw, view.viewer.role).rides, [row]);
+      assert.deepEqual(fleetOperationsFrom(raw, view.viewer.role).rides, [row]);
+    }
+    rejectBoth(forDriver(snapshot, uuid()));
+    rejectBoth({ ...snapshot, rides: [row, { ...row, id: uuid() }] });
+    for (const changes of [{ offered_at: at(4) }, { offered_at: at(11) }, { accepted_at: at(5) }, { accepted_at: at(12) },
+      { rider_driver_id: driver.driver_id }, { driver_id: uuid() }, { ride_trip_id: uuid() }, { trip_id: uuid() },
+      { eta_minutes: accepted ? null : 2 }, { seats: accepted ? 0 : 1 }]) {
+      rejectBoth({ ...snapshot, rides: [{ ...row, ...changes }] });
+    }
+    rejectBoth({ ...snapshot, active_trips: [] });
+    rejectBoth({ ...snapshot, checkins: [driver, { ...rider, pickup: { ...rider.pickup, offers_allowed: false } }] });
+    rejectBoth({ ...snapshot, checkins: [driver] });
+    rejectBoth({ ...snapshot, checkins: [rider] });
+  }
+});
