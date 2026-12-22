@@ -46,7 +46,7 @@ const text = (v, max, required = false) => typeof v === 'string' && v.length <= 
 const nullable = (value, check) => value === null || check(value);
 
 function parseOperation(body, now = Date.now()) {
-  if (!isJsonObject(body) || !MODES.has(body.mode) || !Object.hasOwn(ACTION_FIELDS, body.action) ||
+  if (!isJsonObject(body) || !MODES.has(body.mode) || typeof body.action !== 'string' || !Object.hasOwn(ACTION_FIELDS, body.action) ||
       !isUuid(body.request_id) || !isUuid(body.expected_fleet_id)) return null;
   const allowed = new Set(['mode', 'action', 'request_id', 'expected_fleet_id', ...ACTION_FIELDS[body.action]]);
   if (Object.keys(body).some(key => !allowed.has(key))) return null;
@@ -147,7 +147,8 @@ function parseOperation(body, now = Date.now()) {
     break;
   default: return null;
   }
-  return { mode: body.mode, action: body.action, request_id: body.request_id, data };
+  // PostgreSQL returns UUIDs in lowercase, including on a replay.
+  return { mode: body.mode, action: body.action, request_id: body.request_id.toLowerCase(), data };
 }
 
 function requireValue(check) { if (!check) throw new Error('invalid_operations_response'); }
@@ -299,11 +300,12 @@ function projectSnapshot(value, expectedMode) {
 function projectMutation(value, operation) {
   requireValue(isJsonObject(value) && value.request_id === operation.request_id && value.action === operation.action &&
     isUuid(value.entity_id) && typeof value.replayed === 'boolean');
-  const tripBound = ['acknowledge_pickup', 'confirm_pickup', 'cancel_pickup', 'request_relief', 'acknowledge_relief', 'close_relief',
+  const tripBound = ['end_trip', 'acknowledge_pickup', 'confirm_pickup', 'cancel_pickup', 'request_relief', 'acknowledge_relief', 'close_relief',
     'assign_relief', 'withdraw_handoff', 'accept_handoff', 'decline_handoff', 'complete_handoff'];
-  if (tripBound.includes(operation.action) || operation.data.needs_pickup ||
-      operation.action === 'end_trip' && Object.hasOwn(operation.data, 'relief_revision')) {
+  if (tripBound.includes(operation.action)) {
     requireValue(value.entity_id.toLowerCase() === operation.data.trip_id.toLowerCase());
+  } else if (['check_out', 'set_availability', 'set_location_sharing', 'update_location'].includes(operation.action)) {
+    requireValue(value.entity_id.toLowerCase() === operation.data.checkin_id.toLowerCase());
   }
   return { request_id: value.request_id, action: value.action, entity_id: value.entity_id, replayed: value.replayed };
 }

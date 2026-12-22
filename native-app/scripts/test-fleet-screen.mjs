@@ -12,15 +12,15 @@ import { createSingleFlightActionRunner } from '../lib/singleFlightAction.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const copy = strings.fleet;
-function load(file, deps) {
+function load(file, deps, globals = {}) {
   const url = new URL(file, import.meta.url);
   const code = ts.transpileModule(readFileSync(url, 'utf8'), { fileName: url.pathname,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
   const exports = {};
-  vm.runInNewContext(code, { exports, require: key => { assert.ok(Object.hasOwn(deps, key), key); return deps[key]; } });
+  vm.runInNewContext(code, { exports, ...globals, require: key => { assert.ok(Object.hasOwn(deps, key), key); return deps[key]; } });
   return exports;
 }
-async function mount(read, { page = 'fleet', recovery = async () => null, signedIn = true, manager = {} } = {}) {
+async function mount(read, { page = 'fleet', recovery = async () => null, signedIn = true, manager = {}, clock = {} } = {}) {
   const urls = [], routes = [], alerts = [], shares = [], listeners = new Set(), accounts = new Set();
   let version = 0;
   const app = { currentState: 'active', addEventListener(_event, cb) { listeners.add(cb); return { remove: () => listeners.delete(cb) }; } };
@@ -54,7 +54,7 @@ async function mount(read, { page = 'fleet', recovery = async () => null, signed
     '../lib/sessionRecovery': { loadActiveSessionCheckpoint: recovery }, '../lib/sessionRecoveryModel': {} };
   deps['../hooks/useFleetRead'] = load('../hooks/useFleetRead.ts', deps);
   deps['../components/FleetInsightCard'] = load('../components/FleetInsightCard.tsx', deps);
-  deps['../components/FleetInvitations'] = load('../components/FleetInvitations.tsx', deps);
+  deps['../components/FleetInvitations'] = load('../components/FleetInvitations.tsx', deps, { setTimeout, clearTimeout, ...clock });
   const Component = page === 'invitations' ? deps['../components/FleetInvitations'].FleetInvitations
     : page === 'settings' ? load('../components/CloudSyncCard.tsx', deps).CloudSyncCard
     : load(page === 'home' ? '../app/index.tsx' : '../app/fleet.tsx', deps).default;
@@ -235,6 +235,7 @@ test('an invitation read error keeps the owner summary visible and supports a se
 test('creating an invitation is single-flight and sharing its one-time link requires a separate action', async t => {
   const pending = Promise.withResolvers(), calls = [];
   const f = await mount(async () => owner(), { manager: {
+    getFleetInvitations: async () => invitationList(calls.length ? [invitation({ email: 'new@example.test' })] : []),
     createFleetInvitation: (email, account) => { calls.push({ email, account }); return pending.promise; },
   } }); t.after(f.close);
   await f.input('Email address', 'new@example.test');
@@ -253,6 +254,161 @@ test('creating an invitation is single-flight and sharing its one-time link requ
   await f.state('background');
   assert.ok(!f.has('Share invitation'));
   assert.ok(!f.text().includes('new@example.test'));
+});
+
+test('delayed Create taps cannot submit a superseded email or act on a refreshed list', async t => {
+  const c = copy.invitations, writes = [];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    createFleetInvitation: async (email, account) => { writes.push([email, account]); return { status: 'unavailable' }; },
+  } }); t.after(f.close);
+  await f.input(c.email, 'first@example.test');
+  const beforeRefresh = f.props(c.create).onPress;
+  await f.press(c.refresh);
+  await act(async () => beforeRefresh());
+  assert.deepEqual(writes, []);
+  const beforeEdit = f.props(c.create).onPress;
+  await f.input(c.email, 'second@example.test');
+  await act(async () => beforeEdit());
+  assert.deepEqual(writes, []);
+  await f.press(c.create);
+  assert.deepEqual(writes, [['second@example.test', 0]]);
+});
+
+test('a delayed text event cannot restore an old recipient in a new account', async t => {
+  const c = copy.invitations;
+  const f = await mount(async () => owner(), { page: 'invitations' }); t.after(f.close);
+  const input = f.props(c.email).onChangeText;
+  await f.changeAccount();
+  await act(async () => input('previous@example.test'));
+  assert.equal(f.props(c.email).value, '');
+  assert.equal(f.props(c.create).disabled, true);
+  await f.input(c.email, 'current@example.test');
+  assert.equal(f.props(c.email).value, 'current@example.test');
+});
+
+test('sharing waits for the latest owner list and recovers after a temporary read failure', async t => {
+  const c = copy.invitations, row = invitation(), pending = Promise.withResolvers();
+  let result = invitationList(), writes = 0;
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => result,
+    createFleetInvitation: async () => { writes++; return createdInvitation(); },
+  } }); t.after(f.close);
+  await f.input(c.email, row.email);
+  result = invitationList([row]); await f.press(c.create);
+  const oldShare = f.props(c.share).onPress;
+  result = pending.promise; await f.press(c.refresh);
+  await act(async () => oldShare());
+  assert.equal(f.shares.length, 0);
+  assert.ok(!f.has(c.share));
+  await act(async () => pending.resolve({ status: 'unavailable' }));
+  await act(async () => oldShare());
+  assert.ok(!f.has(c.share)); assert.equal(f.shares.length, 0);
+  result = invitationList([{ ...row, id: row.id.toUpperCase(), expires_at: '2030-12-08T10:00:00+00:00' }]);
+  await f.press(c.refresh);
+  await f.press(c.share);
+  assert.equal(f.shares.length, 1); assert.equal(writes, 1);
+  assert.ok(f.shares[0].message.includes(createdInvitation().data.url));
+});
+
+test('a missing, changed or closed invitation retires its one-time link', async t => {
+  const c = copy.invitations, row = invitation();
+  let result = invitationList();
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => result,
+    createFleetInvitation: async () => createdInvitation(),
+  } }); t.after(f.close);
+  for (const changes of [null, { email: 'other@example.test' }, { expires_at: '2031-01-01T00:00:00Z' },
+    { revoked_at: row.created_at }, { accepted_at: row.created_at }, { expires_at: '2020-01-01T00:00:00Z' }]) {
+    await f.input(c.email, row.email); result = invitationList([row]); await f.press(c.create);
+    const staleShare = f.props(c.share).onPress;
+    result = invitationList(changes ? [invitation(changes)] : []); await f.press(c.refresh);
+    assert.ok(!f.has(c.share));
+    result = invitationList([row]); await f.press(c.refresh);
+    await act(async () => staleShare());
+    assert.ok(!f.has(c.share)); assert.equal(f.shares.length, 0);
+  }
+});
+
+test('a read for a different fleet clears the link even if the original fleet later returns', async t => {
+  const c = copy.invitations, row = invitation();
+  let result = invitationList();
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => result,
+    createFleetInvitation: async () => createdInvitation(),
+  } }); t.after(f.close);
+  await f.input(c.email, row.email); result = invitationList([row]); await f.press(c.create);
+  assert.ok(f.has(c.share));
+  result = invitationList([row]); result.data.fleet.id = 'fleet-two';
+  await f.press(c.refresh); assert.ok(!f.has(c.share));
+  result = invitationList([row]); await f.press(c.refresh);
+  assert.ok(!f.has(c.share)); assert.equal(f.shares.length, 0);
+});
+
+test('a delayed Share tap cannot select a newer invitation', async t => {
+  const c = copy.invitations, first = invitation(), second = invitation({
+    id: 'af6a4f19-9676-4e2a-8ad7-bf9ceaac5303', email: 'second@example.test' });
+  const rows = [];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => invitationList([...rows]),
+    createFleetInvitation: async email => {
+      const row = email === first.email ? first : second;
+      rows.push(row);
+      return createdInvitation(row);
+    },
+  } }); t.after(f.close);
+  await f.input(c.email, first.email); await f.press(c.create);
+  const oldShare = f.props(c.share).onPress;
+  await f.input(c.email, second.email); await f.press(c.create);
+  await act(async () => oldShare());
+  assert.equal(f.shares.length, 0);
+  await f.press(c.share); assert.equal(f.shares.length, 1);
+});
+
+test('replacing or revoking from an old dialog cannot change a refreshed invitation list', async t => {
+  const c = copy.invitations, row = invitation(), writes = [];
+  let rows = [row];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    getFleetInvitations: async () => invitationList(rows),
+    replaceFleetInvitation: async () => { writes.push('replace'); return createdInvitation(); },
+    revokeFleetInvitation: async () => { writes.push('revoke'); return { status: 'unavailable' }; },
+  } }); t.after(f.close);
+  for (const [label, action] of [[c.replaceLabel, c.replace], [c.revokeLabel, c.revoke]]) {
+    await f.press(formatString(label, { email: row.email }));
+    rows = [invitation({ accepted_at: row.created_at })]; await f.press(c.refresh);
+    await f.confirm(action); assert.deepEqual(writes, []);
+    rows = [row]; await f.press(c.refresh);
+  }
+});
+
+test('expiry removes sharing and pending controls from an idle screen without another read', async t => {
+  const c = copy.invitations, timers = new Map();
+  let now = Date.parse('2026-12-01T10:00:00Z'), reads = 0;
+  const clock = {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout(fn, delay) { const id = Symbol(); timers.set(id, { fn, at: now + delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const advance = ms => act(async () => {
+    now += ms;
+    for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
+  });
+  const row = invitation({ expires_at: new Date(now + 1000).toISOString() });
+  const other = invitation({ id: 'af6a4f19-9676-4e2a-8ad7-bf9ceaac5303', email: 'second@example.test',
+    expires_at: new Date(now + 2000).toISOString() });
+  const f = await mount(async () => owner(), { page: 'invitations', clock, manager: {
+    getFleetInvitations: async () => invitationList(++reads === 1 ? [] : [row, other]),
+    createFleetInvitation: async () => createdInvitation(row),
+  } }); t.after(f.close);
+  await f.input(c.email, row.email); await f.press(c.create);
+  const share = f.props(c.share).onPress;
+  await advance(999); assert.ok(f.has(c.share));
+  await advance(1); assert.ok(!f.has(c.share));
+  assert.ok(!f.has(formatString(c.replaceLabel, { email: row.email })));
+  assert.ok(f.has(formatString(c.revokeLabel, { email: other.email })));
+  await act(async () => share()); assert.equal(f.shares.length, 0);
+  await advance(1000);
+  assert.equal(f.text().filter(line => line === c.expired).length, 2);
+  assert.equal(reads, 2); assert.equal(timers.size, 0);
 });
 
 test('an invitation created for the previous account never becomes shareable after an account switch', async t => {
@@ -316,13 +472,17 @@ test('invitation statuses prioritize acceptance and revocation, and only pending
 
 test('replacement and revocation require confirmation and recheck the account before writing', async t => {
   const c = copy.invitations, row = invitation(), writes = [];
+  const replacement = invitation({ id: '4d13861f-f87c-46df-8765-6e2d4204637b' });
   let rows = [row];
   const f = await mount(async () => owner(), { page: 'invitations', manager: {
     getFleetInvitations: async () => invitationList(rows),
-    replaceFleetInvitation: async (id, account) => { writes.push(['replace', id, account]); return createdInvitation(); },
+    replaceFleetInvitation: async (id, account) => {
+      writes.push(['replace', id, account]); rows = [replacement];
+      return createdInvitation(replacement);
+    },
     revokeFleetInvitation: async (id, account) => {
       writes.push(['revoke', id, account]);
-      const revoked = invitation({ revoked_at: '2026-12-04T10:00:00.000Z' }); rows = [revoked];
+      const revoked = { ...replacement, revoked_at: '2026-12-04T10:00:00.000Z' }; rows = [revoked];
       return { status: 'owner', data: revoked };
     },
   } }); t.after(f.close);
@@ -337,7 +497,7 @@ test('replacement and revocation require confirmation and recheck the account be
   assert.equal(writes.length, 1, 'a confirmation from a previous account is inert');
   assert.ok(!f.has(c.share));
   await f.press(formatString(c.revokeLabel, { email: row.email })); await f.confirm(c.revoke);
-  assert.deepEqual(writes, [['replace', row.id, 0], ['revoke', row.id, 1]]);
+  assert.deepEqual(writes, [['replace', row.id, 0], ['revoke', replacement.id, 1]]);
   assert.ok(f.text().includes(c.revokedNotice)); assert.ok(f.text().includes(c.revoked));
   assert.ok(!f.has(formatString(c.revokeLabel, { email: row.email })));
 });

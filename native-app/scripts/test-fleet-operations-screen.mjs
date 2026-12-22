@@ -718,6 +718,83 @@ test('Activity filters fresh dispatch data without pausing request checks or los
   assert.deepEqual(f.writes, []);
 });
 
+test('empty and inactive fleets never open a trip or fuel form with no choices', async t => {
+  const data = snapshot('driver', { checkins: [shift()], trucks: [] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  for (const empty of [true, false]) {
+    if (!empty) {
+      data.trucks = snapshot().trucks.map(truck => ({ ...truck, active: false }));
+      await f.press(copy.refresh);
+    }
+    assert.equal(f.text().filter(line => line === copy.noTrucks).length, empty ? 1 : 0);
+    if (!empty) assert.equal(f.stat(copy.truckInactive), '2');
+    for (const action of [copy.startTrip, copy.addFuel]) {
+      assert.equal(f.props(action).disabled, true);
+      await f.invoke(f.props(action).onPress);
+      assert.ok(!f.has(copy.save));
+    }
+    assert.equal(f.props(copy.checkOut).disabled, false);
+  }
+  assert.deepEqual(f.writes, []);
+});
+
+test('a truck held for relief stays fuel-eligible while only a free truck can start a trip', async t => {
+  const data = handoffBoard('replacement');
+  data.trucks[1].active = false;
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  assert.equal(f.props(copy.startTrip).disabled, true);
+  assert.equal(f.props(copy.addFuel).disabled, false);
+  assert.equal(f.stat(copy.truckReady), '0');
+  assert.ok(f.has(copy.acceptHandoff));
+  await f.press(copy.addFuel);
+  assert.ok(f.has('Truck 12')); assert.ok(!f.has('Van 3'));
+  await f.press('Truck 12'); await f.press(copy.save);
+  assert.equal(f.writes[0].command.truck_id, TRUCK);
+  assert.equal(f.writes[0].command.trip_id, null);
+
+  data.trucks[1].active = true;
+  await f.press(copy.refresh);
+  assert.equal(f.props(copy.startTrip).disabled, false);
+  assert.ok(!f.text().includes(copy.truckReady));
+  await f.press(copy.startTrip);
+  assert.ok(!f.has('Truck 12')); assert.ok(f.has('Van 3'));
+  await f.press(copy.trucks);
+  await f.press(copy.startTrip);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  assert.ok(!f.has('Truck 12'));
+});
+
+test('an inactive trip truck can still arrive but cannot be submitted as an invisible fuel choice', async t => {
+  const data = snapshot('driver', { checkins: [shift({ availability: 'on_trip' })], active_trips: [trip({ driver_id: DRIVER })] });
+  data.trucks[0].active = false;
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  assert.equal(f.props(copy.endTrip).disabled, false);
+  await f.press(copy.addFuel);
+  assert.ok(!f.has('Truck 12')); assert.ok(f.has('Van 3'));
+  await f.press(copy.save);
+  assert.deepEqual(f.writes, []);
+  await f.press('Van 3'); await f.press(copy.save);
+  assert.equal(f.writes[0].command.truck_id, SECOND_TRUCK);
+  assert.equal(f.writes[0].command.trip_id, null);
+});
+
+test('refresh removes occupied trucks and invalidates prior trip controls without losing the new selection', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  const oldStart = f.props(copy.startTrip).onPress;
+  await f.press(copy.startTrip);
+  const oldSelect = f.props('Truck 12').onPress;
+  data.active_trips = [trip()];
+  await f.press(copy.refresh); await f.press(copy.startTrip);
+  assert.ok(!f.has('Truck 12')); await f.press('Van 3');
+  await f.input(copy.origin, 'West depot'); await f.input(copy.destination, 'South yard');
+  await f.invoke(oldSelect); await f.invoke(oldStart);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  await f.press(copy.save);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].command.truck_id, SECOND_TRUCK);
+});
+
 test('trip cards and the fuel log show only recorded odometer readings, including zero and decimals', async t => {
   const data = snapshot();
   data.active_trips[0].odometer_start = 0;
@@ -1272,6 +1349,45 @@ for (const [button, lowerReading] of [[copy.save, '14999.9'], [copy.requestPicku
     assert.equal(command.notes, 'Keys left at the counter');
     assert.equal(command.needs_pickup, button === copy.requestPickup ? true : undefined);
     assert.ok(!f.text().includes(copy.errors.odometerReversed));
+  });
+}
+
+for (const [open, submit, field, key, maximum] of [
+  [copy.startTrip, copy.save, copy.odometerStart, 'odometer_start', 10_000_000],
+  [copy.endTrip, copy.save, copy.odometerEnd, 'odometer_end', 10_000_000],
+  [copy.endTrip, copy.requestPickup, copy.odometerEnd, 'odometer_end', 10_000_000],
+  [copy.addFuel, copy.save, copy.odometer, 'odometer', 10_000_000],
+  [copy.addFuel, copy.save, copy.quantity, 'quantity', 10_000],
+  [copy.addFuel, copy.save, copy.totalCost, 'total_cost', 100_000],
+]) {
+  test(submit + ' preserves the draft when ' + field + ' exceeds its limit', async t => {
+    const data = snapshot('driver', open === copy.endTrip
+      ? { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] }
+      : { checkins: [shift()] });
+    const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+    await f.press(open);
+    if (open !== copy.endTrip) await f.press('Truck 12');
+    if (open === copy.startTrip) {
+      await f.input(copy.origin, 'North depot');
+      await f.input(copy.destination, 'South branch');
+    }
+    await f.input(copy.notes, 'Keep this note');
+    const tooHigh = String(maximum + 0.01);
+    await f.input(field, tooHigh);
+    await f.press(submit);
+    assert.equal(f.writes.length, 0);
+    assert.equal(f.reads.length, 1);
+    assert.ok(f.text().includes(field + ' ≤ ' + maximum.toLocaleString()));
+    assert.equal(f.props(field).value, tooHigh);
+    assert.equal(f.props(copy.notes).value, 'Keep this note');
+
+    await f.input(field, String(maximum));
+    await f.press(submit);
+    assert.equal(f.writes.length, 1);
+    const { command } = f.writes[0];
+    assert.equal(command[key], maximum);
+    assert.equal(command.notes, 'Keep this note');
+    assert.equal(command.needs_pickup, submit === copy.requestPickup ? true : undefined);
   });
 }
 
