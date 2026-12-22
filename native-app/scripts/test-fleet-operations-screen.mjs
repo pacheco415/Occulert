@@ -1275,6 +1275,45 @@ for (const [button, lowerReading] of [[copy.save, '14999.9'], [copy.requestPicku
   });
 }
 
+for (const [open, submit, field, key, maximum] of [
+  [copy.startTrip, copy.save, copy.odometerStart, 'odometer_start', 10_000_000],
+  [copy.endTrip, copy.save, copy.odometerEnd, 'odometer_end', 10_000_000],
+  [copy.endTrip, copy.requestPickup, copy.odometerEnd, 'odometer_end', 10_000_000],
+  [copy.addFuel, copy.save, copy.odometer, 'odometer', 10_000_000],
+  [copy.addFuel, copy.save, copy.quantity, 'quantity', 10_000],
+  [copy.addFuel, copy.save, copy.totalCost, 'total_cost', 100_000],
+]) {
+  test(submit + ' preserves the draft when ' + field + ' exceeds its limit', async t => {
+    const data = snapshot('driver', open === copy.endTrip
+      ? { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] }
+      : { checkins: [shift()] });
+    const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+    await f.press(open);
+    if (open !== copy.endTrip) await f.press('Truck 12');
+    if (open === copy.startTrip) {
+      await f.input(copy.origin, 'North depot');
+      await f.input(copy.destination, 'South branch');
+    }
+    await f.input(copy.notes, 'Keep this note');
+    const tooHigh = String(maximum + 0.01);
+    await f.input(field, tooHigh);
+    await f.press(submit);
+    assert.equal(f.writes.length, 0);
+    assert.equal(f.reads.length, 1);
+    assert.ok(f.text().includes(field + ' ≤ ' + maximum.toLocaleString()));
+    assert.equal(f.props(field).value, tooHigh);
+    assert.equal(f.props(copy.notes).value, 'Keep this note');
+
+    await f.input(field, String(maximum));
+    await f.press(submit);
+    assert.equal(f.writes.length, 1);
+    const { command } = f.writes[0];
+    assert.equal(command[key], maximum);
+    assert.equal(command.notes, 'Keep this note');
+    assert.equal(command.needs_pickup, submit === copy.requestPickup ? true : undefined);
+  });
+}
+
 test('arrival keeps missing readings optional and accepts a recorded zero', async t => {
   const data = snapshot('driver', { active_trips: [trip({ driver_id: DRIVER })], checkins: [shift({ availability: 'on_trip' })] });
   const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
