@@ -503,10 +503,12 @@ export const preDriveStrings = {
       driverFailedDetail: "The protected driver stream produced no frames. Road monitoring remains disabled. {measurements}"
     },
     title: "Your devices before this drive",
+    showDetails: "Show device details and camera tests",
+    hideDetails: "Hide device details and camera tests",
     detail: "Check while parked. Optional accessories are not required for camera monitoring.",
     checking: "Checking saved settings and connections…",
     empty: "Refresh while parked to check your devices.",
-    snapshotLimit: "Snapshot only; refresh if you change devices or settings.",
+    snapshotLimit: "Snapshot only. Refresh after changes. This does not test Bluetooth audio.",
     refreshBusyAccessibility: "Checking connected devices",
     refreshAccessibility: "Refresh connected device check",
     refreshHint: "Checks saved settings and current optional device connections while parked",

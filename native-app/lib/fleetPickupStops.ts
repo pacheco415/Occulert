@@ -8,8 +8,13 @@ interface PickupStop {
 
 // Match the entire entered name. Preserve numbers, punctuation and accents
 // so different branches and gates don't get grouped by a partial match.
-function stopKey(destination: string): string {
+export function stopKey(destination: string): string {
   return destination.trim().replace(/\s+/gu, ' ').normalize('NFC').toLowerCase();
+}
+
+export function pickupWaitMinutes(asOf: string, requestedAt: string): number | null {
+  const elapsed = Date.parse(asOf) - Date.parse(requestedAt);
+  return elapsed >= 0 ? Math.floor(elapsed / 60_000) : null;
 }
 
 /** Read-only dispatch view derived from one manager snapshot, never from GPS. */
@@ -19,7 +24,6 @@ export function managerPickupStops(data: FleetOperationsSnapshot): PickupStop[] 
   const stops = new Map<string, PickupStop>();
   const waitingDrivers = new Set<string>();
   const deliveredTrips = new Set<string>();
-  const asOf = Date.parse(data.as_of);
   const waiting = data.checkins.filter(row => row.pickup).sort((a, b) =>
     Date.parse(a.pickup!.requested_at) - Date.parse(b.pickup!.requested_at));
   for (const row of waiting) {
@@ -30,9 +34,8 @@ export function managerPickupStops(data: FleetOperationsSnapshot): PickupStop[] 
       stop = { destination: pickup.destination.trim(), requests: [], trips: [] };
       stops.set(key, stop);
     }
-    const elapsed = asOf - Date.parse(pickup.requested_at);
     stop.requests.push({ checkinId: row.id, name: drivers.get(row.driver_id)?.name ?? null,
-      pickup, minutes: elapsed >= 0 ? Math.floor(elapsed / 60_000) : null });
+      pickup, minutes: pickupWaitMinutes(data.as_of, pickup.requested_at) });
     waitingDrivers.add(row.driver_id);
     deliveredTrips.add(pickup.trip_id);
   }

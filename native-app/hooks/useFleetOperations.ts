@@ -101,7 +101,7 @@ export function fleetOperationMessage(result: Exclude<FleetOperationsResult<unkn
 }
 
 /** Work data and unresolved requests stay in foreground, account-scoped memory. Mutations are never retried automatically. */
-export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: string, editing = false) {
+export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: string, editing = false, overview = false) {
   const account = useSyncExternalStore(subscribeFleetAccount, getFleetAccountVersion, getFleetAccountVersion);
   const context = useRef({ account, mode, expectedFleetId, editing });
   context.current = { account, mode, expectedFleetId, editing };
@@ -364,6 +364,37 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   }, [adopt, capture, current, isCurrent, read]);
 
   const result = view && current(view.scope) ? view.result : null;
+  const pickupUpdating = mode === 'driver' && overview && !editing && !blocked && !busy
+    && result?.status === 'ready' && result.data.viewer.role === 'driver'
+    && result.data.checkins.some(row => row.driver_id === result.data.viewer.driver_id && row.pickup);
+  useEffect(() => {
+    if (!pickupUpdating || view?.result.status !== 'ready') return;
+    // An automatic driver read never holds the write lock. Checkout, location
+    // removal, manual refresh and confirmations take priority over a slow read.
+    const { scope, result: { data } } = view;
+    let retired = false;
+    const stillWaiting = () => !retired && viewRef.current === view && current(scope)
+      && !context.current.editing && !request.current && !needsRefresh.current && !uncertain.current.length;
+    const timer = setTimeout(async () => {
+      if (!stillWaiting()) return;
+      const next = await read(scope);
+      if (!stillWaiting()) return;
+      if (next.status === 'ready') {
+        if (next.data.fleet.id !== data.fleet.id || next.data.viewer.role !== 'driver'
+          || next.data.viewer.driver_id !== data.viewer.driver_id) {
+          adopt(scope, { status: 'rejected', reason: 'fleet_changed' });
+          return;
+        }
+        if (Date.parse(next.data.as_of) < Date.parse(data.as_of)) {
+          adopt(scope, { status: 'unavailable' });
+          return;
+        }
+      }
+      // Only a newly adopted waiting board schedules another check.
+      adopt(scope, next);
+    }, 30_000);
+    return () => { retired = true; clearTimeout(timer); };
+  }, [adopt, current, pickupUpdating, read, view]);
   const pendingRetries = !needsRefresh.current && result?.status === 'ready' ? uncertain.current.map(pending => ({
     requestId: pending.command.request_id, label: copy.retrySame + ' · ' + actionLabel(pending.command),
     action: pending.command.action,
@@ -371,5 +402,5 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
   })) : [];
   return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,
     pendingRetries, privacyExitBlocked: needsRefresh.current, busy: busy || checking, blocked, message,
-    dispatchOn, checking, dispatchInterrupted, startDispatch, stopDispatch };
+    dispatchOn, checking, dispatchInterrupted, startDispatch, stopDispatch, pickupUpdating };
 }

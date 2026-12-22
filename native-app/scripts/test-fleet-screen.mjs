@@ -615,3 +615,74 @@ test('AI explains pending, plan, sign-in and recovery states without polling or 
   assert.ok(f.text().includes(formatString(ai.retryAt, { time: new Date(report.generated).toLocaleString() })));
   assert.equal(calls, 5);
 });
+
+test('Settings keeps the sign-in draft across a temporary inactive state but clears the password in background', async t => {
+  const f = await mount(async () => ({ status: 'signed_out' }), { page: 'settings', signedIn: false });
+  t.after(f.close);
+  const { emailAccessibility: email, passwordAccessibility: password } = strings.settings.cloud.signIn;
+  assert.equal(f.props(email).keyboardType, 'email-address');
+  assert.equal(f.props(email).autoComplete, 'username');
+  assert.equal(f.props(password).autoComplete, 'current-password');
+  assert.equal(f.props(password).secureTextEntry, true);
+  for (const field of [email, password]) assert.equal(f.props(field).autoCorrect, false);
+  await f.input(email, 'driver@example.test');
+  await f.input(password, 'fixture-only');
+  await f.state('inactive');
+  await f.state('active');
+  assert.equal(f.props(password).value, 'fixture-only');
+  const lateEdit = f.props(password).onChangeText;
+  await f.state('inactive');
+  await f.state('background');
+  await act(async () => lateEdit('delayed input'));
+  await f.state('active');
+  await act(async () => lateEdit('stale field after resume'));
+  assert.equal(f.props(password).value, '');
+  assert.equal(f.props(email).value, 'driver@example.test');
+});
+
+for (const outcome of ['success', 'denied', 'throws', 'deferred']) {
+  test('Settings clears submitted passwords without changing sharing consent on sign-in ' + outcome, async t => {
+    let signedIn = false;
+    const calls = [], pending = Promise.withResolvers();
+    const f = await mount(async () => ({ status: 'signed_out' }), { page: 'settings', manager: {
+      getCloudState: async () => ({ readStatus: 'confirmed', signedIn, available: true, syncEnabled: false }),
+      signInToCloud(email, password) {
+        calls.push([email, password]);
+        if (outcome === 'throws') throw new Error('fixture failure');
+        if (outcome === 'deferred') return pending.promise;
+        signedIn = outcome === 'success';
+        return Promise.resolve({ ok: signedIn, message: 'fixture response' });
+      },
+      setCloudSyncEnabled() { assert.fail('signing in must not change sharing'); },
+    } });
+    t.after(f.close);
+    const { signIn, sharing, unavailableTitle } = strings.settings.cloud;
+    await f.input(signIn.emailAccessibility, 'driver@example.test');
+    await f.input(signIn.passwordAccessibility, 'fixture-only');
+    const field = () => f.props(signIn.passwordAccessibility);
+    const initial = field();
+    if (outcome === 'success') await act(async () => initial.onSubmitEditing());
+    else await f.press(signIn.accessibility);
+    assert.deepEqual(calls, [['driver@example.test', 'fixture-only']]);
+    if (outcome === 'deferred') {
+      assert.equal(field().value, '');
+      assert.equal(field().editable, false);
+      await act(async () => field().onChangeText('late input'));
+      await act(async () => pending.reject(new Error('fixture timeout')));
+    }
+    if (outcome === 'success') {
+      assert.equal(f.has(signIn.passwordAccessibility), false);
+      assert.equal(f.props(sharing.title).value, false);
+    } else {
+      if (outcome !== 'denied') assert.equal(f.alerts.at(-1)?.[0], unavailableTitle);
+      assert.equal(field().value, '');
+      assert.equal(field().editable, true);
+      await act(async () => {
+        initial.onChangeText('late input after failure');
+        initial.onSubmitEditing();
+      });
+      assert.equal(field().value, '');
+      assert.equal(calls.length, 1);
+    }
+  });
+}

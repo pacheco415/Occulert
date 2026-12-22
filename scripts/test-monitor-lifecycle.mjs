@@ -129,19 +129,20 @@ test('the monitor wires app-state and Settings navigation through the lifecycle 
   assert.match(owners.camera, /handleStopRef\.current\(\)/);
   assert.match(monitor, /isRunningRef\.current = true;\s*setIsRunning\(true\)/);
   assert.match(monitor, /isRunningRef\.current = false;\s*setIsRunning\(false\)/);
-  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Face monitoring paused. Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
+  assert.match(monitor, /foregroundEnded,[\s\S]*?handleStopRef\.current\(\{ deferCloudFinalization: true, endedWhenInactive: true \}\)/);
+  assert.match(monitor, /if \(options\.endedWhenInactive\) monitorPerformance\.endedWhenInactive = true;/);
   assert.match(monitor, /MONITORING_PAUSED_SOUND/);
   assert.match(monitor, /deliverMonitoringPausedCue\(\)/);
-  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Face monitoring paused. Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
+  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
   assert.match(monitor, /currentAlertPreferences\(\)/);
   assert.match(monitor, /stopBeforeNavigation/);
   assert.equal(
     [...monitor.slice(monitor.indexOf('  const leaveMonitor'), monitor.indexOf('  const analysis = useMonitorAnalysis'))
-      .matchAll(/handleStopRef\.current\(\{ deferCloudFinalization: true \}\)/g)].length,
+      .matchAll(/handleStopRef\.current\(\{ deferCloudFinalization: true(?:, endedWhenInactive: true)? \}\)/g)].length,
     2,
     'navigation and AppState shutdown must not wait for optional cloud finalization',
   );
-  assertCatalogCopy(monitor, "monitor.faults.foregroundSaveFailed", "Face monitoring paused. Monitoring stopped when Occulert left the foreground, but this drive could not be saved.");
+  assertCatalogCopy(monitor, "monitor.faults.foregroundSaveFailed", "Monitoring stopped when Occulert left the foreground. This drive could not be saved. Restart only after you are safely parked.");
   assert.match(monitor, /leaveMonitor\(\(\) => router\.push\('\/settings'\)\)/);
   assert.match(monitor, /BackHandler\.addEventListener\('hardwareBackPress'/);
   assert.match(monitor, /if \(stoppingRef\.current\) return Promise\.resolve\(\)/);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as activity from '../lib/fleetActivity.ts';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -8,7 +9,7 @@ import { createRoot } from 'test-renderer';
 import { byProps, withProps } from './lib/render-queries.mjs';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
-import { managerPickupStops } from '../lib/fleetPickupStops.ts';
+import { managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const copy = strings.operations;
@@ -312,12 +313,13 @@ async function mount({ mode = 'manager', expectedFleetId, mock, read = async m =
     ...location,
   };
   const deps = {
+    '../lib/fleetActivity': activity,
     react: React, 'react-native': rn,
     'expo-router': { useRouter: () => ({ push: path => routes.push(path) }),
       useFocusEffect: fn => React.useEffect(fn, [fn]) },
     'expo-location': gps,
     '../constants/theme': { colors: {} },
-    '../lib/fleetPickupStops': { managerPickupStops },
+    '../lib/fleetPickupStops': { managerPickupStops, pickupWaitMinutes },
     '../lib/cloudSync': cloud, '../lib/strings': { strings, formatString },
     './simulatorTrace': { SIMULATOR_TRACE: false },
   };
@@ -413,8 +415,16 @@ test('dispatch notices count unacknowledged requests across tabs and opening the
   assert.ok(!f.text().includes(pickups) && f.text().includes(relief));
   parked.relief.acknowledged_at = stamp(0);
   await f.advance(30000);
-  assert.ok(!f.text().includes(copy.dispatchTitle) && !f.has(copy.reviewDispatch));
+  assert.ok(!f.text().includes(copy.dispatchTitle) && f.has(copy.reviewDispatch));
   assert.equal(f.stat(copy.waitingPickup), '1', 'an acknowledged rider is still waiting');
+  const waiting = formatString(copy.dispatchWaiting, { count: 1 });
+  await f.press(copy.activity);
+  assert.ok(f.text().includes(waiting) && !f.text().includes(pickups));
+  await f.press(copy.reviewDispatch);
+  assert.ok(f.text().includes(copy.pickupNoMatch));
+  data.checkins[0] = shift({ availability: 'break' });
+  await f.advance(30000);
+  assert.ok(!f.text().includes(waiting) && !f.has(copy.reviewDispatch));
   assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
 });
 
@@ -659,6 +669,99 @@ test('Activity searches the displayed truck number across movements, fuel and co
   assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
 });
 
+test('Activity filters by board time and truck, counting only confirmed arrivals and recorded fuel', async t => {
+  const data = handoffBoard('manager');
+  const day = 1440;
+  const base = data.fuel_entries[0];
+  Object.assign(data.handoffs[0], { assigned_at: stamp(3 * day), accepted_at: stamp(2 * day), completed_at: stamp(day + 1) });
+  Object.assign(data.active_trips[0], { started_at: stamp(4 * day) });
+  data.recent_trips.push(trip({ id: randomUUID(), status: 'completed', started_at: stamp(2 * day),
+    ended_at: stamp(day), destination: 'Overnight delivery' }));
+  data.fuel_entries.push(
+    { ...base, id: randomUUID(), recorded_at: stamp(day), quantity: 0.1, total_cost: 10.50 },
+    { ...base, id: randomUUID(), quantity: 0.2, total_cost: null },
+    { ...base, id: randomUUID(), unit: 'liters', quantity: 4.75, total_cost: 1.35 },
+    { ...base, id: randomUUID(), recorded_at: stamp(day + 1), quantity: 10, total_cost: 76, notes: 'Older fuel' },
+    { ...base, id: randomUUID(), recorded_at: stamp(7 * day + 1), quantity: 15, notes: 'Last month' },
+    { ...base, id: randomUUID(), recorded_at: stamp(31 * day), quantity: 7, notes: 'Outside month' },
+    { ...base, id: randomUUID(), truck_id: SECOND_TRUCK, trip_id: null, quantity: 20, notes: 'Van only' },
+  );
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  await f.press(copy.rangeDay);
+  assert.ok(f.text().includes(copy.checkedOutTrip));
+  assert.ok(f.text().includes('North depot → Overnight delivery'));
+  assert.ok(f.text().includes('North depot → South branch'), 'open trip started earlier');
+  assert.ok(!f.text().includes(copy.handoffHistory));
+  assert.ok(f.text().includes(formatString(copy.activityTotals, { arrivals: 1, stops: 5 })));
+  await f.input(copy.searchUnit, '12');
+  const rows = f.text();
+  for (const label of ['0.3 Gallons', '4.75 Liters', '$11.85 USD',
+    formatString(copy.activityTotals, { arrivals: 1, stops: 4 }),
+    formatString(copy.amountCoverage, { count: 3, total: 4 }),
+    formatString(copy.costCoverage, { count: 3, total: 4 })]) assert.ok(rows.includes(label), label);
+  for (const label of ['Van only', 'Older fuel', 'Last month', 'Outside month']) assert.ok(!rows.includes(label), label);
+  await f.press(copy.rangeWeek);
+  assert.ok(f.text().includes(copy.handoffHistory));
+  assert.ok(f.text().includes('Older fuel'));
+  assert.ok(!f.text().includes('Last month'));
+  await f.press(copy.rangeMonth);
+  assert.ok(f.text().includes('Last month'));
+  assert.ok(!f.text().includes('Outside month'));
+  await f.press(copy.rangeAll);
+  assert.ok(f.text().includes('Outside month'));
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+});
+
+test('Activity never substitutes zero for missing amounts or costs and resets the range on account change', async t => {
+  const data = snapshot('manager', { active_trips: [], recent_trips: [] });
+  Object.assign(data.fuel_entries[0], { recorded_at: stamp(1500), total_cost: null });
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.activity);
+  assert.ok(f.text().includes(formatString(copy.amountCoverage, { count: 0, total: 1 })));
+  assert.ok(f.text().includes(formatString(copy.costCoverage, { count: 0, total: 1 })));
+  assert.ok(!f.text().some(line => /0 (Gallons|Liters)|\$0.00 USD/.test(line)));
+  await f.press(copy.rangeDay);
+  assert.ok(f.text().includes(copy.noPeriodActivity));
+  assert.ok(!f.text().includes(copy.noFuel));
+  await f.changeAccount();
+  assert.equal(f.props(copy.rangeAll).accessibilityState.selected, true);
+  assert.ok(f.text().includes('Company fuel card'));
+});
+
+test('parked trip form reuses distinct recent stops, keeps fields editable and never auto-submits', async t => {
+  const data = snapshot('driver', { checkins: [shift()], recent_trips: [
+    trip({ status: 'completed', ended_at: stamp(1), origin: 'North 1', destination: 'South branch' }),
+    trip({ id: randomUUID(), status: 'completed', ended_at: stamp(2), origin: ' SOUTH   branch ', destination: 'North 2' }),
+    trip({ id: randomUUID(), status: 'checked_out', ended_at: stamp(3), destination: 'Unconfirmed' }),
+  ] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.startTrip); await f.press('Truck 12');
+  const choose = (field, stop) => formatString(copy.useStop, { field, stop });
+  await f.press(copy.recentOrigins);
+  assert.ok(f.has(choose(copy.origin, 'North 1')));
+  assert.ok(f.has(choose(copy.origin, 'North 2')));
+  assert.ok(!f.has(choose(copy.origin, 'SOUTH   branch')));
+  assert.ok(!f.has(choose(copy.origin, 'Unconfirmed')));
+  const oldButton = f.props(choose(copy.origin, 'North 1')).onPress;
+  await f.press(choose(copy.origin, 'South branch'));
+  assert.equal(f.props(copy.origin).value, 'South branch');
+  assert.equal(f.props(copy.destination).value, '');
+  await f.press(copy.recentDestinations);
+  await f.press(choose(copy.destination, 'North 1'));
+  const type = f.props(copy.destination).onChangeText;
+  await f.invoke(() => { type('North 1 · gate'); type('North 1 · gate 2'); });
+  await f.invoke(oldButton);
+  assert.equal(f.props(copy.origin).value, 'South branch');
+  assert.equal(f.props(copy.destination).value, 'North 1 · gate 2');
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+  await f.press(copy.save);
+  assert.equal(f.writes[0].command.origin, 'South branch');
+  assert.equal(f.writes[0].command.destination, 'North 1 · gate 2');
+});
+
 test('fuel uses its own recorder and the exact trip on that truck, even after a driver change', async t => {
   const data = snapshot();
   data.fuel_entries[0].driver_id = DRIVER;
@@ -691,6 +794,7 @@ test('a driver can find a fuel-only unit without disclosing another driver or ke
   await f.input(copy.searchUnit, '12');
   assert.ok(f.text().includes('Company fuel card'));
   assert.ok(!f.text().includes(copy.noUnitActivity));
+  assert.ok(!f.text().includes(formatString(copy.activityTotals, { arrivals: 0, stops: 1 })));
   assert.ok(!f.text().some(line => line.includes('Example')));
   await f.press(copy.trucks);
   await f.press(copy.activity);
@@ -709,11 +813,16 @@ test('Activity filters fresh dispatch data without pausing request checks or los
   await f.press(copy.startDispatch);
   await f.press(copy.activity);
   await f.input(copy.searchUnit, '12');
+  await f.press(copy.rangeDay);
+  assert.ok(f.text().includes(formatString(copy.activityTotals, { arrivals: 0, stops: 1 })));
+  data.as_of = stamp(-1440);
   data.active_trips[0].destination = 'Revised stop';
   await f.advance(30000);
   assert.equal(f.reads.length, 3);
   assert.equal(f.props(copy.searchUnit).value, '12');
   assert.ok(f.text().includes('North depot → Revised stop'));
+  assert.equal(f.props(copy.rangeDay).accessibilityState.selected, true);
+  assert.ok(f.text().includes(formatString(copy.activityTotals, { arrivals: 0, stops: 0 })));
   assert.ok(!f.text().includes('Van 3'));
   assert.deepEqual(f.writes, []);
 });
@@ -1560,6 +1669,7 @@ test('pickup cancellation targets the displayed request, guards stale prompts an
   const data = snapshot('driver', { checkins: [waitingShift()] });
   const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
   await f.press(copy.checkOut); assert.equal(f.alerts.at(-1)[1], copy.checkoutPickup);
+  await f.confirm(copy.cancel);
   await f.press(copy.cancelPickup); assert.equal(f.writes.length, 0);
   await f.press(copy.refresh); await f.confirm(copy.cancelPickup);
   assert.equal(f.writes.length, 0, 'stale dialog cannot close a newer request');
@@ -1674,4 +1784,97 @@ test('a lost relief response needs a fresh read and parked reconfirmation before
   await f.press(copy.refresh); await f.confirm(copy.parkedRelief); assert.equal(f.writes.length, 1);
   await f.press(retry); await f.confirm(copy.parkedRelief);
   assert.equal(f.writes.length, 2); assert.deepEqual(f.writes[1], f.writes[0]);
+});
+
+test('a waiting driver sees server wait time and acknowledgment, then polling ends when pickup closes', async t => {
+  const data = snapshot('driver', { checkins: [waitingShift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) });
+  t.after(f.close);
+  assert.ok(f.text().includes(copy.pickupUpdating));
+  assert.ok(f.text().includes(formatString(copy.pickupWait, { minutes: 5 })));
+  await f.advance(29999); assert.equal(f.reads.length, 1);
+  data.checkins[0].pickup.acknowledged_at = stamp(0);
+  data.as_of = stamp(-2);
+  await f.advance(1);
+  assert.equal(f.reads.length, 2);
+  assert.ok(!f.text().includes(copy.pickupUnseen));
+  assert.ok(f.text().includes(copy.pickupHint));
+  assert.ok(f.text().includes(formatString(copy.pickupWait, { minutes: 7 })));
+  assert.ok(f.has(copy.confirmPickup), 'acknowledgment does not confirm boarding');
+  data.checkins = [shift({ availability: 'break' })];
+  await f.advance(30000); await f.advance(60000);
+  assert.equal(f.reads.length, 3);
+  assert.ok(!f.has(copy.confirmPickup) && !f.text().includes(copy.pickupUpdating));
+  assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+});
+
+test('pickup checks pause on other tabs, fuel entry, confirmation and unresolved writes', async t => {
+  const data = snapshot('driver', { checkins: [waitingShift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.trucks); await f.advance(60000);
+  await f.press(copy.overview); await f.press(copy.addFuel); await f.advance(60000);
+  await f.press(copy.cancel);
+  for (const action of [copy.confirmPickup, copy.checkOut, copy.allowLocation, copy.cancelPickup]) {
+    await f.press(action); await f.advance(60000);
+    await f.confirm(copy.cancel);
+  }
+  assert.equal(f.reads.length, 1);
+  await f.advance(30000); assert.equal(f.reads.length, 2);
+  await f.press(copy.cancelPickup); await f.confirm(copy.cancelPickup);
+  await f.advance(60000); assert.equal(f.reads.length, 2);
+  await f.press(copy.refresh); await f.advance(60000); assert.equal(f.reads.length, 3);
+  assert.ok(f.has(retryLabel(copy.cancelPickup)));
+  assert.equal(f.writes.length, 1);
+});
+
+test('a slow pickup read never blocks checkout, overlaps the next check or replaces newer controls', async () => {
+  for (const exit of ['checkout', 'refresh', 'background', 'account', 'mode', 'unmount']) {
+    const pending = Promise.withResolvers();
+    let calls = 0;
+    const data = snapshot('driver', { checkins: [waitingShift()] });
+    const f = await mount({ mode: 'driver', read: async mode => ++calls === 2 ? pending.promise
+      : ready(mode === 'driver' ? data : snapshot()), write: async command => {
+        data.checkins = [];
+        return receipt(command);
+      } });
+    try {
+      await f.advance(30000); await f.advance(60000);
+      assert.equal(f.reads.length, 2);
+      assert.equal(f.props(copy.checkOut).disabled, false);
+      if (exit === 'checkout') { await f.press(copy.checkOut); await f.confirm(copy.checkOut); }
+      else if (exit === 'refresh') await f.press(copy.refresh);
+      else if (exit === 'account') await f.changeAccount();
+      else if (exit === 'mode') await f.changeMode('manager');
+      else if (exit === 'unmount') await f.close();
+      else { await f.state('background'); await f.advance(60000); assert.equal(f.reads.length, 2); }
+      await act(async () => { pending.resolve(ready(snapshot('driver', {
+        fleet: { id: FLEET, company_name: 'Stale read' }, checkins: [waitingShift(stamp(0))],
+      }))); });
+      assert.equal(f.writes.length, exit === 'checkout' ? 1 : 0);
+      if (exit === 'unmount') { await f.advance(60000); assert.equal(f.reads.length, 2); continue; }
+      assert.ok(!f.text().includes('Stale read'), exit);
+      if (exit === 'checkout') assert.ok(f.has(copy.checkIn));
+      else if (exit === 'refresh' || exit === 'account') assert.ok(f.text().includes(copy.pickupUnseen));
+      else if (exit === 'mode') assert.ok(f.has(copy.startDispatch));
+      else assert.ok(!f.text().includes('Fixture Fleet'));
+    } finally { if (exit !== 'unmount') await f.close(); }
+  }
+});
+
+test('failed, older and wrong-scope pickup reads retire the board until a manual refresh', async () => {
+  const board = snapshot('driver', { checkins: [waitingShift()] });
+  for (const result of [{ status: 'unavailable' }, { status: 'expired' }, ready({ ...board, as_of: stamp(1) }),
+    ready({ ...board, fleet: { id: OTHER_FLEET, company_name: 'Other fleet' } }),
+    ready({ ...board, viewer: { role: 'driver', driver_id: PEER } })]) {
+    let response = ready(board);
+    const f = await mount({ mode: 'driver', read: async () => response });
+    try {
+      response = result; await f.advance(30000); await f.advance(60000);
+      assert.equal(f.reads.length, 2);
+      assert.ok(!f.has(copy.confirmPickup) && !f.has(copy.trucks) && !f.text().includes('Other fleet'));
+      response = ready(board); await f.press(copy.refresh);
+      assert.ok(f.has(copy.confirmPickup)); assert.equal(f.writes.length, 0);
+    } finally { await f.close(); }
+  }
 });
