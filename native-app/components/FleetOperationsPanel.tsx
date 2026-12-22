@@ -137,11 +137,14 @@ function TruckActivity({ data, renderTrip }: {
   </>;
 }
 
-function optionalNumber(value = ''): number | null {
-  if (!value.trim()) return null;
+class FieldLimitError extends Error {}
+
+function optionalNumber(value: string | undefined, label: string, maximum: number): number | null {
+  if (!value?.trim()) return null;
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) throw Error('invalid_number');
   const result = Number(value);
   if (!Number.isFinite(result) || result < 0) throw Error('invalid_number');
+  if (result > maximum) throw new FieldLimitError(label + ' ≤ ' + maximum.toLocaleString());
   return result;
 }
 
@@ -218,6 +221,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
   };
   const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
+  const odometerLabel = form?.kind === 'trip' ? copy.odometerStart : form?.kind === 'arrival' ? copy.odometerEnd : copy.odometer;
   const saveForm = (needsPickup = false) => {
     if (!form || form.proof !== data || disabled) return;
     const fields = form.fields, checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
@@ -229,30 +233,31 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       } else {
         if (!checkin) throw Error('checkin_required');
         const base = { mode: 'driver' as const, checkin_id: checkin.id };
+        // Match the command limits before a rejected write can refresh the board and clear the draft.
+        const odometer = optionalNumber(fields.odometer, odometerLabel, 10_000_000);
         if (form.kind === 'trip') {
           if (!form.truckId || !fields.origin?.trim() || !fields.destination?.trim()) throw Error('required');
           command = { ...base, action: 'start_trip', truck_id: form.truckId, origin: fields.origin.trim(), destination: fields.destination.trim(),
-            odometer_start: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+            odometer_start: odometer, notes: fields.notes?.trim() || '' };
         } else if (form.kind === 'arrival') {
-          const ending = optionalNumber(fields.odometer);
-          if (arrival && arrival.odometer_start !== null && ending !== null && ending < arrival.odometer_start) {
+          if (arrival && arrival.odometer_start !== null && odometer !== null && odometer < arrival.odometer_start) {
             setFormError(copy.errors.odometerReversed);
             return;
           }
-          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: ending,
+          command = { ...base, action: 'end_trip', trip_id: form.tripId, odometer_end: odometer,
             ...(data.handoffs && checkin.relief_revision !== undefined ? { relief_revision: checkin.relief_revision } : {}),
             notes: fields.notes?.trim() || '', ...(needsPickup ? { needs_pickup: true } : {}) };
         } else {
           if (!form.truckId) throw Error('required');
-          const quantity = optionalNumber(fields.quantity);
+          const quantity = optionalNumber(fields.quantity, copy.quantity, 10_000);
           if (quantity !== null && quantity <= 0) throw Error('quantity');
           const activeTrip = data.active_trips.find(row => row.driver_id === data.viewer.driver_id && row.truck_id === form.truckId);
           command = { ...base, action: 'add_fuel', truck_id: form.truckId, trip_id: activeTrip?.id ?? null,
-            quantity, unit: form.unit, total_cost: optionalNumber(fields.cost), odometer: optionalNumber(fields.odometer), notes: fields.notes?.trim() || '' };
+            quantity, unit: form.unit, total_cost: optionalNumber(fields.cost, copy.totalCost, 100_000), odometer, notes: fields.notes?.trim() || '' };
         }
       }
       setFormError(null); void work.perform(form.proof, () => ({ command }));
-    } catch { setFormError(copy.validation); }
+    } catch (error) { setFormError(error instanceof FieldLimitError ? error.message : copy.validation); }
   };
 
   const arrival = data && form?.kind === 'arrival' && form.proof === data
@@ -604,7 +609,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
               disabled={disabled} onPress={() => setForm(previous => previous ? { ...previous, unit } : null)} />)}</View>
             <Field label={copy.totalCost} value={form.fields.cost || ''} onChange={value => updateField('cost', value)} numeric disabled={disabled} />
           </>}
-          <Field label={form.kind === 'trip' ? copy.odometerStart : form.kind === 'arrival' ? copy.odometerEnd : copy.odometer}
+          <Field label={odometerLabel}
             value={form.fields.odometer || ''} onChange={value => updateField('odometer', value)} numeric disabled={disabled} />
           <Field label={copy.notes} value={form.fields.notes || ''} onChange={value => updateField('notes', value)} multiline maxLength={500} disabled={disabled} />
         </>}
