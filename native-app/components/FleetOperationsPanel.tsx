@@ -213,8 +213,16 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       { text: label, onPress: () => finish(true) },
     ], { onDismiss: () => finish(false) });
   };
+  const myCheckin = data?.checkins.find(row => row.driver_id === data.viewer.driver_id);
+  // Fuel can be recorded for any active unit. A trip on hold still occupies its truck.
+  const fuelTrucks = data && myCheckin ? data.trucks.filter(truck => truck.active) : [];
+  const tripsByTruck = new Map(data?.active_trips.map(trip => [trip.truck_id, trip] as const));
+  const tripTrucks = fuelTrucks.filter(truck => !tripsByTruck.has(truck.id));
+  const canStartTrip = myCheckin?.availability === 'available' && tripTrucks.length > 0;
   const beginForm = (kind: Form['kind'], truckId = '', tripId = '') => {
-    if (!data || disabled) return;
+    if (!data || disabled || !work.isCurrent(data)) return;
+    if (kind === 'trip' && !canStartTrip) return;
+    if (kind === 'fuel' && !fuelTrucks.length) return;
     setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
   };
   const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
@@ -413,9 +421,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     {!!trip.end_notes && <><Text style={styles.label}>{copy.endNotes}</Text><Text style={styles.detail}>{trip.end_notes}</Text></>}
   </View>;
   const truckCard = (truck: FleetOperationsTruck) => {
-    const trip = data?.active_trips.find(row => row.truck_id === truck.id);
+    const trip = tripsByTruck.get(truck.id);
     const previous = data?.recent_trips.find(row => row.truck_id === truck.id);
-    const myCheckin = data?.checkins.find(row => row.driver_id === data.viewer.driver_id);
     return <View key={truck.id} style={styles.card}>
       <View style={styles.row}><Text style={styles.cardTitle}>{truck.unit_number}</Text>
         <Badge label={!truck.active ? copy.truckInactive : trip ? copy.truckInUse : copy.truckReady} highlighted={!!trip} /></View>
@@ -426,7 +433,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         <Text style={styles.detail}>{formatString(copy.tripRoute, { origin: previous.origin, destination: previous.destination })}</Text>
         {previous.ended_at && <Text style={styles.small}>{time(previous.ended_at)}</Text>}
       </>}
-      {mode === 'driver' && truck.active && !trip && <Button label={copy.startTrip} disabled={disabled || myCheckin?.availability !== 'available'}
+      {mode === 'driver' && truck.active && !trip && <Button label={copy.startTrip} disabled={disabled || !canStartTrip}
         onPress={() => beginForm('trip', truck.id)} />}
     </View>;
   };
@@ -517,8 +524,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         {data.active_trips.map(tripCard)}
       </>}
       {tab === 'overview' && mode === 'driver' && (() => {
-        const checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
+        const checkin = myCheckin;
         const trip = data.active_trips.find(row => row.driver_id === data.viewer.driver_id);
+        const fuelTruck = trip && fuelTrucks.find(truck => truck.id === trip.truck_id);
         return <>
           <View style={styles.shiftCard}><Badge label={shiftStatus(checkin)} highlighted={!!checkin} />
             <Text style={styles.small}>{copy.statusNote}</Text>
@@ -537,9 +545,13 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
               {driverPickupCard(checkin)}
               <View style={styles.actions}>
                 {trip ? <Button label={copy.endTrip} primary disabled={disabled || !!checkin.relief} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
-                  : <Button label={copy.startTrip} primary disabled={disabled || checkin.availability !== 'available'} onPress={() => beginForm('trip')} />}
-                <Button label={copy.addFuel} disabled={disabled} onPress={() => beginForm('fuel', trip?.truck_id)} />
+                  : <Button label={copy.startTrip} primary disabled={disabled || !canStartTrip} onPress={() => beginForm('trip')} />}
+                <Button label={copy.addFuel} disabled={disabled || !fuelTrucks.length} onPress={() => beginForm('fuel', fuelTruck?.id)} />
               </View>
+              {!data.trucks.length ? <Text style={styles.detail}>{copy.noTrucks}</Text>
+                : !fuelTrucks.length ? <View style={styles.stats}><Stat label={copy.truckInactive} value={data.trucks.length} /></View>
+                : checkin.availability === 'available' && !tripTrucks.length &&
+                  <View style={styles.stats}><Stat label={copy.truckReady} value={0} /></View>}
               {sharedLocation(checkin)}
               <Text style={styles.small}>{copy.locationIntro}</Text>
               {!checkin.location_sharing ? <Button label={copy.allowLocation} disabled={disabled} onPress={() => Alert.alert(copy.locationConsentTitle, copy.locationConsentDetail,
@@ -590,9 +602,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         </> : <>
           {form.kind !== 'arrival' && <>
             <Text style={styles.label}>{copy.selectTruck}</Text>
-            <View style={styles.actions}>{data.trucks.filter(row => row.active && (form.kind === 'fuel' || !data.active_trips.some(trip => trip.truck_id === row.id))).map(truck =>
+            <View style={styles.actions}>{(form.kind === 'fuel' ? fuelTrucks : tripTrucks).map(truck =>
               <Button key={truck.id} label={truck.unit_number} selected={form.truckId === truck.id} disabled={disabled}
-                onPress={() => setForm(previous => previous ? { ...previous, truckId: truck.id } : null)} />)}</View>
+                onPress={() => setForm(previous => previous === form ? { ...previous, truckId: truck.id } : previous)} />)}</View>
           </>}
           {form.kind === 'trip' && <>
             <Field label={copy.origin} value={form.fields.origin || ''} onChange={value => updateField('origin', value)} disabled={disabled} />

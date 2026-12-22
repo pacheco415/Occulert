@@ -71,8 +71,12 @@ connectivity, switching accounts, and stopping during an outstanding check.
 ### Trip and record semantics
 
 A driver must be checked in and available before starting a truck trip. The
-database permits only one active trip per driver and per truck. Another
-driver's occupied truck is unavailable. The trip records from/to text,
+database permits only one active trip per driver and per truck. **Start truck
+trip** requires a free, active truck. A truck waiting for a relief driver
+stays occupied. Fuel entry remains available for any active truck, including
+one on a trip. Refresh the board after a truck becomes available.
+
+The trip records from/to text,
 server-timed departure, optional starting odometer and departure notes. The
 driver's display name is captured at departure. A later profile rename or
 move to another fleet cannot rewrite that historical name or expose the new
@@ -387,6 +391,7 @@ unverified until exercised on that binary.
 | Shared pickup stop | Request two pickups with the same destination and start a third driver's trip to that stop. Verify a single match on the manager board, two independent acknowledgments and no match on the driver screen. Ending that trip removes the match on refresh. |
 | Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |
 | Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
+| Truck choices | With no active units, verify trip start and fuel entry are disabled. With all active units occupied, verify fuel entry remains available. Free one truck and refresh. Only that truck should be selectable for a new trip. |
 | Departure and arrival | Both roles see from/to, unit, driver and notes. Arrival records an end; check-out without arrival remains unconfirmed. |
 | Search by truck | Search a partial unit number in Activity. Check trips, handoffs and fuel for that unit. Clear the filter. After a handoff, confirm the fuel record still credits the driver who entered it. |
 | Fuel and missing values | Record amount/cost/odometer/notes; verify manager visibility, driver self-scope and absence of peer fuel. Omitted values stay missing. |
