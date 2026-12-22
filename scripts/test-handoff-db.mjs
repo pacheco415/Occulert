@@ -301,12 +301,12 @@ test('a truck returning to the original shift requires a fresh arrival, includin
   assert.deepEqual(await run(from, 'end_trip', legacy, saved.request_id), { ...saved, replayed: true });
 });
 
-test('the same driver can finish the returned trip from a new check-in on an older client', async t => {
-  const { from, to, run, read, open, assign, trip_id } = await fixture(t);
+test('a legacy arrival requires a new check-in strictly after the prior handoff receipt', async t => {
+  const { db, from, to, run, read, open, assign, trip_id } = await fixture(t);
   await open();
   const first = await assign();
   await run(to, 'accept_handoff', first.accept);
-  await run(from, 'complete_handoff', first.complete);
+  const receipt = await run(from, 'complete_handoff', first.complete);
   await run(from, 'check_out', { checkin_id: from.checkin_id });
   const { entity_id: checkin_id } = await run(from, 'check_in', { location_sharing: false });
   const returning = { ...from, checkin_id };
@@ -315,6 +315,21 @@ test('the same driver can finish the returned trip from a new check-in on an old
   await run(returning, 'accept_handoff', second.accept);
   await run(to, 'complete_handoff', second.complete);
   await assert.rejects(run(from, 'end_trip', { trip_id, checkin_id: from.checkin_id }), /checkin_changed/);
+
+  // PGlite can put the handoff, checkout and next check-in in the same
+  // millisecond. Exercise both sides of the receipt guard without sleeping.
+  const placeReceipt = async gapMs => {
+    const result = await db.query(`update fleet_operation_requests r
+      set created_at = c.checked_in_at - $1::integer * interval '1 millisecond'
+      from fleet_operation_checkins c
+      where c.id=$2 and r.actor_id=$3 and r.request_id=$4 and r.action='complete_handoff'
+      returning r.request_id`, [gapMs, checkin_id, from.user, receipt.request_id]);
+    assert.deepEqual(result.rows, [{ request_id: receipt.request_id }]);
+  };
+  await placeReceipt(0);
+  await assert.rejects(run(returning, 'end_trip', { trip_id, checkin_id }), /handoff_changed/);
+  assert.equal((await read()).active_trips[0].id, trip_id);
+  await placeReceipt(1);
   await run(returning, 'end_trip', { trip_id, checkin_id });
   assert.equal((await read()).recent_trips[0].id, trip_id);
 });
