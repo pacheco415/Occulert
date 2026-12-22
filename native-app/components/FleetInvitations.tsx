@@ -42,6 +42,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
   const [view, setView] = useState<Scoped<FleetInvitationResult<FleetInvitationList>> | null>(null);
   const viewRef = useRef<Scoped<FleetInvitationResult<FleetInvitationList>> | null>(null);
   const [form, setForm] = useState<Scoped<string> | null>(null);
+  const formRef = useRef<Scoped<string> | null>(null);
   const [created, setCreated] = useState<Scoped<CreatedFleetInvitation> | null>(null);
   const createdRef = useRef<Scoped<CreatedFleetInvitation> | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -57,7 +58,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
   const clearCreated = useCallback(() => { createdRef.current = null; setCreated(null); }, []);
   const invalidate = useCallback(() => {
     generation.current++; readRequest.current++; reading.current = false;
-    viewRef.current = null; createdRef.current = null; refreshRequired.current = false;
+    viewRef.current = null; formRef.current = null; createdRef.current = null; refreshRequired.current = false;
     if (!mounted.current) return;
     setView(null); setCreated(null); setForm(null); setMessage(null); setReadBusy(false); setNeedsRefresh(false);
   }, []);
@@ -144,11 +145,18 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
 
   const saveCreated = (scope: Scope, value: CreatedFleetInvitation) => {
     const next = { scope, data: value };
-    createdRef.current = next; setCreated(next); setForm({ scope, data: '' });
+    createdRef.current = next; setCreated(next); formRef.current = null; setForm(null);
+  };
+  const inputScope = capture();
+  const editEmail = (value: string) => {
+    if (!current(inputScope) || writing.current || sharing.current) return;
+    const next = { scope: inputScope, data: value };
+    formRef.current = next; setForm(next);
   };
   const create = () => {
-    const scope = capture(), email = form && current(form.scope) ? form.data : '';
-    void write(scope, () => createFleetInvitation(email, scope.account), value => saveCreated(scope, value));
+    if (viewRef.current !== view || !form || formRef.current !== form || !form.data.trim()) return;
+    const { scope, data } = form;
+    void write(scope, () => createFleetInvitation(data, scope.account), value => saveCreated(scope, value));
   };
   const confirm = (row: FleetInvitation, operation: 'replace' | 'revoke') => {
     const scope = capture();
@@ -208,7 +216,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
     <Text style={styles.detail}>{copy.intro}</Text>
     <Text style={styles.label}>{copy.email}</Text>
     <TextInput accessibilityLabel={copy.email} placeholder={copy.emailPlaceholder} placeholderTextColor={colors.textMuted}
-      value={email} onChangeText={value => { const scope = capture(); if (current(scope)) setForm({ scope, data: value }); }}
+      value={email} onChangeText={editEmail}
       keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
       editable={!writeBusy && !shareBusy} maxLength={240} style={styles.input} />
     <View style={styles.actions}>

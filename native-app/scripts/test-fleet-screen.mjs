@@ -256,6 +256,36 @@ test('creating an invitation is single-flight and sharing its one-time link requ
   assert.ok(!f.text().includes('new@example.test'));
 });
 
+test('delayed Create taps cannot submit a superseded email or act on a refreshed list', async t => {
+  const c = copy.invitations, writes = [];
+  const f = await mount(async () => owner(), { page: 'invitations', manager: {
+    createFleetInvitation: async (email, account) => { writes.push([email, account]); return { status: 'unavailable' }; },
+  } }); t.after(f.close);
+  await f.input(c.email, 'first@example.test');
+  const beforeRefresh = f.props(c.create).onPress;
+  await f.press(c.refresh);
+  await act(async () => beforeRefresh());
+  assert.deepEqual(writes, []);
+  const beforeEdit = f.props(c.create).onPress;
+  await f.input(c.email, 'second@example.test');
+  await act(async () => beforeEdit());
+  assert.deepEqual(writes, []);
+  await f.press(c.create);
+  assert.deepEqual(writes, [['second@example.test', 0]]);
+});
+
+test('a delayed text event cannot restore an old recipient in a new account', async t => {
+  const c = copy.invitations;
+  const f = await mount(async () => owner(), { page: 'invitations' }); t.after(f.close);
+  const input = f.props(c.email).onChangeText;
+  await f.changeAccount();
+  await act(async () => input('previous@example.test'));
+  assert.equal(f.props(c.email).value, '');
+  assert.equal(f.props(c.create).disabled, true);
+  await f.input(c.email, 'current@example.test');
+  assert.equal(f.props(c.email).value, 'current@example.test');
+});
+
 test('sharing waits for the latest owner list and recovers after a temporary read failure', async t => {
   const c = copy.invitations, row = invitation(), pending = Promise.withResolvers();
   let result = invitationList(), writes = 0;
@@ -442,13 +472,17 @@ test('invitation statuses prioritize acceptance and revocation, and only pending
 
 test('replacement and revocation require confirmation and recheck the account before writing', async t => {
   const c = copy.invitations, row = invitation(), writes = [];
+  const replacement = invitation({ id: '4d13861f-f87c-46df-8765-6e2d4204637b' });
   let rows = [row];
   const f = await mount(async () => owner(), { page: 'invitations', manager: {
     getFleetInvitations: async () => invitationList(rows),
-    replaceFleetInvitation: async (id, account) => { writes.push(['replace', id, account]); return createdInvitation(); },
+    replaceFleetInvitation: async (id, account) => {
+      writes.push(['replace', id, account]); rows = [replacement];
+      return createdInvitation(replacement);
+    },
     revokeFleetInvitation: async (id, account) => {
       writes.push(['revoke', id, account]);
-      const revoked = invitation({ revoked_at: '2026-12-04T10:00:00.000Z' }); rows = [revoked];
+      const revoked = { ...replacement, revoked_at: '2026-12-04T10:00:00.000Z' }; rows = [revoked];
       return { status: 'owner', data: revoked };
     },
   } }); t.after(f.close);
@@ -463,7 +497,7 @@ test('replacement and revocation require confirmation and recheck the account be
   assert.equal(writes.length, 1, 'a confirmation from a previous account is inert');
   assert.ok(!f.has(c.share));
   await f.press(formatString(c.revokeLabel, { email: row.email })); await f.confirm(c.revoke);
-  assert.deepEqual(writes, [['replace', row.id, 0], ['revoke', row.id, 1]]);
+  assert.deepEqual(writes, [['replace', row.id, 0], ['revoke', replacement.id, 1]]);
   assert.ok(f.text().includes(c.revokedNotice)); assert.ok(f.text().includes(c.revoked));
   assert.ok(!f.has(formatString(c.revokeLabel, { email: row.email })));
 });
