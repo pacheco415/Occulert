@@ -1339,7 +1339,7 @@ test('home keeps the foreground warning and both destinations when switching lan
   await page.goto('/');
   const hero = page.locator('.hero');
   await page.evaluate(() => window.OcculertLang.setLang('es'));
-  await expect(hero.locator('[data-i18n="stats_label2"]')).toContainText('La supervisión se detiene');
+  await expect(hero.locator('p strong[data-i18n="stats_label2"]')).toContainText('La supervisión se detiene');
   await expect(hero.locator('.btns a')).toHaveText(['Abrir App de Conductor', 'Panel de Flota']);
   await page.evaluate(() => window.OcculertLang.setLang('en'));
   await expect(hero.locator('h1')).toHaveText('Eye-closure alerts on your phone.');
