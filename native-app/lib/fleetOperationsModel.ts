@@ -358,12 +358,13 @@ export function fleetOperationReceiptFrom(value: unknown, command: FleetOperatio
   const row = object(value);
   if (row.request_id !== command.request_id || row.action !== command.action) throw Error('invalid_operations_receipt');
   const entity_id = id(row.entity_id);
-  if ((command.action === 'acknowledge_pickup' || command.action === 'confirm_pickup' || command.action === 'cancel_pickup'
-    || command.action === 'request_relief' || command.action === 'acknowledge_relief' || command.action === 'close_relief'
-    || command.action === 'assign_relief' || command.action === 'withdraw_handoff' || command.action === 'decline_handoff'
-    || command.action === 'accept_handoff' || command.action === 'complete_handoff'
-    || command.action === 'end_trip' && (command.needs_pickup || command.relief_revision !== undefined))
-    && entity_id !== command.trip_id.toLowerCase()) {
+  // Fuel has its own receipt ID even when linked to an existing trip.
+  if (command.action !== 'add_fuel' && 'trip_id' in command && entity_id !== command.trip_id.toLowerCase()) {
+    throw Error('invalid_operations_receipt');
+  }
+  if ((command.action === 'check_out' || command.action === 'set_availability'
+    || command.action === 'set_location_sharing' || command.action === 'update_location')
+    && entity_id !== command.checkin_id.toLowerCase()) {
     throw Error('invalid_operations_receipt');
   }
   return { request_id: command.request_id, action: command.action, entity_id, replayed: bool(row.replayed) };

@@ -593,9 +593,15 @@ test('API gate, strict queries and write projection derive all identity from the
   }
   const good = await invoke('GET', '?mode=manager'); assert.equal(good.statusCode, 200); assert.equal(good.headers['cache-control'], 'no-store'); assert.equal(good.headers.vary, 'Authorization');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].options.body)), { p_actor_id: OWNER, p_mode: 'manager' });
-  const payload = { mode: 'manager', action: 'register_truck', request_id: randomUUID(), expected_fleet_id: FLEET, unit_number: 'API-1' };
+  const payload = { mode: 'manager', action: 'register_truck', request_id: 'AbCDef12-1234-4123-8123-123456789ABC', expected_fleet_id: FLEET, unit_number: 'API-1' };
   assert.equal((await invoke('POST', '', { ...payload, owner_id: OTHER_OWNER })).statusCode, 400);
-  assert.equal((await invoke('POST', '', payload)).statusCode, 200);
+  const saved = await invoke('POST', '', payload);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.body.result.request_id, payload.request_id.toLowerCase());
+  assert.equal(saved.body.result.replayed, false);
+  const retried = await invoke('POST', '', { ...payload, request_id: payload.request_id.toLowerCase() });
+  assert.deepEqual(retried.body.result, { ...saved.body.result, replayed: true });
+  assert.equal((await f.read()).trucks.length, 1);
   assert.equal(calls.at(-1).options.body.p_actor_id, OWNER);
   actor = USER;
   assert.equal((await invoke('POST', '', { ...payload, request_id: randomUUID(), unit_number: 'Unauthorized' })).statusCode, 403);
@@ -627,9 +633,36 @@ test('API gate, strict queries and write projection derive all identity from the
   const limited = await invoke('POST', '', payload); assert.equal(limited.statusCode, 429); assert.equal(limited.headers['retry-after'], '3600');
 });
 
+test('shift updates and ordinary arrivals require receipts for the selected check-in or trip', () => {
+  const checkin_id = randomUUID(), trip_id = randomUUID();
+  const base = { mode: 'driver', expected_fleet_id: FLEET, checkin_id: checkin_id.toUpperCase() };
+  for (const fields of [
+    { action: 'check_out' },
+    { action: 'set_availability', availability: 'break' },
+    { action: 'set_location_sharing', location_revision: 1, enabled: false },
+    { action: 'update_location', location_revision: 1, latitude: 0, longitude: 0, accuracy_m: 5, observed_at: new Date().toISOString() },
+    { action: 'end_trip', trip_id: trip_id.toUpperCase() },
+    { action: 'end_trip', trip_id, needs_pickup: false },
+  ]) {
+    const request_id = randomUUID();
+    const operation = parseOperation({ ...base, ...fields, request_id });
+    const entity_id = fields.action === 'end_trip' ? trip_id : checkin_id;
+    for (const replayed of [false, true]) {
+      const receipt = { request_id, action: fields.action, entity_id, replayed };
+      assert.deepEqual(projectMutation(receipt, operation), receipt);
+      assert.throws(() => projectMutation({ ...receipt, entity_id: randomUUID() }, operation), /invalid_operations_response/);
+    }
+  }
+  // A fuel entry has its own ID even when linked to a trip.
+  const fuel = parseOperation({ ...base, action: 'add_fuel', request_id: randomUUID(), truck_id: randomUUID(), trip_id });
+  const receipt = { request_id: fuel.request_id, action: fuel.action, entity_id: randomUUID(), replayed: false };
+  assert.deepEqual(projectMutation(receipt, fuel), receipt);
+});
+
 test('operation payloads reject malformed coordinates, hidden authority fields and invalid numbers without inventing missing fuel measurements', () => {
   const base = { mode: 'driver', request_id: randomUUID(), expected_fleet_id: FLEET, checkin_id: randomUUID() };
   const fuel = { ...base, action: 'add_fuel', truck_id: randomUUID(), notes: 'Added gas' };
+  for (const action of [null, ['add_fuel'], { toString: null }]) assert.equal(parseOperation({ ...fuel, action }), null);
   assert.ok(parseOperation(fuel)); assert.equal(Object.hasOwn(parseOperation(fuel).data, 'quantity'), false);
   assert.equal(parseOperation({ ...fuel, quantity: null }).data.quantity, null);
   for (const change of [{ quantity: 0 }, { quantity: Infinity }, { total_cost: -1 }, { odometer: '3' }, { truck_id: 'bad' }, { notes: '\ud800' }, { notes: 'x'.repeat(501) }, { latitude: 1 }, { driver_id: DRIVER }]) assert.equal(parseOperation({ ...fuel, ...change }), null);
