@@ -73,6 +73,7 @@ test('native monitoring timing stays bounded and deterministic', () => {
   tracker.recordWatchDelivery(600, { accepted: true, acknowledged: false, roundTripMs: null });
   assert.deepEqual(tracker.snapshot(1_050), {
     samples: 4,
+    eyeTrackingMs: 0,
     uiUpdates: 2,
     averageInferenceMs: 30,
     p95InferenceMs: 40,

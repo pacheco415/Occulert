@@ -53,6 +53,13 @@ export function CloudSyncCard() {
   const statusBusyRef = useRef(false);
   const actionBusyRef = useRef(false);
   const passwordInputRef = useRef<TextInputInstance | null>(null);
+  // Ignore queued edits from an input that was cleared or replaced.
+  const passwordRevisionRef = useRef(0);
+  const passwordRevision = passwordRevisionRef.current;
+  const clearPassword = useCallback(() => {
+    passwordRevisionRef.current += 1;
+    setPassword('');
+  }, []);
   const actionRunnerRef = useRef(createSingleFlightActionRunner());
   const busy = actionBusy || statusBusy;
   const visible = useCallback(() => mountedRef.current && focusedRef.current && appActiveRef.current, []);
@@ -94,6 +101,8 @@ export function CloudSyncCard() {
     mountedRef.current = true;
     const subscription = AppState.addEventListener('change', next => {
       appActiveRef.current = next === 'active';
+      // iOS can become inactive temporarily during Password AutoFill.
+      if (next === 'background') clearPassword();
       if (!appActiveRef.current) {
         invalidateStatus();
       } else if (focusedRef.current && !actionBusyRef.current) {
@@ -106,7 +115,7 @@ export function CloudSyncCard() {
       stateRef.current = null;
       subscription.remove();
     };
-  }, [invalidateStatus, refresh]);
+  }, [clearPassword, invalidateStatus, refresh]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -114,9 +123,9 @@ export function CloudSyncCard() {
     return () => {
       focusedRef.current = false;
       invalidateStatus();
-      setPassword('');
+      clearPassword();
     };
-  }, [invalidateStatus, refresh]));
+  }, [clearPassword, invalidateStatus, refresh]));
 
   const runBusyAction = useCallback((action: () => Promise<void>) => {
     if (!visible() || statusBusyRef.current || actionBusyRef.current || stateRef.current?.readStatus !== 'confirmed') return;
@@ -142,10 +151,11 @@ export function CloudSyncCard() {
   }, [invalidateStatus, refresh, visible]);
 
   const signIn = () => {
+    if (passwordRevision !== passwordRevisionRef.current) return;
     runBusyAction(async () => {
+      clearPassword();
       const result = await signInToCloud(email, password);
       if (!mountedRef.current) return;
-      setPassword('');
       const confirmed = await refresh();
       if (confirmed && visible()) {
         Alert.alert(result.ok ? strings.settings.cloud.signedInTitle : strings.settings.cloud.signInUnavailableTitle, result.message);
@@ -163,7 +173,7 @@ export function CloudSyncCard() {
       }
       if (!mountedRef.current) return;
       setEmail('');
-      setPassword('');
+      clearPassword();
       const confirmed = await refresh();
       if (incomplete && visible() && (!confirmed || stateRef.current?.signOutIncomplete)) {
         Alert.alert(strings.settings.cloud.signOutIncompleteTitle, strings.settings.cloud.signOutIncompleteDetail);
@@ -282,7 +292,8 @@ export function CloudSyncCard() {
             accessibilityHint={strings.settings.cloud.signIn.emailHint}
             accessibilityState={{ disabled: busy || !state.available }}
             autoCapitalize="none"
-            autoComplete="email"
+            autoComplete="username"
+            autoCorrect={false}
             editable={!busy && state.available}
             keyboardType="email-address"
             onChangeText={setEmail}
@@ -300,8 +311,12 @@ export function CloudSyncCard() {
             accessibilityState={{ disabled: busy || !state.available }}
             autoCapitalize="none"
             autoComplete="current-password"
+            autoCorrect={false}
             editable={!busy && state.available}
-            onChangeText={setPassword}
+            onChangeText={value => {
+              if (passwordRevision === passwordRevisionRef.current && focusedRef.current && !actionBusyRef.current
+                && AppState.currentState !== 'background') setPassword(value);
+            }}
             onSubmitEditing={signIn}
             placeholder={strings.settings.cloud.signIn.passwordPlaceholder}
             placeholderTextColor="#4a7a8a"

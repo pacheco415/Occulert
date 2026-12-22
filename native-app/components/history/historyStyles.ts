@@ -105,6 +105,7 @@ export const historyStyles = StyleSheet.create({
   storageRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12 },
   storageText: { color: '#4a7a8a', fontSize: 10, fontWeight: '700' },
   storageTextSynced: { color: '#34d399' },
+  trackingTime: { color: '#bae6fd', fontSize: 13, fontWeight: '600', lineHeight: 19, marginTop: 8 },
   buildInfo: { color: '#6592a5', fontSize: 10, fontWeight: '700', marginTop: 7 },
   performanceBox: { backgroundColor: 'rgba(14,165,233,0.06)', borderWidth: 1, borderColor: '#164e63', borderRadius: 9, marginTop: 9, padding: 10 },
   performanceTitle: { color: '#67e8f9', fontSize: 9, fontWeight: '900', letterSpacing: 0.7 },

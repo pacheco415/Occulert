@@ -31,6 +31,9 @@ export const MONITOR_PERFORMANCE_WINDOW_SIZE = 120;
 
 export interface MonitorPerformanceSnapshot {
   samples: number;
+  /** Local estimate derived from consecutive usable readings. Absent on older drives. */
+  eyeTrackingMs?: number;
+  endedWhenInactive?: true;
   uiUpdates: number;
   averageInferenceMs: number;
   p95InferenceMs: number;
@@ -57,6 +60,7 @@ export interface MonitorPerformanceSnapshot {
 export interface MonitorPerformanceTracker {
   recordSessionStart: (at: number) => void;
   recordSample: (at: number, inferenceMs: number) => void;
+  recordEyeTracking: (at: number, usable: boolean) => void;
   recordUiUpdate: () => void;
   recordCameraStall: () => void;
   recordCameraRestart: () => void;
@@ -118,6 +122,9 @@ export function createMonitorPerformanceTracker(
   let sessionStartedAt = 0;
   let firstSampleAt: number | null = null;
   let lastSampleAt = 0;
+  let eyeTrackingMs: number | undefined;
+  let priorEyeReadingAt: number | null = null;
+  let priorEyeReadingUsable = false;
 
   const appendBounded = (values: number[], value: number) => {
     if (!Number.isFinite(value) || value < 0) return;
@@ -129,6 +136,9 @@ export function createMonitorPerformanceTracker(
     recordSessionStart(at) {
       if (!Number.isFinite(at) || at < 0) return;
       sessionStartedAt = at;
+      eyeTrackingMs = 0;
+      priorEyeReadingAt = null;
+      priorEyeReadingUsable = false;
       firstSampleAt = null;
       frontCamera.reset(at);
       captureLoad.reset();
@@ -142,13 +152,31 @@ export function createMonitorPerformanceTracker(
       if (lastSampleAt > 0) appendBounded(sampleIntervals, at - lastSampleAt);
       lastSampleAt = at;
     },
+    recordEyeTracking(at, usable) {
+      if (eyeTrackingMs === undefined) return;
+      if (!Number.isSafeInteger(at) || at < (priorEyeReadingAt ?? sessionStartedAt)) {
+        // A backwards clock could count overlapping intervals twice.
+        eyeTrackingMs = undefined;
+        return;
+      }
+      // Normal cadence is 100–200 ms. Never bridge a stall, tracking loss,
+      // or a long gap between callbacks. Do not extrapolate to the stop time.
+      if (usable && priorEyeReadingUsable && priorEyeReadingAt !== null) {
+        const interval = at - priorEyeReadingAt;
+        if (interval <= 500) eyeTrackingMs += interval;
+      }
+      priorEyeReadingAt = at;
+      priorEyeReadingUsable = usable;
+    },
     recordUiUpdate() {
       uiUpdates += 1;
     },
     recordCameraStall() {
+      priorEyeReadingUsable = false;
       cameraStalls += 1;
     },
     recordCameraRestart() {
+      priorEyeReadingUsable = false;
       cameraRestarts += 1;
     },
     recordFrontCamera(identity, at, baselineCleared = false) {
@@ -196,6 +224,9 @@ export function createMonitorPerformanceTracker(
       sessionStartedAt = 0;
       firstSampleAt = null;
       lastSampleAt = 0;
+      eyeTrackingMs = undefined;
+      priorEyeReadingAt = null;
+      priorEyeReadingUsable = false;
       frontCamera.reset();
       captureLoad.reset();
     },
@@ -207,6 +238,8 @@ export function createMonitorPerformanceTracker(
       const captureLoadSnapshot = captureLoad.snapshot();
       return {
         samples,
+        ...(eyeTrackingMs !== undefined && at >= (priorEyeReadingAt ?? sessionStartedAt)
+          ? { eyeTrackingMs } : {}),
         uiUpdates,
         averageInferenceMs: roundedAverage(inferenceDurations),
         p95InferenceMs: percentile95(inferenceDurations),

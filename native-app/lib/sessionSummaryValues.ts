@@ -17,6 +17,18 @@ export function formatSessionDuration(
     : `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
+/** Both estimates use whole seconds, matching the displayed drive duration. */
+export function formatTrackingCoverage(durationSec: unknown, trackingMs: unknown): string | null {
+  if (typeof durationSec !== 'number' || !Number.isSafeInteger(durationSec) || durationSec <= 0
+    || typeof trackingMs !== 'number' || !Number.isSafeInteger(trackingMs) || trackingMs < 0) return null;
+  const tracked = Math.floor(trackingMs / 1_000);
+  if (tracked > durationSec) return null;
+  return formatString(strings.history.card.eyeTracking, {
+    tracked: formatSessionDuration(tracked),
+    gaps: formatSessionDuration(durationSec - tracked),
+  });
+}
+
 export function formatSessionFatigue(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
     ? String(Math.round(value))

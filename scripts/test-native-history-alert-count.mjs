@@ -6,7 +6,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 import { formatSessionAlertCount } from '../native-app/lib/sessionAlertCount.ts';
-import { formatSessionFatigue, formatSessionDuration, sessionSavedAt } from '../native-app/lib/sessionSummaryValues.ts';
+import { formatTrackingCoverage, formatSessionFatigue, formatSessionDuration, sessionSavedAt } from '../native-app/lib/sessionSummaryValues.ts';
 import { buildSessionHistoryExport } from '../native-app/lib/sessionHistoryExport.ts';
 import { parseSessionHistory, assignMissingSessionIds, serializeSessionHistory, sessionHistoryNeedsMigration } from '../native-app/lib/sessionHistoryData.ts';
 
@@ -104,7 +104,7 @@ assert.ok(renderBindings && alertsExpression, 'the production history Alerts ren
 assert.equal(strings.history.card.alerts, 'Alerts');
 function displayedAlerts(item) {
   return vm.runInNewContext(`${renderBindings}\nString(${alertsExpression});`, {
-    item, i: 0, formatSessionAlertCount, formatSessionFatigue, sessionRecordKey: () => 'fixture',
+    item, i: 0, formatTrackingCoverage, formatSessionAlertCount, formatSessionFatigue, sessionRecordKey: () => 'fixture',
     sessionOperations: {}, historyReviewInput: record => record,
     getSessionReviewProgress: () => ({ complete: false }), expandedSessions: {},
   }, { timeout: 1000 });
