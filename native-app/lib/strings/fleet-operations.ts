@@ -156,6 +156,7 @@ export const fleetOperationsStrings = {
   rideAccepted: "Accepted {time} · Available seats {seats}",
   rideEta: "Estimated arrival {time}",
   rideOverdue: "The estimate had passed at last refresh. Check with dispatch.",
+  riderUnavailable: "Rider name unavailable. Confirm who to pick up with dispatch.",
   rideContact: "Confirm the meeting directly. Occulert won’t call anyone, send a message or change the trip.",
   rideRefresh: "Refresh while parked to check for pickup offers.",
   rideEndHint: "Coordinate before ending this trip. Arrival, relief requests or checkout remove this ride.",

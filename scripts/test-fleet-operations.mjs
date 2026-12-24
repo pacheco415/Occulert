@@ -599,7 +599,7 @@ test('API gate, strict queries and write projection derive all identity from the
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].options.body)), { p_actor_id: OWNER, p_mode: 'manager' });
   assert.equal(Object.hasOwn(good.body.operations, 'rides'), false);
   const offer = { mode: 'manager', action: 'offer_pickup', request_id: randomUUID(), expected_fleet_id: FLEET,
-    trip_id: randomUUID(), checkin_id: randomUUID(), ride_trip_id: randomUUID(), ride_checkin_id: randomUUID() };
+    trip_id: randomUUID(), checkin_id: randomUUID(), ride_trip_id: randomUUID(), ride_checkin_id: randomUUID(), ride_relief_revision: 3 };
   const priorCalls = calls.length;
   assert.equal((await invoke('POST', '', offer)).body.error, 'operations_disabled');
   assert.equal(calls.length, priorCalls, 'off means no ride write reaches the database');
@@ -609,6 +609,7 @@ test('API gate, strict queries and write projection derive all identity from the
   assert.equal((await invoke('POST', '', offer)).statusCode, 409);
   assert.equal(calls.at(-1).options.body.p_actor_id, OWNER);
   assert.equal(calls.at(-1).options.body.p_data.ride_checkin_id, offer.ride_checkin_id);
+  assert.equal(calls.at(-1).options.body.p_data.ride_relief_revision, 3);
   failure = null;
   delete env.OCCULERT_FLEET_PICKUP_RIDES_ENABLED;
   const payload = { mode: 'manager', action: 'register_truck', request_id: 'AbCDef12-1234-4123-8123-123456789ABC', expected_fleet_id: FLEET, unit_number: 'API-1' };

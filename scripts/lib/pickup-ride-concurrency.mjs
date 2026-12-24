@@ -61,7 +61,7 @@ export async function runPickupRideConcurrency({ admin, worker, waitFor, pass, r
 
   const a = await start('Pickup A', true), b = await start('Pickup B', true), driver = await start('Carrier', false);
   const offer = rider => client => write(client, owner, 'offer_pickup', {
-    ...rider.target, ride_trip_id: driver.target.trip_id, ride_checkin_id: driver.target.checkin_id,
+    ...rider.target, ride_trip_id: driver.target.trip_id, ride_checkin_id: driver.target.checkin_id, ride_relief_revision: 0,
   });
   const cancel = rider => client => write(client, rider.user, 'cancel_pickup', rider.target);
   const accept = (rider, ride, key) => client => write(client, driver.user, 'accept_pickup_ride', {

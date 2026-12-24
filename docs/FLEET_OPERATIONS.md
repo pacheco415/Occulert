@@ -147,12 +147,16 @@ directly. Pickup offers do not transfer truck keys or assign a new trip.
    request with a selected driver. Every request starts private. A manager's
    acknowledgment by itself never grants sharing permission or confirms a ride.
 2. The manager selects a matching active trip and confirms the driver, truck
-   and destination. The offer is tied to both current check-ins. The waiting
-   driver sees that the offer is pending. A trip can have one offer at a time.
+   and destination. The offer is tied to both check-ins and the selected
+   operator’s current relief revision. If the truck changes hands and later
+   returns to that same operator, refresh and review the new assignment first.
+   The rider sees a pending offer. Each trip can have one offer at a time.
 3. The selected driver refreshes Overview while parked, then declines or
    confirms that they are parked and shares a whole number of seats (1–12)
    and minutes to arrival (1–180). Only the two participants and manager
-   receive the offer. No phone location, alert, health or contact data is added.
+   receive the offer. If the rider’s trip is outside the 100 most recent trips
+   or has no name, the selected driver sees a reminder to confirm the rider
+   with dispatch. No phone location, alert, health or contact data is added.
 4. A confirmed ride shows the truck, driver, seats and estimated arrival.
    The estimate uses the server acceptance time plus the driver's estimate.
    It is not a live route calculation. Check the refresh time and confirm the
@@ -162,6 +166,11 @@ directly. Pickup offers do not transfer truck keys or assign a new trip.
    removes the offer and clears permission. A new check-in, changed operator,
    relief request or arrival can also remove a ride. Coordinate before ending
    the trip. Closed requests cannot be reopened by retrying an earlier action.
+
+After a lost response, refresh the board. An unchanged, unresolved offer can
+be retried with its original request ID. A changed shift, completed acceptance,
+replacement or withdrawn offer clears the corresponding obsolete retry. A
+pending cancellation or checkout blocks retries of the earlier opt-in.
 
 ### Trip and fuel records
 
@@ -338,9 +347,11 @@ entity ID. A repeat with the same actor, context and body returns the original
 receipt; conflicting reuse is rejected. Receipt lookup precedes current-shift
 checks so a successful checkout can be acknowledged after the shift closes.
 The service allows 300 accepted new requests per actor in a rolling hour.
-Returning an existing receipt is free. Actual checkout and an enabled-to-off
-privacy exit remain possible when that budget is exhausted; repeatedly
-requesting an already-off state does not bypass the budget.
+Returning an existing receipt is free. Drivers can still check out, turn off
+active location sharing and cancel their own open pickup after reaching the
+limit. Cancellation closes only the pickup on the specified shift and trip,
+removes its offer and clears permission. Boarding and new opt-ins still count
+toward the limit.
 
 The client keeps work data and pending receipts only in foreground memory.
 It never silently retries a write. An unknown response requires a fresh read

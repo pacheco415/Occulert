@@ -13,7 +13,7 @@ const ACTION_FIELDS = Object.freeze({
   end_trip: ['checkin_id', 'trip_id', 'odometer_end', 'notes', 'needs_pickup', 'relief_revision'],
   acknowledge_pickup: ['checkin_id', 'trip_id'],
   allow_pickup_offer: ['checkin_id', 'trip_id', 'sharing_confirmed'],
-  offer_pickup: ['checkin_id', 'trip_id', 'ride_trip_id', 'ride_checkin_id'],
+  offer_pickup: ['checkin_id', 'trip_id', 'ride_trip_id', 'ride_checkin_id', 'ride_relief_revision'],
   withdraw_pickup: ['checkin_id', 'trip_id', 'ride_id'],
   accept_pickup_ride: ['checkin_id', 'trip_id', 'ride_id', 'parked_confirmed', 'eta_minutes', 'seats'],
   decline_pickup_ride: ['checkin_id', 'trip_id', 'ride_id'],
@@ -123,6 +123,7 @@ function parseOperation(body, now = Date.now()) {
     break;
   case 'offer_pickup':
     if (body.mode !== 'manager' || !addId('trip_id') || !addId('ride_trip_id') ||
+        !addNumber('ride_relief_revision', 0, 2147483647, true) || !Number.isSafeInteger(body.ride_relief_revision) ||
         !addId('ride_checkin_id') || body.checkin_id.toLowerCase() === body.ride_checkin_id.toLowerCase() ||
         body.trip_id.toLowerCase() === body.ride_trip_id.toLowerCase()) return null;
     break;

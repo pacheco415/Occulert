@@ -175,7 +175,7 @@ test('ride offers, driver replies and withdrawal share the exact native and API 
   const base = { trip_id: uuid(), checkin_id: uuid(), expected_fleet_id: uuid(), request_id: uuid() };
   for (const fields of [
     { mode: 'driver', action: 'allow_pickup_offer', sharing_confirmed: true },
-    { mode: 'manager', action: 'offer_pickup', ride_trip_id: uuid(), ride_checkin_id: uuid() },
+    { mode: 'manager', action: 'offer_pickup', ride_trip_id: uuid(), ride_checkin_id: uuid(), ride_relief_revision: 0 },
     { mode: 'manager', action: 'withdraw_pickup', ride_id: uuid() },
     { mode: 'driver', action: 'accept_pickup_ride', ride_id: uuid(), parked_confirmed: true, eta_minutes: 12, seats: 2 },
     { mode: 'driver', action: 'decline_pickup_ride', ride_id: uuid() },
@@ -192,7 +192,10 @@ test('ride offers, driver replies and withdrawal share the exact native and API 
     const changes = [{ mode: mode === 'driver' ? 'manager' : 'driver' }, { driver_id: uuid() }, { latitude: 1 },
       { checkin_id: null }, { trip_id: null }, { parked_confirmed: false }, { eta_minutes: '2' }, { seats: 1.5 }];
     if (command.sharing_confirmed) changes.push({ sharing_confirmed: undefined }, { sharing_confirmed: false });
-    if (command.ride_trip_id) changes.push({ ride_checkin_id: null }, { ride_checkin_id: base.checkin_id }, { ride_trip_id: base.trip_id }, { ride_trip_id: null });
+    if (command.ride_trip_id) {
+      changes.push({ ride_checkin_id: null }, { ride_checkin_id: base.checkin_id }, { ride_trip_id: base.trip_id }, { ride_trip_id: null });
+      for (const ride_relief_revision of [null, undefined, '0', -1, 1.5, 2147483648]) changes.push({ ride_relief_revision });
+    }
     if (command.ride_id) changes.push({ ride_id: null });
     if (command.parked_confirmed) changes.push({ parked_confirmed: undefined }, { eta_minutes: 0 }, { eta_minutes: 181 },
       { eta_minutes: 2.5 }, { seats: 13 }, { seats: 0 }, { seats: '1' });

@@ -362,7 +362,7 @@ async function rideFixture(t, { allow = true } = {}) {
   await run(from, 'end_trip', { ...rider, needs_pickup: true });
   if (allow) await run(from, 'allow_pickup_offer', { ...rider, sharing_confirmed: true });
   const { trip_id: ride_trip_id, truck_id: rideTruck } = await start(to);
-  const offer = { ...rider, ride_trip_id, ride_checkin_id: to.checkin_id };
+  const offer = { ...rider, ride_trip_id, ride_checkin_id: to.checkin_id, ride_relief_revision: 0 };
   const propose = async () => {
     const receipt = await run(owner, 'offer_pickup', offer);
     const [ride] = (await board()).rides;
@@ -454,7 +454,10 @@ test('only a verified manager can offer a matching active trip, once per rider a
     { ride_checkin_id: undefined }, { ride_checkin_id: 'bad' }]) {
     await assert.rejects(send(extra), /invalid_request/);
   }
-  for (const changed of [{ ride_trip_id: rider.trip_id }, { trip_id: ride_trip_id }, { checkin_id: to.checkin_id },
+  for (const ride_relief_revision of [undefined, null, '0', -1, 1.5, 2147483648]) {
+    await assert.rejects(send({ ride_relief_revision }), /invalid_request/);
+  }
+  for (const changed of [{ ride_relief_revision: 1 }, { ride_trip_id: rider.trip_id }, { trip_id: ride_trip_id }, { checkin_id: to.checkin_id },
     { ride_checkin_id: peer.checkin_id }]) {
     await assert.rejects(send(changed), /pickup_changed/);
   }
@@ -491,6 +494,54 @@ test('a stale pickup offer cannot follow a trip to a new operator after a handof
   await run(owner, 'offer_pickup', { ...offer, ride_checkin_id: peer.checkin_id });
   assert.equal((await board(peer)).rides[0].driver_id, peer.id);
   assert.deepEqual((await board(to)).rides, []);
+});
+
+test('a delayed pickup offer cannot follow a truck back to the original operator on the same shift', async t => {
+  const { owner, from, to, peer, run, board, open, target, offer, ride_trip_id, shift } = await rideFixture(t);
+  const transfer = async (sender, receiver) => {
+    await open(sender, ride_trip_id);
+    await run(owner, 'assign_relief', { ...await target(sender, ride_trip_id), replacement_checkin_id: receiver.checkin_id });
+    const handoff = { trip_id: ride_trip_id, handoff_id: (await board(receiver)).handoffs.find(h => !h.completed_at).id,
+      parked_confirmed: true };
+    await run(receiver, 'accept_handoff', { ...handoff, checkin_id: receiver.checkin_id });
+    await run(sender, 'complete_handoff', { ...handoff, checkin_id: sender.checkin_id });
+  };
+  await transfer(to, peer);
+  await run(to, 'set_availability', { checkin_id: to.checkin_id, availability: 'available' });
+  await transfer(peer, to);
+  const shiftNow = await shift(to);
+  assert.equal(shiftNow.id, offer.ride_checkin_id);
+  assert.ok(shiftNow.relief_revision > 0);
+  await assert.rejects(run(owner, 'offer_pickup', offer), /pickup_changed/);
+  assert.deepEqual((await board()).rides, []);
+  assert.equal((await board(from)).checkins[0].pickup.acknowledged_at, null);
+  await run(owner, 'offer_pickup', { ...offer, ride_relief_revision: shiftNow.relief_revision });
+  assert.equal((await board(to)).rides[0].driver_id, to.id);
+});
+
+test('a rider can stop sharing a live pickup at the write limit without checking out', async t => {
+  const { db, from, to, peer, owner, rider, run, board, propose, shift, value } = await rideFixture(t);
+  const { accept } = await propose();
+  await run(to, 'accept_pickup_ride', accept);
+  await db.query(`insert into fleet_operation_requests(actor_id,request_id,fleet_id,mode,action,request_hash)
+    select $1,gen_random_uuid(),$2,'driver','fixture',repeat('a',64) from generate_series(1,300)`,
+  [from.user, from.fleet]);
+  await assert.rejects(run(from, 'confirm_pickup', rider), /operations_rate_limited/);
+  await assert.rejects(run(owner, 'cancel_pickup', rider), /driver_required/);
+  await assert.rejects(run(peer, 'cancel_pickup', rider), /pickup_changed/);
+  await assert.rejects(run(from, 'cancel_pickup', { ...rider, trip_id: randomUUID() }), /pickup_changed/);
+  assert.equal((await board()).rides.length, 1);
+  const request = randomUUID();
+  const receipt = await run(from, 'cancel_pickup', rider, request);
+  assert.equal(receipt.entity_id, rider.trip_id);
+  assert.equal((await shift(from)).availability, 'break');
+  assert.equal((await shift(from)).pickup, null);
+  assert.equal(await value('select pickup_offers_allowed as value from fleet_operation_trips where id=$1', [rider.trip_id]), false);
+  for (const actor of [owner, to, from]) assert.deepEqual((await board(actor)).rides, []);
+  assert.deepEqual(await run(from, 'cancel_pickup', rider, request), { ...receipt, replayed: true });
+  await assert.rejects(run(from, 'cancel_pickup', rider), /pickup_changed/);
+  await assert.rejects(run(from, 'allow_pickup_offer', { ...rider, sharing_confirmed: true }), /operations_rate_limited/);
+  assert.equal(await value("select count(*)::int as value from fleet_operation_requests where actor_id=$1 and action='cancel_pickup'", [from.user]), 1);
 });
 
 test('only the proposed driver can accept while parked, and stale responses cannot affect a new offer', async t => {

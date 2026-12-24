@@ -62,14 +62,31 @@ function obsoletePrivacyExit(command: FleetOperationCommand, snapshot: FleetOper
   const checkin = snapshot.checkins.find(row => row.id === command.checkin_id && row.driver_id === snapshot.viewer.driver_id);
   return !checkin || command.action === 'set_location_sharing' && checkin.location_revision !== command.location_revision;
 }
-// A later pickup on the same shift must never inherit permission, even after a lost response.
+// Retire stale pickup actions without claiming the missing response was a success.
 function obsoletePickupRequest(command: FleetOperationCommand, snapshot: FleetOperationsSnapshot): boolean {
+  if (command.action === 'accept_pickup_ride' || command.action === 'decline_pickup_ride' || command.action === 'withdraw_pickup') {
+    const ride = snapshot.rides?.find(row => row.id === command.ride_id && row.trip_id === command.trip_id);
+    if (!ride) return true; // Removed, replaced or no longer supported by the server.
+    const shift = snapshot.checkins.find(row => row.id === command.checkin_id);
+    if (command.action === 'withdraw_pickup') {
+      return shift?.driver_id !== ride.rider_driver_id || shift.pickup?.trip_id !== ride.trip_id;
+    }
+    return shift?.driver_id !== ride.driver_id || snapshot.viewer.driver_id !== ride.driver_id
+      || command.action === 'accept_pickup_ride' && ride.accepted_at !== null;
+  }
   if (command.action !== 'allow_pickup_offer' && command.action !== 'offer_pickup' && command.action !== 'cancel_pickup') return false;
   const pickup = snapshot.checkins.find(row => row.id === command.checkin_id
     && (command.mode === 'manager' || row.driver_id === snapshot.viewer.driver_id))?.pickup;
   if (pickup?.trip_id !== command.trip_id) return true;
   if (command.action === 'cancel_pickup') return false;
-  return !snapshot.rides || pickup.offers_allowed !== (command.action === 'offer_pickup');
+  if (!snapshot.rides) return true;
+  if (command.action === 'allow_pickup_offer') return pickup.offers_allowed !== false;
+  // A handoff can return the exact same truck trip to the same driver's shift.
+  const operator = snapshot.checkins.find(row => row.id === command.ride_checkin_id);
+  return pickup.offers_allowed !== true || operator?.availability !== 'on_trip'
+    || operator.relief_revision !== command.ride_relief_revision
+    || !snapshot.active_trips.some(row => row.id === command.ride_trip_id && row.driver_id === operator.driver_id)
+    || snapshot.rides.some(row => row.trip_id === command.trip_id || row.ride_trip_id === command.ride_trip_id);
 }
 function samePrivacyExit(pending: FleetOperationCommand, next: FleetOperationDraft): boolean {
   if (pending.action === 'cancel_pickup' && next.action === 'cancel_pickup') {
@@ -80,7 +97,12 @@ function samePrivacyExit(pending: FleetOperationCommand, next: FleetOperationDra
     && next.action === 'set_location_sharing' && !next.enabled
     && pending.checkin_id === next.checkin_id && pending.location_revision === next.location_revision;
 }
-function locationRetryBlocked(command: FleetOperationCommand, pending: Pending[]): boolean {
+function sharingRetryBlocked(command: FleetOperationCommand, pending: Pending[]): boolean {
+  if (command.action === 'allow_pickup_offer' || command.action === 'accept_pickup_ride') {
+    return pending.some(({ command: exit }) => (exit.action === 'check_out'
+      || command.action === 'allow_pickup_offer' && exit.action === 'cancel_pickup' && exit.trip_id === command.trip_id)
+      && exit.checkin_id === command.checkin_id);
+  }
   if (command.action !== 'update_location'
     && !(command.action === 'set_location_sharing' && command.enabled)) return false;
   return pending.some(entry => entry.command.action !== 'cancel_pickup' && isPrivacyExit(entry.command)
@@ -267,7 +289,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
     const pending = uncertain.current.find(entry => entry.command.request_id === requestId);
     const latest = viewRef.current;
     if (!pending || request.current || needsRefresh.current || !current(pending.scope)
-      || locationRetryBlocked(pending.command, uncertain.current)
+      || sharingRetryBlocked(pending.command, uncertain.current)
       || latest?.result.status !== 'ready' || latest.result.data.fleet.id !== pending.command.expected_fleet_id) return;
     const token = {}; request.current = token; setBusy(true); setMessage(null);
     try {
@@ -420,7 +442,7 @@ export function useFleetOperations(mode: FleetOperationsMode, expectedFleetId?: 
     action: pending.command.action,
     rideConsent: pending.command.action === 'accept_pickup_ride'
       ? formatString(copy.rideConsent, { seats: pending.command.seats, minutes: pending.command.eta_minutes }) : null,
-    disabled: locationRetryBlocked(pending.command, uncertain.current),
+    disabled: sharingRetryBlocked(pending.command, uncertain.current),
   })) : [];
   return { result, snapshot: result?.status === 'ready' ? result.data : null, refresh, perform, isCurrent, revalidate, retryUncertain,
     pendingRetries, privacyExitBlocked: needsRefresh.current, busy: busy || checking, blocked, message,

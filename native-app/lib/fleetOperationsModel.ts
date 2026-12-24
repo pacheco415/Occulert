@@ -4,7 +4,7 @@ export type FleetTripStatus = 'active' | 'completed' | 'checked_out' | 'membersh
 type CommandBase<M extends FleetOperationsMode, A extends string> = { mode: M; action: A; request_id: string; expected_fleet_id: string };
 type ShiftCommand<A extends string> = CommandBase<'driver', A> & { checkin_id: string };
 export type FleetOperationCommand =
-  | (CommandBase<'manager', 'offer_pickup'> & { checkin_id: string; trip_id: string; ride_trip_id: string; ride_checkin_id: string })
+  | (CommandBase<'manager', 'offer_pickup'> & { checkin_id: string; trip_id: string; ride_trip_id: string; ride_checkin_id: string; ride_relief_revision: number })
   | (CommandBase<'manager', 'withdraw_pickup'> & { checkin_id: string; trip_id: string; ride_id: string })
   | (ShiftCommand<'accept_pickup_ride'> & { trip_id: string; ride_id: string; parked_confirmed: true; eta_minutes: number; seats: number })
   | (ShiftCommand<'decline_pickup_ride'> & { trip_id: string; ride_id: string })
@@ -329,7 +329,7 @@ const commandFields: Record<FleetOperationCommand['action'], readonly string[]> 
   start_trip: ['truck_id', 'origin', 'destination', 'odometer_start', 'notes'],
   end_trip: ['trip_id', 'relief_revision', 'odometer_end', 'notes', 'needs_pickup'],
   allow_pickup_offer: ['trip_id', 'sharing_confirmed'],
-  offer_pickup: ['trip_id', 'ride_trip_id', 'ride_checkin_id'], withdraw_pickup: ['trip_id', 'ride_id'],
+  offer_pickup: ['trip_id', 'ride_trip_id', 'ride_checkin_id', 'ride_relief_revision'], withdraw_pickup: ['trip_id', 'ride_id'],
   accept_pickup_ride: ['trip_id', 'ride_id', 'parked_confirmed', 'eta_minutes', 'seats'],
   decline_pickup_ride: ['trip_id', 'ride_id'],
   acknowledge_pickup: ['trip_id'], confirm_pickup: ['trip_id'], cancel_pickup: ['trip_id'],
@@ -379,6 +379,7 @@ export function fleetOperationCommandFrom(value: unknown): FleetOperationCommand
       result.trip_id = id(row.trip_id);
       result.ride_trip_id = id(row.ride_trip_id);
       result.ride_checkin_id = id(row.ride_checkin_id);
+      result.ride_relief_revision = revision(row.ride_relief_revision);
       if (result.ride_trip_id === result.trip_id || result.ride_checkin_id === result.checkin_id) throw Error('invalid_operations_ride');
       break;
     case 'withdraw_pickup':

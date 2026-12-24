@@ -87,14 +87,15 @@ declare
   v_trip uuid; v_ride_trip uuid; v_shift uuid; v_ride_shift uuid; v_offer public.fleet_operation_pickup_rides%rowtype;
   v_rider public.drivers%rowtype; v_driver public.drivers%rowtype;
   v_waiting public.fleet_operation_trips%rowtype; v_active public.fleet_operation_trips%rowtype;
-  v_eta numeric; v_seats numeric;
+  v_eta numeric; v_seats numeric; v_revision numeric;
 begin
-  if p_action is null or p_action not in ('allow_pickup_offer','offer_pickup','withdraw_pickup','accept_pickup_ride','decline_pickup_ride') then
+  if p_action is null or p_action not in ('cancel_pickup','allow_pickup_offer','offer_pickup','withdraw_pickup','accept_pickup_ride','decline_pickup_ride') then
     return public.fleet_operations_mutate_before_rides(p_actor_id,p_mode,p_request_id,p_action,p_data);
   end if;
   v_fields := array['expected_fleet_id','checkin_id','trip_id'] || case
+    when p_action='cancel_pickup' then array[]::text[]
     when p_action='allow_pickup_offer' then array['sharing_confirmed']
-    when p_action='offer_pickup' then array['ride_trip_id','ride_checkin_id']
+    when p_action='offer_pickup' then array['ride_trip_id','ride_checkin_id','ride_relief_revision']
     when p_action='accept_pickup_ride' then array['ride_id','parked_confirmed','eta_minutes','seats']
     else array['ride_id'] end;
   if p_request_id is null or jsonb_typeof(p_data) is distinct from 'object'
@@ -133,17 +134,21 @@ begin
     return jsonb_build_object('request_id',p_request_id,'action',p_action,'entity_id',v_previous.entity_id,'replayed',true);
   end if;
   v_now := clock_timestamp();
-  if (select count(*) from public.fleet_operation_requests where actor_id=p_actor_id
+  -- Cancellation can only close one existing request. Riders must be able
+  -- to stop sharing even at the normal hourly limit, without ending a shift.
+  if p_action<>'cancel_pickup' and (select count(*) from public.fleet_operation_requests where actor_id=p_actor_id
       and created_at>v_now-interval '1 hour') >= 300 then
     raise exception using errcode='P0001', message='operations_rate_limited';
   end if;
 
   v_trip := public.fleet_operations_uuid(p_data,'trip_id');
   v_shift := public.fleet_operations_uuid(p_data,'checkin_id');
-  if p_action='allow_pickup_offer' then
-    -- The scope already holds this driver's membership and fleet locks.
-    -- Never consent for another rider, another shift or a closed pickup.
-    update public.fleet_operation_trips t set pickup_offers_allowed=true
+  if p_action in ('allow_pickup_offer','cancel_pickup') then
+    -- Only the current rider may change this open pickup. Closing it also
+    -- clears permission and deletes any ride via the existing triggers.
+    update public.fleet_operation_trips t set pickup_offers_allowed=(p_action='allow_pickup_offer'),
+      pickup_pending=(p_action='allow_pickup_offer'),
+      pickup_acknowledged_at=case when p_action='allow_pickup_offer' then t.pickup_acknowledged_at else null end
       from public.fleet_operation_checkins c
       where t.id=v_trip and t.fleet_id=v_fleet and t.status='completed' and t.pickup_pending
         and t.driver_id=v_actor_driver and t.checkin_id=v_shift
@@ -153,9 +158,13 @@ begin
   else
     if p_action='offer_pickup' then
       v_ride_trip := public.fleet_operations_uuid(p_data,'ride_trip_id');
-      -- Handoffs retain the trip ID. Only the operator on the displayed
-      -- check-in may receive the offer the manager reviewed.
+      -- The trip and shift can both be identical after two exchanges.
+      -- The revision must still match the operator the manager reviewed.
       v_ride_shift := public.fleet_operations_uuid(p_data,'ride_checkin_id');
+      v_revision := public.fleet_operations_number(p_data,'ride_relief_revision',0,2147483647,true);
+      if v_revision<>trunc(v_revision) then
+        raise exception using errcode='P0001', message='invalid_request';
+      end if;
     else
       select * into v_offer from public.fleet_operation_pickup_rides
         where id=public.fleet_operations_uuid(p_data,'ride_id') and fleet_id=v_fleet and trip_id=v_trip;
@@ -191,7 +200,7 @@ begin
       join public.fleet_operation_trucks k on t.truck_id=k.id and t.fleet_id=k.fleet_id and k.active
       where t.id=v_ride_trip and t.fleet_id=v_fleet and t.driver_id=v_driver.id and t.status='active'
         and t.ended_at is null and t.relief_requested_at is null and c.checked_out_at is null and c.availability='on_trip'
-        and c.id=v_ride_shift
+        and c.id=v_ride_shift and (p_action<>'offer_pickup' or c.relief_revision=v_revision)
         and (p_mode='manager' or (c.id=v_shift and t.driver_id=v_actor_driver))
       for update of c,k,t;
     if not found or public.fleet_pickup_stop_key(v_waiting.destination)=''

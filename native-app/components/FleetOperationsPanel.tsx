@@ -250,9 +250,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   }, [data]);
 
   const send = (proof: FleetOperationsSnapshot, command: FleetOperationDraft) => {
-    const privacyExit = command.mode === 'driver'
-      && (command.action === 'check_out' || command.action === 'cancel_pickup' && !!proof.rides
-        || command.action === 'set_location_sharing' && !command.enabled);
+    const privacyExit = command.action === 'cancel_pickup' ? !!proof.rides : command.mode === 'driver'
+      && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
     void work.perform(proof, () => ({ command }), { privacyExit });
   };
   // The dialog confirms the exact board the user reviewed. Pause automatic
@@ -279,10 +278,10 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   const tripTrucks = fuelTrucks.filter(truck => !tripsByTruck.has(truck.id));
   const canStartTrip = myCheckin?.availability === 'available' && tripTrucks.length > 0;
   const beginForm = (kind: Form['kind'], truckId = '', tripId = '') => {
-    if (!data || disabled || !work.isCurrent(data)) return;
+    if (!data || disabled || rideDraft || !work.isCurrent(data)) return;
     if (kind === 'trip' && !canStartTrip) return;
     if (kind === 'fuel' && !fuelTrucks.length) return;
-    setRideDraft(null); setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
+    setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
   };
   const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
   const odometerLabel = form?.kind === 'trip' ? copy.odometerStart : form?.kind === 'arrival' ? copy.odometerEnd : copy.odometer;
@@ -362,9 +361,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   };
 
   const reservedTrips = new Set(data?.rides?.map(ride => ride.ride_trip_id));
-  // A key exchange preserves the trip ID. Pin offers to the driver's displayed shift too.
+  // A truck can return to the same operator on the same shift after two key exchanges.
   const drivingShifts = new Map(data?.checkins.filter(row => row.availability === 'on_trip' && !row.relief && !row.pickup)
-    .map(row => [row.driver_id, row.id]));
+    .map(row => [row.driver_id, row]));
   const rideShifts = new Map(data?.active_trips.map(row => [row.id, drivingShifts.get(row.driver_id)]));
   const managerRide = (request: { checkinId: string; name: string | null; pickup: FleetPickup },
     candidates: typeof stops[number]['trips']) => {
@@ -383,18 +382,19 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     </View>;
     const available = candidates.flatMap(trip => {
       const shift = rideShifts.get(trip.id);
-      return shift && shift !== checkinId && !reservedTrips.has(trip.id) ? [{ trip, shift }] : [];
+      return shift && shift.relief_revision !== undefined && shift.id !== checkinId && !reservedTrips.has(trip.id)
+        ? [{ trip, checkin: shift.id, revision: shift.relief_revision }] : [];
     });
     if (!available.length) return null;
     if (pickerTrip !== pickup.trip_id) return <Button label={copy.offerPickup} disabled={disabled}
       accessibilityLabel={formatString(copy.offerLabel, details)}
       onPress={() => { if (work.isCurrent(data)) setPickerTrip(pickup.trip_id); }} />;
     return <View style={styles.picker}>
-      {available.map(({ trip, shift }) => {
+      {available.map(({ trip, checkin, revision }) => {
         const unit = trip.unit, driver = trip.driver || copy.unknownDriver;
         return <Button key={trip.id} label={formatString(copy.pickupMatchUnit, { unit, driver })} disabled={disabled}
           onPress={() => confirmBoardAction(copy.offerPickup, formatString(copy.offerDetail, { ...details, driver, unit }),
-            { ...target, action: 'offer_pickup', ride_trip_id: trip.id, ride_checkin_id: shift })} />;
+            { ...target, action: 'offer_pickup', ride_trip_id: trip.id, ride_checkin_id: checkin, ride_relief_revision: revision })} />;
       })}
       <Button label={copy.cancel} onPress={() => setPickerTrip(null)} />
     </View>;
@@ -423,7 +423,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     const decline = ride.accepted_at ? copy.cancelRide : copy.declineRide;
     return <View style={styles.handoffBox}>
       <Text style={styles.cardTitle}>{formatString(copy.pickupPlace, { destination: trip.destination })}</Text>
-      {!!rider && <Text style={styles.route}>{rider}</Text>}
+      <Text style={styles.route}>{rider?.trim() || copy.riderUnavailable}</Text>
       <RideSummary data={data} ride={ride} />
       <Text style={styles.small}>{copy.rideEndHint}</Text>
       {work.pickupUpdating && <Text style={styles.small}>{copy.pickupUpdating}</Text>}
@@ -698,9 +698,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
               </View>
               {driverPickupCard(checkin)}
               <View style={styles.actions}>
-                {trip ? <Button label={copy.endTrip} primary disabled={disabled || !!checkin.relief} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
+                {trip ? <Button label={copy.endTrip} primary disabled={disabled || !!rideDraft || !!checkin.relief} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
                   : <Button label={copy.startTrip} primary disabled={disabled || !canStartTrip} onPress={() => beginForm('trip')} />}
-                <Button label={copy.addFuel} disabled={disabled || !fuelTrucks.length} onPress={() => beginForm('fuel', fuelTruck?.id)} />
+                <Button label={copy.addFuel} disabled={disabled || !!rideDraft || !fuelTrucks.length} onPress={() => beginForm('fuel', fuelTruck?.id)} />
               </View>
               {!data.trucks.length ? <Text style={styles.detail}>{copy.noTrucks}</Text>
                 : !fuelTrucks.length ? <View style={styles.stats}><Stat label={copy.truckInactive} value={data.trucks.length} /></View>
