@@ -1,6 +1,6 @@
 # Security reporting
 
-Report suspected product vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/pacheco415/Occulert/security/advisories/new). Include the affected component and source commit or app build, reproduction steps using synthetic accounts, expected behavior, and the observed security impact. Do not open a public issue containing exploit details before coordinated review.
+Report suspected product vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/pacheco415/Occulert/security/advisories/new). If that page is unavailable, email hello@occulert.com with the affected component and ask for a secure reporting channel before sharing details. Include the affected component and source commit or app build, reproduction steps using synthetic accounts, expected behavior, and the observed security impact. Do not open a public issue containing exploit details before coordinated review.
 
 Never include access tokens, service-role keys, passwords, driver identity, exact location, personal media, raw motion, or customer records. Redact logs and use synthetic data. If a credential has escaped, revoke or rotate it using its provider; removing it from a current file does not revoke it.
 

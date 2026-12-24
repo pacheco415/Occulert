@@ -216,3 +216,22 @@ test('repeated offline browser experiment is isolated, bounded and failure prese
   assert.ok(guard >= 0 && guard < repeated.indexOf('- uses: actions/checkout'));
   assert.doesNotMatch(repeated, /continue-on-error|secrets\.|DATABASE_URL|supabase db|needs:|--timeout=/);
 });
+
+test('security analysis always scans the checkout and limits only CodeQL to public repos', () => {
+  const source = readFileSync(new URL('../.github/workflows/codeql.yml', import.meta.url), 'utf8');
+  const jobs = source.split('\njobs:\n')[1];
+  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), ['analyze']);
+  assert.match(source, /^  push:\n    branches: \[main\]/m);
+  assert.match(source, /^  pull_request:\n    branches: \[main\]/m);
+  assert.match(source, /^  schedule:/m);
+  assert.doesNotMatch(source, /continue-on-error|secrets\.|pull_request_target/);
+  assert.match(jobs, /persist-credentials: false/);
+  const local = jobs.split('      - if:')[0];
+  assert.doesNotMatch(local, /\bif:|github\.event\.repository\.private/);
+  assert.match(local, /set -euo pipefail/);
+  assert.match(local, /[a-f0-9]{64}  opengrep' \| sha256sum --check --strict/);
+  assert.match(local, /[a-f0-9]{64}  gitleaks\.tar\.gz' \| sha256sum --check --strict/);
+  assert.match(local, /^          python3 scripts\/security-scan\.py "\$tools"$/m);
+  const gated = [...jobs.matchAll(/- if: github\.event\.repository\.private != true\n        uses: github\/codeql-action\/(\w+)@/g)];
+  assert.deepEqual(gated.map(m => m[1]), ['init', 'analyze']);
+});
