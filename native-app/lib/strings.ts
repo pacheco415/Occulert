@@ -7,6 +7,7 @@ import { fleetStrings } from './strings/fleet.ts';
 import { fleetOperationsStrings } from './strings/fleet-operations.ts';
 import { historyStrings } from './strings/history.ts';
 import { settingsStrings, preDriveStrings } from './strings/settings.ts';
+export { spokenAlertStrings } from './strings/spokenAlert.ts';
 export { formatString, templatePlaceholders } from './strings/format.ts';
 
 export const en = {
