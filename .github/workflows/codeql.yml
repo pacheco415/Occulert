@@ -1,4 +1,4 @@
-name: CodeQL
+name: Security analysis
 on:
   push:
     branches: [main]
@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
 jobs:
+  # Controlled TestFlight requires codeql.yml / analyze on the exact main SHA.
   analyze:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -18,8 +19,34 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Verify security tools and scan the checkout
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(mktemp -d)"
+          trap 'rm -rf "$tools"' EXIT
+          (
+            cd "$tools"
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o opengrep \
+              https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o gitleaks.tar.gz \
+              https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+            echo 'c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74  opengrep' | sha256sum --check --strict
+            echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check --strict
+            tar -xzf gitleaks.tar.gz gitleaks
+            chmod 700 opengrep gitleaks
+          )
+          python3 scripts/security-scan.py "$tools"
+      # Keep GitHub code scanning in addition to the local checks while public.
+      - if: ${{ !cancelled() && github.event.repository.private != true && steps.checkout.outcome == 'success' }}
+        id: codeql_init
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: javascript-typescript
           build-mode: none
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      - if: ${{ !cancelled() && github.event.repository.private != true && steps.codeql_init.outcome == 'success' }}
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
