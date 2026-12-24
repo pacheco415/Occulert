@@ -70,6 +70,41 @@ test('readiness snapshot preserves factual values without assigning a score', ()
   assert.equal('score' in snapshot, false);
 });
 
+test('HRV requires a valid value and an observation in the seven days ending at the snapshot', () => {
+  const capturedAt = new Date('2026-12-24T08:00:00Z');
+  const start = capturedAt.getTime() - 7 * 24 * hour;
+  const make = (startDate, quantity = 44.17) => createHealthReadinessSnapshot({
+    capturedAt, sleepSamples: [{ startDate: new Date(capturedAt.getTime() - hour), endDate: capturedAt, value: 3 }],
+    latestHrvSample: { startDate, quantity },
+  });
+  for (const valid of [new Date(start), capturedAt]) {
+    const snapshot = make(valid);
+    assert.equal(snapshot.latestHrvMs, 44.2);
+    assert.equal(snapshot.latestHrvAt, valid.toISOString());
+    assert.ok(isHealthReadinessSnapshot(snapshot));
+  }
+  for (const [at, quantity] of [
+    ['bad date', 42], [new Date(start - 1), 42], [new Date(capturedAt.getTime() + 1), 42],
+    [capturedAt, -1], [capturedAt, NaN], [capturedAt, 0.01], [capturedAt, Number.MAX_VALUE],
+  ]) {
+    const snapshot = make(at, quantity);
+    assert.equal(snapshot.latestHrvMs, null);
+    assert.equal(snapshot.latestHrvAt, null);
+    assert.equal(snapshot.sleepMinutes24h, 60);
+    assert.ok(isHealthReadinessSnapshot(snapshot));
+  }
+});
+
+test('saved HRV windows are checked against capture time and require a matching pair', () => {
+  const pair = { capturedAt: '2026-12-24T08:00:00.000Z', sleepMinutes24h: 90,
+    latestHrvMs: 50, latestHrvAt: '2026-12-23T08:00:00.000Z' };
+  for (const invalid of [
+    { latestHrvAt: null }, { latestHrvMs: null },
+    { latestHrvAt: '2026-12-24T08:00:00.001Z' }, { latestHrvAt: '2026-12-17T07:59:59.999Z' },
+  ]) assert.equal(isHealthReadinessSnapshot({ ...pair, ...invalid }), false);
+  assert.ok(isHealthReadinessSnapshot(pair));
+});
+
 test('HealthKit source is read-only, foreground-only, local-only, and disclosed', () => {
   const appConfig = JSON.parse(readFileSync(new URL('../native-app/app.json', import.meta.url), 'utf8'));
   const healthPlugin = appConfig.expo.plugins.find(item => Array.isArray(item)

@@ -174,3 +174,50 @@ test('older SDK guard, main-actor observer and parked diagnostics remain metadat
   assert.match(module, /getSupportedMultiCamDeviceSets/);
   assert.match(read('components/ParkedReadinessCard.tsx'), /<CameraDirectionDiagnostics map=\{direction\}/);
 });
+
+test('the parked capture window counts both streams and measures driver silence through the final instant', t => {
+  if (spawnSync('swiftc', ['--version']).error?.code === 'ENOENT') return t.skip('Swift compiler unavailable');
+  const dir = mkdtempSync(join(tmpdir(), 'occulert-frame-window-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const main = join(dir, 'main.swift'), executable = join(dir, 'check');
+  writeFileSync(main, read(ios + 'OcculertFrameWindow.swift') + `
+var ms: UInt64 = 100
+let window = OcculertFrameWindow { ms * 1_000_000 }
+window.record(driver: true)
+precondition(window.finish() == nil)
+window.begin()
+window.record(driver: false)
+ms = 500
+let empty = window.finish()!
+precondition(empty.frontFrames == 0 && empty.roadFrames == 1)
+precondition(empty.frontMaxSilenceMs == nil && empty.frontEndSilenceMs == nil)
+window.begin()
+ms = 560
+window.record(driver: true)
+ms = 950
+window.record(driver: false)
+ms = 1000
+let stalled = window.finish()!
+precondition(stalled.frontFrames == 1 && stalled.roadFrames == 1)
+precondition(stalled.frontMaxSilenceMs == 440 && stalled.frontEndSilenceMs == 440)
+window.record(driver: true)
+precondition(window.finish() == nil)
+window.begin()
+ms = 1050
+window.record(driver: true)
+ms = 1230
+window.record(driver: true)
+ms = 1240
+precondition(window.elapsedMs == 240)
+let middle = window.finish()!
+precondition(middle.frontFrames == 2 && middle.roadFrames == 0)
+precondition(middle.frontMaxSilenceMs == 180 && middle.frontEndSilenceMs == 10)
+window.begin()
+ms = 1500
+window.record(driver: true)
+let startup = window.finish()!
+precondition(startup.frontMaxSilenceMs == 260 && startup.frontEndSilenceMs == 0)
+`);
+  execFileSync('swiftc', ['-module-cache-path', join(dir, 'cache'), main, '-o', executable], { timeout: 60000 });
+  execFileSync(executable, [], { timeout: 5000 });
+});

@@ -17,6 +17,7 @@ func frame(_ body: () throws -> Void) rethrows {
 }
 
 var t = 1000.0
+run.begin(at: t)
 var lens = "outer"
 var calls = 0
 func sample(_ owner: String = "one", interval: Double = normal, offset: Double = 0,
@@ -66,6 +67,7 @@ do { try sample(during: { throw Failure.detector }); fatalError("unexpected infe
 catch Failure.detector {}
 t = 1500
 sample(during: { lens = "inner" })
+precondition(run.read().lensChanged)
 precondition(run.read().lastDriver == 1300)
 t = 1600
 sample(during: { t += 501 })
@@ -76,6 +78,7 @@ try sample()
 precondition(run.read().scalar.isEmpty && run.read().lastDriver == 1300)
 precondition(calls == 7 && disposals == delivered)
 let next = Run("two")
+next.begin(at: 0)
 next.analyze(owner: "one", capture: t, interval: normal, now: { t }, lens: { lens }) {
   fatalError("stale owner")
 }
@@ -94,6 +97,7 @@ precondition(Run.eye(0) == 0 && Run.eye(1) == 1 && Run.eye(0.5) == 0.5)
 // inference before the first rear callback and after the second one.
 func overlapTrial(driver: Double, rearFirst: Bool) -> Run.Snapshot {
   let trial = Run("clock")
+  trial.begin(at: 0)
   func analyze(_ at: Double, _ now: Double, face: Bool, right: Double) {
     trial.analyze(owner: "clock", capture: at, interval: normal, now: { now }, lens: { "outer" }) {
       ["faceFound": face, "leftEyeOpenProbability": 0.0, "rightEyeOpenProbability": right]
@@ -126,3 +130,54 @@ for rearFirst in [true, false] {
     precondition(observed.withFace == 2 && observed.withBothEyes == 1 && observed.scalar.isEmpty)
   }
 }
+
+func submit(_ run: Run, _ t: Double, _ lens: String? = "outer", now: Double? = nil) {
+  run.analyze(owner: run.owner, capture: t, interval: normal, now: { now ?? t }, lens: { lens }) {
+    ["faceFound": false]
+  }
+}
+
+func window(first: Double, last: Double, finish: Double, change: Bool = false) -> Run.Snapshot {
+  let trial = Run("window")
+  trial.begin(at: 0)
+  submit(trial, -1, now: 0)
+  precondition(trial.read().lastDriver == nil)
+  submit(trial, first)
+  precondition(trial.enable(at: first) == (first <= 500))
+  for t in stride(from: 800.0, through: 4200, by: 200) { submit(trial, t) }
+  submit(trial, last)
+  if change { submit(trial, last + 1, nil) } // A throttled observation still matters.
+  trial.finish(lens: "outer", now: { finish })
+  let result = trial.read()
+  trial.finish(lens: nil, now: { finish + 600 })
+  precondition(trial.read().stopped == result.stopped && result.scalar.isEmpty && !result.active)
+  return result
+}
+let exact = window(first: 500, last: 4500, finish: 5000)
+precondition(exact.stopped == "finished" && exact.elapsed == 5000 && exact.maxGap == 500)
+precondition(window(first: 501, last: 4500, finish: 5000).stopped == "driverGap")
+precondition(window(first: 499, last: 4499, finish: 5000).stopped == "driverGap")
+precondition(window(first: 500, last: 4500, finish: 4999).stopped == "driverGap")
+precondition(window(first: 500, last: 4500, finish: 5000, change: true).stopped == "direction")
+
+for gap in [600.0, 601] {
+  for phase in ["start", "middle", "end"] {
+    let trial = Run("rear")
+    trial.begin(at: 0)
+    submit(trial, 0)
+    precondition(trial.enable(at: 100))
+    let first = phase == "start" ? 100 + gap : 200
+    let second = first + (phase == "middle" ? gap : 100)
+    trial.countRear(capture: first, now: first)
+    trial.countRear(capture: second, now: second)
+    trial.remove("planned", at: second + (phase == "end" ? gap : 100))
+    precondition(trial.read().road == (gap > 600 ? "rearGap" : "planned"))
+  }
+}
+
+let aborted = Run("aborted")
+aborted.begin(at: 0)
+submit(aborted, 0)
+aborted.stop("interrupted")
+aborted.finish(lens: "outer", now: { 5000 })
+precondition(aborted.read().stopped == "interrupted")

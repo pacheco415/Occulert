@@ -18,3 +18,5 @@ module.exports = async function handler(request, response) {
     return json(response, 503, { error: 'apple_unavailable' });
   }
 };
+
+module.exports = require('../provider-budget').withProviderBudget(module.exports);

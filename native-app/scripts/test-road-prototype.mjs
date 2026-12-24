@@ -82,17 +82,28 @@ test('direction change latches road off, driver snapshots keep arriving and an o
 });
 
 const finished = {
-  active: false, end: 'finished', road: 'planned', drivers: 3, after: 1,
-  rearFrames: 2, overlapped: true, gapMs: 500, withFace: 0, withBothEyes: 0,
+  active: false, end: 'finished', road: 'planned', drivers: 12, after: 4,
+  rearFrames: 8, overlapped: true, gapMs: 500, elapsedMs: 5000, withFace: 0, withBothEyes: 0,
+  ageMs: 100, inferenceMs: 50,
 };
 test('completed camera transport requires actual overlap, timely driver samples and planned removal', () => {
   assert.equal(completedLabRun(finished), true, 'no face is a valid classifier output');
   for (const patch of [
     { active: true }, { end: 'interrupted' }, { road: 'heat' }, { after: 0 }, { drivers: 2 },
     { rearFrames: 1 }, { overlapped: false }, { overlapped: undefined }, { gapMs: 1800 },
-    { gapMs: 0 }, { gapMs: NaN }, { withFace: 4 }, { withBothEyes: 1 }, { after: 0.5 },
+    { gapMs: 0 }, { gapMs: NaN }, { withFace: 13 }, { withBothEyes: 1 }, { after: 0.5 },
+    { elapsedMs: undefined }, { elapsedMs: 4999 }, { elapsedMs: Infinity },
+    { drivers: 3, after: 1 }, { gapMs: 300 }, { ageMs: 501 }, { inferenceMs: 101 },
+    { ageMs: NaN }, { inferenceMs: -1 },
   ]) assert.equal(completedLabRun({ ...finished, ...patch }), false);
   assert.match(read('components/CameraLab.tsx'), /const complete = completedLabRun\(value\)/);
+});
+
+test('camera coverage counts both boundary gaps and needs a full five seconds', () => {
+  const exact = { ...finished, drivers: 9 };
+  assert.equal(completedLabRun(exact), true);
+  assert.equal(completedLabRun({ ...exact, elapsedMs: 5001 }), false);
+  assert.equal(completedLabRun({ ...exact, drivers: 8 }), false);
 });
 
 test('a map change after rear removal still invalidates a delayed final report', async () => {

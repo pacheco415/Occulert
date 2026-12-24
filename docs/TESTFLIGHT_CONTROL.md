@@ -47,7 +47,7 @@ concurrency group without cancelling an operation already in progress.
 
 For the exact source merge, it requires the newest main-push runs of Site
 Audit, Browser Smoke Tests, Native App Typecheck, Event PostgreSQL Concurrency,
-and CodeQL to succeed, including all expected jobs. A newer pending, skipped,
+and Security analysis to succeed, including all expected jobs. A newer pending, skipped,
 failed or cancelled run cannot be hidden by an older success. It separately
 finds the unique PR whose `merge_commit_sha` is the source SHA and verifies
 its exact head's successful **CI Policy / Reject CI skip tokens** run. That
@@ -64,6 +64,33 @@ five main-workflow checks and merged-PR policy proof run for each commit. Main
 is read again after both proofs and immediately before an EAS mutation.
 GitHub read access is limited to contents, Actions and pull
 requests. Checkout does not persist its token.
+
+### Security analysis
+
+The existing `codeql.yml` workflow keeps one required `analyze` job. On every
+run, digest-verified OpenGrep checks tracked JavaScript and TypeScript (excluding
+vendor code and declaration files) against the local rules in
+`.github/security/occulert.yml`. Gitleaks scans the current checkout. These
+checks stop on new findings or tool failures. They do not upload reports. Reproduce
+findings privately using the pinned tool versions and `python3 scripts/security-scan.py /path/to/tools`.
+The directory must contain the `opengrep` and `gitleaks` executables.
+
+The scanner recognizes reviewed syntax probes and synthetic test data by
+rule, path and exact source digest, once per statement. The tenant test digest
+includes its column allowlist. For asset manifests, the scanner recomputes each
+flagged checksum from the referenced file. If a fixture changes, inspect the
+actual change before updating a digest. Never paste credential findings into
+a PR or a public log. Run `gitleaks dir --redact=100 --ignore-gitleaks-allow -v .`
+in a private checkout to locate possible credentials.
+
+While the repository is public, the same job also runs GitHub CodeQL. The
+local checks cover different patterns and do not replace GitHub's alert history,
+push protection or full-history scanning. Before changing visibility, confirm
+the plan enforces the existing ruleset on private repositories. Verify the
+protected main branch and all six checks after the switch. A private repository
+on a personal Free plan will block this release control.
+
+### Release credentials
 
 The existing Expo secret is present only on the EAS command steps. It is not
 available during dependency installation, source checks alone, or artifact

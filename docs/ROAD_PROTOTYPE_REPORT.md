@@ -68,10 +68,18 @@ cannot change which interval the frame belongs to. The rear counter rejects
 missing image buffers, pre-admission frames, duplicate or decreasing timestamps,
 future frames and frames more than 500 ms old.
 
-The five-second check also rejects a driver gap over 500 ms between accepted
-samples or at the end. A changed direction map or observed driver lens switch
-invalidates the result even after planned removal. The 500 ms limit is for
-this short experiment only. It has no effect on monitoring or driving alerts.
+The five-second check rejects a driver gap over 500 ms from the start request
+to the first capture, between accepted samples, or through the final check.
+The final decision and the last sample update use the same lock. A lens change
+observed during inference or on a throttled frame invalidates the run even
+if the original lens returns. Rear gaps over 600 ms from admission through
+planned removal remain failures when a later frame arrives between timer
+checks. These limits apply only to this parked experiment.
+
+The screen requires elapsed time from the native run. Older lab builds lack
+this evidence. For N samples, the N+1 intervals including both boundaries
+must be able to cover the elapsed time at the reported maximum gap. Missing
+or inconsistent timing data cannot count as a completed test.
 
 The display separates driver sample counts, faces found and samples with
 both eye probabilities available. A closed eye can have a valid probability

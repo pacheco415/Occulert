@@ -28,7 +28,15 @@ export async function loadStoredHealthReadiness(): Promise<HealthReadinessSnapsh
     const raw = await SecureStore.getItemAsync(HEALTH_READINESS_KEY, SECURE_OPTIONS);
     if (readRevision !== summaryRevision) return null;
     const parsed: unknown = raw ? JSON.parse(raw) : null;
-    return isHealthReadinessSnapshot(parsed) ? parsed : null;
+    if (isHealthReadinessSnapshot(parsed)) return parsed;
+    // Older summaries could store just one half of an HRV observation.
+    // Keep the dated sleep total and removal controls without rewriting storage.
+    if (!parsed || typeof parsed !== 'object' || !('capturedAt' in parsed) || !('sleepMinutes24h' in parsed)) return null;
+    const sleepOnly = {
+      capturedAt: parsed.capturedAt, sleepMinutes24h: parsed.sleepMinutes24h,
+      latestHrvMs: null, latestHrvAt: null,
+    };
+    return isHealthReadinessSnapshot(sleepOnly) ? sleepOnly : null;
   } catch {
     return null;
   }

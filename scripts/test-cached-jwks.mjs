@@ -414,7 +414,7 @@ function fakeBudget() {
   let elapsed = 0;
   const module = { exports: {} };
   vm.runInNewContext(readFileSync(new URL('../api/_lib/provider-budget.js', import.meta.url), 'utf8'), { module,
-    require: name => name === 'node:perf_hooks' ? { performance: { now: () => elapsed } } : require(name), console: { error() {} } });
+    require: name => name === './preview-database' ? require('../api/_lib/preview-database') : name === 'node:perf_hooks' ? { performance: { now: () => elapsed } } : require(name), console: { error() {} } });
   return { lib: module.exports, set: value => { elapsed = value; }, response: () => ({ statusCode: 200, setHeader() {} }) };
 }
 

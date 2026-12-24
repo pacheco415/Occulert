@@ -114,7 +114,12 @@ export async function sendAlertToWatch(payload: WatchAlertPayload): Promise<Watc
     try {
       mod.sendMessage(
         message,
-        () => settle(true),
+        // AlertReceiver confirms receipt explicitly. A callback alone doesn't
+        // establish delivery, and even a receipt can't confirm a wrist tap.
+        reply => settle(
+          typeof reply === 'object' && reply !== null &&
+          'received' in reply && reply.received === true,
+        ),
         () => settle(false),
       );
     } catch {

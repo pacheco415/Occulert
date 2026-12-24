@@ -56,7 +56,8 @@ final class OcculertCameraLab {
       guard withinBudget, front.input.device.activeFormat.isMultiCamSupported,
             back.activeFormat.isMultiCamSupported else { return "budget" }
       let value = run.read()
-      guard value.active, !value.lensChanged, let last = value.lastDriver, labNow() - last <= 500,
+      guard value.active, !value.lensChanged, value.maxGap <= 500,
+            let last = value.lastDriver, (0...500).contains(labNow() - last),
             value.lens == lens, session.isRunning, !session.isInterrupted else { return "gap" }
       return nil
     }
@@ -152,6 +153,7 @@ final class OcculertCameraLab {
         throw LabError.configuration
       }
       g.start = labNow()
+      g.run.begin(at: g.start)
       g.session.startRunning()
       guard g.session.isRunning, g.run.read().active else { throw LabError.configuration }
       let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -177,10 +179,10 @@ final class OcculertCameraLab {
       g.run.stop("unavailable")
       stop(g.run.owner)
     } else if now - g.start >= 5000 {
-      let current = !state.lensChanged && g.directions.snapshot().sequence == g.sequence
-        && state.lens == g.front.lens() && (state.road != "planned" || state.lens == g.offeredLens)
-      let timely = (0...500).contains(now - (state.lastDriver ?? -.infinity)) && state.maxGap <= 500
-      g.run.stop(!current ? "direction" : (timely ? "finished" : "driverGap"))
+      let lens = g.front.lens()
+      let current = g.directions.snapshot().sequence == g.sequence
+        && (state.road != "planned" || lens == g.offeredLens)
+      g.run.finish(lens: current ? lens : nil, now: labNow)
       stop(g.run.owner)
     } else if g.directions.snapshot().sequence != g.sequence {
       g.shed("direction")
@@ -188,7 +190,7 @@ final class OcculertCameraLab {
       g.shed("load")
     } else if g.rear != nil {
       if let reason = g.rejection() { g.shed(reason) }
-      else if now - (state.lastRear ?? g.admitted) > 600 { g.shed("rearGap") }
+      else if state.rearGap || now - (state.lastRear ?? g.admitted) > 600 { g.shed("rearGap") }
       // Exercise road-only teardown every run, even if the phone stays cool.
       else if now - g.start >= 3000 { g.shed("planned") }
     } else if now - g.start >= 2500 { g.shed("timeout") }
@@ -229,7 +231,8 @@ final class OcculertCameraLab {
     ["owner": g.run.owner, "sequence": g.sequence, "active": value.active, "end": value.stopped,
      "drivers": value.drivers, "rearFrames": value.rear, "road": value.road, "after": value.afterRemoval,
      "overlapped": value.overlapped, "withFace": value.withFace, "withBothEyes": value.withBothEyes,
-     "ageMs": value.maxAge, "inferenceMs": value.maxInference, "gapMs": value.maxGap]
+     "ageMs": value.maxAge, "inferenceMs": value.maxInference, "gapMs": value.maxGap,
+     "elapsedMs": value.elapsed]
   }
 
   func stop(_ owner: String?) {

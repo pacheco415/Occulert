@@ -55,6 +55,7 @@ function formatUpdated(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return strings.preDrive.health.unknownUpdated;
   return date.toLocaleString(undefined, {
+    year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -233,6 +234,10 @@ export default function PreDriveScreen() {
             <Text style={styles.healthDescription}>{strings.preDrive.health.description}</Text>
 
             {healthSnapshot && (
+              <Text style={styles.healthUpdated}>{formatString(strings.preDrive.health.updated, { time: formatUpdated(healthSnapshot.capturedAt) })}</Text>
+            )}
+
+            {healthSnapshot && (
               <View style={styles.healthMetrics}>
                 <View style={styles.healthMetric}>
                   <Text style={styles.healthMetricLabel}>{strings.preDrive.health.sleepLabel}</Text>
@@ -248,10 +253,6 @@ export default function PreDriveScreen() {
                   )}
                 </View>
               </View>
-            )}
-
-            {healthSnapshot && (
-              <Text style={styles.healthUpdated}>{formatString(strings.preDrive.health.updated, { time: formatUpdated(healthSnapshot.capturedAt) })}</Text>
             )}
 
             {healthAvailable === false ? (
@@ -387,7 +388,7 @@ const styles = StyleSheet.create({
   healthMetricLabel: { color: colors.textMuted, fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
   healthMetricValue: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 5 },
   healthMetricTime: { color: colors.textMuted, fontSize: 9, marginTop: 4 },
-  healthUpdated: { color: colors.textMuted, fontSize: 10, marginTop: 8 },
+  healthUpdated: { color: colors.textSecondary, fontSize: 13, lineHeight: 19, marginTop: 8 },
   healthButton: {
     minHeight: 48,
     flexDirection: 'row',

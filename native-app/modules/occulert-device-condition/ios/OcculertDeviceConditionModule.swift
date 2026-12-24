@@ -3,13 +3,13 @@ import Foundation
 import AVFoundation
 
 private final class OcculertFrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-  private let lock = NSLock()
-  private var value = 0
+  private let window: OcculertFrameWindow
+  private let driver: Bool
 
-  var count: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return value
+  init(window: OcculertFrameWindow, driver: Bool) {
+    self.window = window
+    self.driver = driver
+    super.init()
   }
 
   func captureOutput(
@@ -17,9 +17,7 @@ private final class OcculertFrameCounter: NSObject, AVCaptureVideoDataOutputSamp
     didOutput sampleBuffer: CMSampleBuffer,
     from connection: AVCaptureConnection
   ) {
-    lock.lock()
-    value += 1
-    lock.unlock()
+    window.record(driver: driver)
   }
 }
 
@@ -30,6 +28,8 @@ private struct OcculertMultiCamGraph {
   let backDevice: AVCaptureDevice
   let frontConnection: AVCaptureConnection
   let backConnection: AVCaptureConnection
+  let window: OcculertFrameWindow
+  // Video outputs keep weak references to their delegates.
   let frontCounter: OcculertFrameCounter
   let backCounter: OcculertFrameCounter
 }
@@ -59,6 +59,7 @@ public final class OcculertDeviceConditionModule: Module {
   private let lab = OcculertCameraLab()
   #endif
   private let cameraInterruptions = OcculertCameraInterruptions()
+  private let audioRoute = OcculertAudioRoute()
   private let stabilityQueue = DispatchQueue(
     label: "com.occulert.camera-stability",
     qos: .userInitiated
@@ -67,7 +68,12 @@ public final class OcculertDeviceConditionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OcculertDeviceCondition")
 
-    Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged")
+    Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged", "audioRouteChanged")
+    AsyncFunction("getAudioOutput") { () -> String in OcculertAudioRoute.current() }
+    OnStartObserving("audioRouteChanged") { [weak self] in
+      self?.audioRoute.start { [weak self] in self?.sendEvent("audioRouteChanged") }
+    }
+    OnStopObserving("audioRouteChanged") { [weak self] in self?.audioRoute.stop() }
     OnCreate { [weak self] in
       self?.frontCameraIdentity.onChange = { [weak self] event in
         self?.sendEvent("frontCameraChanged", event)
@@ -158,6 +164,7 @@ public final class OcculertDeviceConditionModule: Module {
   }
 
   private func shutdownObservers() {
+    audioRoute.stop()
     frontCameraIdentity.shutdown()
     cameraInterruptions.shutdown()
     DispatchQueue.main.async { [directions] in directions.shutdown() }
@@ -216,8 +223,8 @@ public final class OcculertDeviceConditionModule: Module {
   }
 
   /**
-   Runs both video streams for a short parked test. Only frame counts and
-   device-pressure labels leave this function. If resource pressure rises,
+   Runs both video streams for a short parked test. Only counts, scalar
+   gap measurements and resource labels leave this function. If resource pressure rises,
    the rear connection is disabled while the front stream keeps running.
    */
   private static func runMultiCamStabilityTest(requestedDurationMs: Int, directions: OcculertCameraDirections) -> [String: Any] {
@@ -229,8 +236,6 @@ public final class OcculertDeviceConditionModule: Module {
       guard hardwareCost <= 1, configuredPressureCost <= 1 else {
         return stabilityResult(
           state: "overBudget",
-          elapsedMs: 0,
-          graph: graph,
           hardwareCost: hardwareCost,
           configuredPressureCost: configuredPressureCost,
           maxPressureLevel: "unknown",
@@ -239,7 +244,6 @@ public final class OcculertDeviceConditionModule: Module {
         )
       }
 
-      let startedAt = Date()
       var rearDisabledForProtection = false
       var maxPressureLevel = "nominal"
       var maxPressureRank = 0
@@ -247,12 +251,14 @@ public final class OcculertDeviceConditionModule: Module {
       var maxThermalRank = thermalRank(maxThermalState)
 
       guard directions.snapshot().sequence == graph.directionSequence else { return stabilityResult(state: "notAvailable") }
+      // Retain both weakly held sample delegates for the entire test.
+      defer { withExtendedLifetime((graph.frontCounter, graph.backCounter)) {} }
+      graph.window.begin()
       graph.session.startRunning()
       guard graph.session.isRunning else {
         return stabilityResult(
           state: "sessionFailed",
-          elapsedMs: 0,
-          graph: graph,
+          summary: graph.window.finish(),
           hardwareCost: hardwareCost,
           configuredPressureCost: configuredPressureCost,
           maxPressureLevel: "unknown",
@@ -264,7 +270,7 @@ public final class OcculertDeviceConditionModule: Module {
         if graph.session.isRunning { graph.session.stopRunning() }
       }
 
-      while Int(Date().timeIntervalSince(startedAt) * 1_000) < durationMs {
+      while graph.window.elapsedMs < durationMs {
         let pressure = highestPressureLevel(
           graph.frontDevice.systemPressureState.level,
           graph.backDevice.systemPressureState.level
@@ -292,31 +298,32 @@ public final class OcculertDeviceConditionModule: Module {
           rearDisabledForProtection = true
         }
 
-        if !graph.session.isRunning { break }
+        if !graph.session.isRunning || graph.session.isInterrupted {
+          return stabilityResult(state: "sessionFailed", summary: graph.window.finish())
+        }
         Thread.sleep(forTimeInterval: 0.1)
       }
 
-      if directions.snapshot().sequence != graph.directionSequence { rearDisabledForProtection = true }
-      let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1_000)
+      guard directions.snapshot().sequence == graph.directionSequence,
+            let summary = graph.window.finish() else { return stabilityResult(state: "notAvailable") }
       let state: String
-      if graph.frontCounter.count == 0 {
-        state = "driverStreamFailed"
-      } else if rearDisabledForProtection || graph.backCounter.count == 0 {
-        state = "driverOnlyFallback"
-      } else if !graph.session.isRunning {
+      if !graph.session.isRunning || graph.session.isInterrupted {
         state = "sessionFailed"
+      } else if summary.frontFrames == 0 {
+        state = "driverStreamFailed"
+      } else if rearDisabledForProtection || summary.roadFrames == 0 {
+        state = "driverOnlyFallback"
       } else {
         state = "passed"
       }
       return stabilityResult(
         state: state,
-        elapsedMs: elapsedMs,
-        graph: graph,
+        summary: summary,
         hardwareCost: hardwareCost,
         configuredPressureCost: configuredPressureCost,
         maxPressureLevel: maxPressureLevel,
         thermalState: thermalStateLabel(maxThermalState),
-        roadStreamStayedEnabled: !rearDisabledForProtection && graph.backCounter.count > 0
+        roadStreamStayedEnabled: state == "passed"
       )
     } catch let error as OcculertMultiCamGraphError {
       return stabilityResult(state: error.state)
@@ -352,8 +359,9 @@ public final class OcculertDeviceConditionModule: Module {
     let backOutput = AVCaptureVideoDataOutput()
     frontOutput.alwaysDiscardsLateVideoFrames = true
     backOutput.alwaysDiscardsLateVideoFrames = true
-    let frontCounter = OcculertFrameCounter()
-    let backCounter = OcculertFrameCounter()
+    let window = OcculertFrameWindow()
+    let frontCounter = OcculertFrameCounter(window: window, driver: true)
+    let backCounter = OcculertFrameCounter(window: window, driver: false)
     frontOutput.setSampleBufferDelegate(
       frontCounter,
       queue: DispatchQueue(label: "com.occulert.camera-stability.front")
@@ -412,6 +420,7 @@ public final class OcculertDeviceConditionModule: Module {
       backDevice: pair.back,
       frontConnection: frontConnection,
       backConnection: backConnection,
+      window: window,
       frontCounter: frontCounter,
       backCounter: backCounter
     )
@@ -520,8 +529,7 @@ public final class OcculertDeviceConditionModule: Module {
 
   private static func stabilityResult(
     state: String,
-    elapsedMs: Int = 0,
-    graph: OcculertMultiCamGraph? = nil,
+    summary: OcculertFrameWindow.Summary? = nil,
     hardwareCost: Float? = nil,
     configuredPressureCost: Float? = nil,
     maxPressureLevel: String = "unknown",
@@ -530,9 +538,11 @@ public final class OcculertDeviceConditionModule: Module {
   ) -> [String: Any] {
     [
       "state": state,
-      "elapsedMs": elapsedMs,
-      "frontFrames": graph?.frontCounter.count ?? 0,
-      "roadFrames": graph?.backCounter.count ?? 0,
+      "elapsedMs": summary?.elapsedMs ?? 0,
+      "frontFrames": summary?.frontFrames ?? 0,
+      "roadFrames": summary?.roadFrames ?? 0,
+      "frontMaxSilenceMs": (summary?.frontMaxSilenceMs).map { $0 as Any } ?? NSNull(),
+      "frontEndSilenceMs": (summary?.frontEndSilenceMs).map { $0 as Any } ?? NSNull(),
       "hardwareCost": hardwareCost.map { $0 as Any } ?? NSNull(),
       "configuredPressureCost": configuredPressureCost.map { $0 as Any } ?? NSNull(),
       "maxPressureLevel": maxPressureLevel,

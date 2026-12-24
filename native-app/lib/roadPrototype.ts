@@ -19,6 +19,7 @@ export type LabReading = {
   ageMs: number;
   inferenceMs: number;
   gapMs: number;
+  elapsedMs: number;
   sample?: CameraSetupSample & { ageMs: number; inferenceMs: number };
   front?: string;
   rear?: string;
@@ -36,7 +37,12 @@ export function completedLabRun(value: LabReading): boolean {
       .every(n => Number.isSafeInteger(n) && n >= 0)
     && value.withBothEyes <= value.withFace && value.withFace <= value.drivers
     && value.rearFrames >= 2 && value.after > 0 && value.drivers >= value.after + 2
-    && Number.isFinite(value.gapMs) && value.gapMs > 0 && value.gapMs <= 500;
+    && Number.isFinite(value.ageMs) && value.ageMs >= 0 && value.ageMs <= 500
+    && Number.isFinite(value.inferenceMs) && value.inferenceMs >= 0 && value.inferenceMs <= value.ageMs
+    && Number.isFinite(value.gapMs) && value.gapMs > 0 && value.gapMs <= 500
+    && Number.isFinite(value.elapsedMs) && value.elapsedMs >= 5000
+    // N driver samples leave N+1 intervals including startup and shutdown.
+    && (value.drivers + 1) * value.gapMs + 0.001 >= value.elapsedMs;
 }
 
 export interface LabBridge {
