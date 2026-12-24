@@ -244,10 +244,17 @@ ${receiver}
       pass("latest alert replaces deferred background feedback")
     }
     for stopAt in [100_000.0, 100_001.0] {
-      let s = fixture(); alert(s); status(s, at:stopAt, running:false)
+      let s = fixture(); alert(s); Date.clock = stopAt; status(s, at:stopAt, running:false)
+      precondition(s.lastStatusAt == stopAt && s.monitoringState == "stopped")
       center.release(); await TestClock.flush(); precondition(center.requests.isEmpty)
     }
     pass("same-time and newer stop cancel deferred notification")
+    do {
+      let s = fixture(); alert(s); status(s, at:100_001.0, running:false)
+      precondition(s.lastStatusAt == 0 && s.monitoringState == "stale")
+      center.release(); await TestClock.flush(); precondition(center.requests.isEmpty)
+      pass("a future stop suppresses a pending notification without advancing the accepted timestamp")
+    }
     do {
       let s = fixture(); status(s, at:99_000, running:false); alert(s); status(s, at:98_000, running:false)
       center.release(); await TestClock.flush(); precondition(center.requests.count == 1)
@@ -527,7 +534,7 @@ for (const version of ['5', '6']) {
       const result = spawnSync(executable, [], { encoding: 'utf8', timeout: 10000 });
       assert.equal(result.error, undefined, result.error?.message);
       assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      const scenarios = version === '6' ? 34 : 36;
+      const scenarios = version === '6' ? 35 : 37;
       assert.equal(result.stdout.match(/^PASS /gm)?.length, scenarios, result.stdout);
       assert.match(result.stdout, new RegExp(`SCENARIOS ${scenarios}`));
     } finally {
