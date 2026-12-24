@@ -14,10 +14,10 @@ type Scope = { account: number; fleetId: string; generation: number };
 type Scoped<T> = { scope: Scope; data: T };
 type Failure = Exclude<FleetInvitationResult<never>['status'], 'owner'>;
 
-function invitationState(invitation: FleetInvitation) {
+function invitationState(invitation: FleetInvitation, now = Date.now()) {
   if (invitation.accepted_at) return 'accepted';
   if (invitation.revoked_at) return 'revoked';
-  if (Date.parse(invitation.expires_at) <= Date.now()) return 'expired';
+  if (Date.parse(invitation.expires_at) <= now) return 'expired';
   return 'pending';
 }
 
@@ -42,11 +42,13 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
   const [view, setView] = useState<Scoped<FleetInvitationResult<FleetInvitationList>> | null>(null);
   const viewRef = useRef<Scoped<FleetInvitationResult<FleetInvitationList>> | null>(null);
   const [form, setForm] = useState<Scoped<string> | null>(null);
+  const formRef = useRef<Scoped<string> | null>(null);
   const [created, setCreated] = useState<Scoped<CreatedFleetInvitation> | null>(null);
   const createdRef = useRef<Scoped<CreatedFleetInvitation> | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [readBusy, setReadBusy] = useState(false), [writeBusy, setWriteBusy] = useState(false), [shareBusy, setShareBusy] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [expiryTick, setExpiryTick] = useState(0);
   const loadRef = useRef<() => void>(() => {});
 
   const capture = useCallback((): Scope => ({ ...context.current, generation: generation.current }), []);
@@ -56,7 +58,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
   const clearCreated = useCallback(() => { createdRef.current = null; setCreated(null); }, []);
   const invalidate = useCallback(() => {
     generation.current++; readRequest.current++; reading.current = false;
-    viewRef.current = null; createdRef.current = null; refreshRequired.current = false;
+    viewRef.current = null; formRef.current = null; createdRef.current = null; refreshRequired.current = false;
     if (!mounted.current) return;
     setView(null); setCreated(null); setForm(null); setMessage(null); setReadBusy(false); setNeedsRefresh(false);
   }, []);
@@ -69,18 +71,25 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
     setReadBusy(true); setView(null);
     void getFleetInvitations().catch((): FleetInvitationResult<FleetInvitationList> => ({ status: 'unavailable' })).then(result => {
       if (!current(scope) || request !== readRequest.current) return;
-      const checked: FleetInvitationResult<FleetInvitationList> = result.status === 'owner' && result.data.fleet.id !== scope.fleetId
+      const fleetChanged = result.status === 'owner' && result.data.fleet.id !== scope.fleetId;
+      const checked: FleetInvitationResult<FleetInvitationList> = fleetChanged
         ? { status: 'unavailable' } : result;
       const next = { scope, data: checked };
       viewRef.current = next; setView(next);
       if (checked.status === 'owner') {
         refreshRequired.current = false; setNeedsRefresh(false);
-        // A fresh owner read can invalidate a link another manager already used or revoked.
+        // The list cannot recreate a one-time URL. Only keep ours when the
+        // same pending invitation and recipient are still in the owner's list.
         const fresh = createdRef.current;
-        const row = fresh && checked.data.invitations.find(item => item.id === fresh.data.id);
-        if (row && invitationState(row) !== 'pending') clearCreated();
+        if (fresh) {
+          const row = checked.data.invitations.find(item => item.id.toLowerCase() === fresh.data.id.toLowerCase());
+          if (!row || row.email !== fresh.data.email || Date.parse(row.expires_at) !== Date.parse(fresh.data.expires_at)
+            || invitationState(row) !== 'pending') {
+            clearCreated(); setMessage(copy.linkUnavailable);
+          }
+        }
         setMessage(previous => previous === copy.errors.uncertain ? null : previous);
-      } else if (['signed_out', 'expired', 'not_owner', 'email_unverified', 'account_changed'].includes(checked.status)) {
+      } else if (fleetChanged || ['signed_out', 'expired', 'not_owner', 'email_unverified', 'account_changed'].includes(checked.status)) {
         clearCreated();
       }
     }).finally(() => {
@@ -136,22 +145,30 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
 
   const saveCreated = (scope: Scope, value: CreatedFleetInvitation) => {
     const next = { scope, data: value };
-    createdRef.current = next; setCreated(next); setForm({ scope, data: '' });
+    createdRef.current = next; setCreated(next); formRef.current = null; setForm(null);
+  };
+  const inputScope = capture();
+  const editEmail = (value: string) => {
+    if (!current(inputScope) || writing.current || sharing.current) return;
+    const next = { scope: inputScope, data: value };
+    formRef.current = next; setForm(next);
   };
   const create = () => {
-    const scope = capture(), email = form && current(form.scope) ? form.data : '';
-    void write(scope, () => createFleetInvitation(email, scope.account), value => saveCreated(scope, value));
+    if (viewRef.current !== view || !form || formRef.current !== form || !form.data.trim()) return;
+    const { scope, data } = form;
+    void write(scope, () => createFleetInvitation(data, scope.account), value => saveCreated(scope, value));
   };
   const confirm = (row: FleetInvitation, operation: 'replace' | 'revoke') => {
     const scope = capture();
-    if (!allowed(scope) || invitationState(row) !== 'pending') return;
+    if (viewRef.current !== view || !allowed(scope) || invitationState(row) !== 'pending') return;
     const replacing = operation === 'replace';
     Alert.alert(replacing ? copy.replaceTitle : copy.revokeTitle,
       formatString(replacing ? copy.replaceDetail : copy.revokeDetail, { email: row.email }), [
         { text: copy.cancel, style: 'cancel' },
         { text: replacing ? copy.replace : copy.revoke, style: replacing ? 'default' : 'destructive', onPress: () => {
+          if (viewRef.current !== view || !allowed(scope)) return;
           if (invitationState(row) !== 'pending') {
-            if (current(scope)) setMessage(copy.linkUnavailable);
+            setMessage(copy.linkUnavailable);
             return;
           }
           if (replacing) void write(scope, () => replaceFleetInvitation(row.id, scope.account).then(result =>
@@ -163,7 +180,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
   };
   const share = () => {
     const value = createdRef.current;
-    if (!value || !current(value.scope) || writing.current || sharing.current || refreshRequired.current) return;
+    if (!value || value !== created || viewRef.current !== view || !allowed(value.scope)) return;
     if (Date.parse(value.data.expires_at) <= Date.now()) { clearCreated(); setMessage(copy.linkUnavailable); return; }
     sharing.current = true; setShareBusy(true);
     void Share.share({ message: formatString(copy.shareMessage, { company: fleet.company_name, url: value.data.url }) })
@@ -173,7 +190,25 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
 
   const displayed = view && current(view.scope) ? view.data : null;
   const ready = displayed?.status === 'owner' && !readBusy && !writeBusy && !shareBusy && !needsRefresh;
-  const fresh = created && current(created.scope) ? created.data : null;
+  const now = Date.now();
+  const fresh = displayed?.status === 'owner' && created && current(created.scope) && Date.parse(created.data.expires_at) > now
+    ? created.data : null;
+  // Update an idle screen at the next expiry, without polling or fetching links.
+  let expires = created ? Date.parse(created.data.expires_at) : Infinity;
+  if (displayed?.status === 'owner') {
+    for (const row of displayed.data.invitations) {
+      if (invitationState(row, now) === 'pending') expires = Math.min(expires, Date.parse(row.expires_at));
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(expires)) return;
+    const timer = setTimeout(() => {
+      const link = createdRef.current;
+      if (link && Date.parse(link.data.expires_at) <= Date.now()) clearCreated();
+      setExpiryTick(tick => tick + 1);
+    }, Math.max(0, Math.min(expires - Date.now(), 2_147_483_647)));
+    return () => clearTimeout(timer);
+  }, [expires, expiryTick, clearCreated]);
   const email = form && current(form.scope) ? form.data : '';
   const failure = displayed && displayed.status !== 'owner' ? displayed.status as Failure : null;
   return <View style={styles.section}>
@@ -181,7 +216,7 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
     <Text style={styles.detail}>{copy.intro}</Text>
     <Text style={styles.label}>{copy.email}</Text>
     <TextInput accessibilityLabel={copy.email} placeholder={copy.emailPlaceholder} placeholderTextColor={colors.textMuted}
-      value={email} onChangeText={value => { const scope = capture(); if (current(scope)) setForm({ scope, data: value }); }}
+      value={email} onChangeText={editEmail}
       keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
       editable={!writeBusy && !shareBusy} maxLength={240} style={styles.input} />
     <View style={styles.actions}>
@@ -195,12 +230,12 @@ export function FleetInvitations({ fleet }: { fleet: ManagedFleet }) {
     {fresh && <View style={styles.ready}>
       <Text style={styles.label}>{formatString(copy.created, { email: fresh.email })}</Text>
       <Text style={styles.detail}>{formatString(copy.expires, { date: new Date(fresh.expires_at).toLocaleString() })}</Text>
-      <Button label={copy.share} disabled={writeBusy || shareBusy || needsRefresh} onPress={share} />
+      <Button label={copy.share} disabled={!ready} onPress={share} />
     </View>}
     <Text style={styles.detail}>{copy.limit}</Text>
     {displayed?.status === 'owner' && !displayed.data.invitations.length && <Text style={styles.detail}>{copy.empty}</Text>}
     {displayed?.status === 'owner' && displayed.data.invitations.map(row => {
-      const status = invitationState(row);
+      const status = invitationState(row, now);
       return <View key={row.id} style={styles.card}>
         <Text accessibilityRole="header" style={styles.label}>{row.email}</Text>
         <Text style={styles.detail}>{copy[status]}</Text>

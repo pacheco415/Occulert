@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { strings } from '../lib/strings.ts';
 import { deriveMonitorPresentation } from '../lib/monitorPresentationModel.ts';
 import { buildMonitorCheckpoint } from '../lib/monitorCheckpointModel.ts';
 import { isActiveSessionCheckpoint, parseActiveSessionCheckpoint, prependRecoveredSession, recoveredSessionFromCheckpoint } from '../lib/sessionRecoveryModel.ts';
 
-test('monitor status keeps lifecycle guidance ahead of detector state and preserves every existing color', () => {
+test('monitor status keeps lifecycle guidance and colors ahead of stale detector state', () => {
   const base = { metrics: { state: 'open' }, sensorFault: null, isStopping: false, isStarting: false, cameraRecovering: false,
     isRunning: false, setupPreviewActive: false, cameraSetup: { ready: false } };
   for (const [changes, label, color, recoveryRequired = false] of [
     [{}, 'NOT MONITORING', '#64d2ff'],
+    [{ cameraSetup: { ready: true } }, 'NOT MONITORING', '#64d2ff'],
+    [{ isStarting: true, setupPreviewActive: true, cameraSetup: { ready: true } }, 'STARTING', '#64d2ff'],
+    [{ isStopping: true, isRunning: true }, 'SAVING DRIVE', '#64d2ff'],
+    [{ isStopping: true, cameraRecovering: true }, 'SAVING DRIVE', '#64d2ff'],
+    [{ isRunning: true, sensorFault: strings.monitor.faults.foregroundEnded }, 'NOT MONITORING', '#ef4444'],
+    [{ sensorFault: strings.monitor.faults.foregroundSaveFailed }, 'NOT MONITORING', '#ef4444'],
+    [{ sensorFault: strings.monitor.faults.multitasking }, 'NOT MONITORING', '#ef4444'],
     [{ setupPreviewActive: true }, 'CHECKING SETUP', '#64d2ff'],
     [{ setupPreviewActive: true, cameraSetup: { ready: true } }, 'SETUP READY', '#30d158'],
     [{ isStarting: true }, 'STARTING', '#64d2ff'],

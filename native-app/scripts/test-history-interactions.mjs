@@ -334,3 +334,20 @@ test('malformed optional observation diagnostics fail the actual History load wi
     assert.equal(f.card('long'), undefined);
   } finally { await f.unmount(); }
 });
+
+test('eye tracking estimates distinguish gaps, unavailable records and interrupted monitoring', async () => {
+  const sessions = [3_100, 0, undefined, -1, 12_000, '4000'].map((eyeTrackingMs, index) => ({
+    sessionId: 'coverage-' + index, savedAt: '2026-10-04T08:00:00.000Z', durationSec: 10, alertCount: 0,
+    monitorPerformance: { ...(eyeTrackingMs === undefined ? {} : { eyeTrackingMs }), ...(index === 0 ? { endedWhenInactive: true } : {}) },
+  }));
+  const { fixture: f, raw } = acceptedHistoryFixture(sessions);
+  await f.mount();
+  try {
+    const text = index => renderedText(f.card('coverage-' + index)).join(' ');
+    assert.match(text(0), /Estimated eye tracking 0:03 · Gaps 0:07/);
+    assert.match(text(0), /Monitoring ended when Occulert left the foreground/);
+    assert.match(text(1), /Estimated eye tracking 0:00 · Gaps 0:10/);
+    for (const index of [2, 3, 4, 5]) assert.doesNotMatch(text(index), /Estimated eye tracking|Monitoring ended/);
+    assert.equal(f.stored.get('occulert-session-history'), raw);
+  } finally { await f.unmount(); }
+});

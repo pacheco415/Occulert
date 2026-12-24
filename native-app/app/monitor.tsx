@@ -80,7 +80,7 @@ const FACE_DETECTOR_OPTIONS: FrameFaceDetectionOptions = {
 
 const MONITORING_PAUSED_SOUND = require('../assets/monitoring-paused.wav');
 
-type StopOptions = { deferCloudFinalization?: boolean };
+type StopOptions = { deferCloudFinalization?: boolean; endedWhenInactive?: true };
 
 export default function MonitorScreen() {
   const router = useRouter();
@@ -601,6 +601,7 @@ export default function MonitorScreen() {
     const pendingEvents = cloudEventQueueRef.current;
     stopNativeCloudEvents(cloudSession);
     const monitorPerformance = performanceTrackerRef.current.snapshot(stoppedAt);
+    if (options.endedWhenInactive) monitorPerformance.endedWhenInactive = true;
 
     monitoringActiveRef.current = false;
     void stopHeadphoneMotion();
@@ -727,7 +728,7 @@ export default function MonitorScreen() {
       setSensorFault(
         strings.monitor.faults.foregroundEnded,
       );
-      void handleStopRef.current({ deferCloudFinalization: true }).catch(() => {
+      void handleStopRef.current({ deferCloudFinalization: true, endedWhenInactive: true }).catch(() => {
         setSensorFault(
           strings.monitor.faults.foregroundSaveFailed,
         );

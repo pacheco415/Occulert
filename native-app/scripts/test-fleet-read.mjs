@@ -660,12 +660,15 @@ test('every operation sends one exact action with a stable request UUID and scop
     operationCommand('start_trip', { truck_id: operationIds.truck, origin: 'Depot', destination: 'Warehouse', odometer_start: 0, notes: '' }),
     operationCommand('end_trip', { trip_id: operationIds.trip, odometer_end: 12, notes: 'Returned' }),
     operationCommand('add_fuel', { truck_id: operationIds.truck, notes: 'Fuel added' }),
+    operationCommand('add_fuel', { truck_id: operationIds.truck, trip_id: operationIds.trip, quantity: 10 }),
     operationCommand('add_fuel', { truck_id: operationIds.truck, trip_id: null, quantity: null, unit: 'liters', total_cost: 0, odometer: null, notes: '' }),
   ];
   for (const command of commands) {
-    const f = fixture(); f.respond = () => operationSuccess(command, { private: 'not retained' });
+    const entity_id = { register_truck: operationIds.truck, start_trip: operationIds.trip,
+      end_trip: operationIds.trip, add_fuel: operationIds.fuel }[command.action] ?? operationIds.checkin;
+    const f = fixture(); f.respond = () => operationSuccess(command, { entity_id, private: 'not retained' });
     assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())), {
-      status: 'ready', data: { request_id: command.request_id, action: command.action, entity_id: operationIds.checkin, replayed: false },
+      status: 'ready', data: { request_id: command.request_id, action: command.action, entity_id, replayed: false },
     });
     const [{ url, init }] = operationCalls(f);
     assert.equal(url, 'https://www.occulert.com/api/fleet-operations');
@@ -728,6 +731,25 @@ test('operations report disabled, account and business errors without retrying a
     assert.equal(f.calls.filter(call => call.url.includes('grant_type=refresh_token')).length, 0);
     assert.deepEqual(f.storage, []); assert.deepEqual(f.keyWrites, []);
     assert.deepEqual(structuredClone(await f.api.getFleetOperations('driver')), expected);
+  }
+});
+
+test('a receipt for a different shift or arrival leaves the write uncertain without resending it', async () => {
+  for (const command of [
+    operationCommand('check_out'),
+    operationCommand('set_availability', { availability: 'available' }),
+    operationCommand('set_location_sharing', { enabled: false }),
+    operationCommand('update_location', { latitude: 0, longitude: 0, accuracy_m: 5, observed_at: operationTime }),
+    operationCommand('end_trip', { trip_id: operationIds.trip }),
+    operationCommand('end_trip', { trip_id: operationIds.trip, needs_pickup: false }),
+  ]) {
+    for (const replayed of [false, true]) {
+      const f = fixture();
+      const entity_id = command.action === 'end_trip' ? operationIds.checkin : operationIds.other;
+      f.respond = () => operationSuccess(command, { entity_id, replayed });
+      assert.deepEqual(structuredClone(await f.api.writeFleetOperation(command, f.api.getFleetAccountVersion())), { status: 'uncertain' });
+      assert.equal(operationCalls(f).length, 1);
+    }
   }
 });
 

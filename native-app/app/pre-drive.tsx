@@ -136,9 +136,6 @@ export default function PreDriveScreen() {
       <AmbientBackground />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
-          <GlassSurface style={styles.iconWrap} tintColor="rgba(251, 191, 36, 0.18)">
-            <Ionicons name="shield-checkmark" size={34} color="#fbbf24" />
-          </GlassSurface>
           <Text style={styles.title}>{strings.preDrive.screen.title}</Text>
           <Text style={styles.subtitle}>{strings.preDrive.screen.subtitle}</Text>
         </View>
@@ -149,6 +146,64 @@ export default function PreDriveScreen() {
         </View>
 
         <ParkedReadinessCard />
+
+        <View style={styles.confirmationHeader}>
+          <View style={styles.confirmationCopy}>
+            <Text style={styles.confirmationEyebrow}>{strings.preDrive.confirmations.eyebrow}</Text>
+            <Text style={styles.confirmationTitle}>{strings.preDrive.confirmations.title}</Text>
+          </View>
+          <Text accessibilityLiveRegion="polite" style={styles.confirmationCount}>
+            {formatString(strings.preDrive.confirmations.progress, { checked: checked.filter(Boolean).length, total: CHECKS.length })}
+          </Text>
+        </View>
+
+        <View style={styles.checkList}>
+          {CHECKS.map((item, index) => (
+            <TouchableOpacity
+              key={item.title}
+              accessibilityRole="checkbox"
+              accessibilityLabel={item.title}
+              accessibilityHint={item.detail}
+              accessibilityState={{ checked: checked[index] }}
+              activeOpacity={0.8}
+              onPress={() => toggle(index)}
+              style={[styles.checkCard, checked[index] && styles.checkCardSelected]}
+            >
+              <Ionicons
+                name={checked[index] ? 'checkbox' : 'square-outline'}
+                size={26}
+                color={checked[index] ? '#00ff88' : '#64748b'}
+              />
+              <View style={styles.checkCopy}>
+                <Text style={styles.checkTitle}>{item.title}</Text>
+                <Text style={styles.checkDetail}>{item.detail}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <GlassSurface
+          interactive={ready}
+          style={[styles.continueSurface, !ready && styles.continueButtonDisabled]}
+          tintColor="rgba(42, 105, 244, 0.58)"
+        >
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={strings.preDrive.continueAction.accessibility}
+            accessibilityHint={ready ? strings.preDrive.continueAction.readyHint : strings.preDrive.continueAction.incompleteHint}
+            accessibilityState={{ disabled: !ready }}
+            disabled={!ready}
+            activeOpacity={0.85}
+            onPress={() => {
+              confirmPreDriveSafety();
+              router.replace('/monitor');
+            }}
+            style={styles.continueButton}
+          >
+            <Ionicons name="eye" size={22} color="#fff" />
+            <Text style={styles.continueText}>{strings.preDrive.continueAction.label}</Text>
+          </TouchableOpacity>
+        </GlassSurface>
 
         {Platform.OS === 'ios' && (
           <TouchableOpacity
@@ -241,64 +296,6 @@ export default function PreDriveScreen() {
           </View>
         )}
 
-        <View style={styles.confirmationHeader}>
-          <View style={styles.confirmationCopy}>
-            <Text style={styles.confirmationEyebrow}>{strings.preDrive.confirmations.eyebrow}</Text>
-            <Text style={styles.confirmationTitle}>{strings.preDrive.confirmations.title}</Text>
-          </View>
-          <Text accessibilityLiveRegion="polite" style={styles.confirmationCount}>
-            {formatString(strings.preDrive.confirmations.progress, { checked: checked.filter(Boolean).length, total: CHECKS.length })}
-          </Text>
-        </View>
-
-        <View style={styles.checkList}>
-          {CHECKS.map((item, index) => (
-            <TouchableOpacity
-              key={item.title}
-              accessibilityRole="checkbox"
-              accessibilityLabel={item.title}
-              accessibilityHint={item.detail}
-              accessibilityState={{ checked: checked[index] }}
-              activeOpacity={0.8}
-              onPress={() => toggle(index)}
-              style={[styles.checkCard, checked[index] && styles.checkCardSelected]}
-            >
-              <Ionicons
-                name={checked[index] ? 'checkbox' : 'square-outline'}
-                size={26}
-                color={checked[index] ? '#00ff88' : '#64748b'}
-              />
-              <View style={styles.checkCopy}>
-                <Text style={styles.checkTitle}>{item.title}</Text>
-                <Text style={styles.checkDetail}>{item.detail}</Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <GlassSurface
-          interactive={ready}
-          style={[styles.continueSurface, !ready && styles.continueButtonDisabled]}
-          tintColor="rgba(42, 105, 244, 0.58)"
-        >
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={strings.preDrive.continueAction.accessibility}
-            accessibilityHint={ready ? strings.preDrive.continueAction.readyHint : strings.preDrive.continueAction.incompleteHint}
-            accessibilityState={{ disabled: !ready }}
-            disabled={!ready}
-            activeOpacity={0.85}
-            onPress={() => {
-              confirmPreDriveSafety();
-              router.replace('/monitor');
-            }}
-            style={styles.continueButton}
-          >
-            <Ionicons name="eye" size={22} color="#fff" />
-            <Text style={styles.continueText}>{strings.preDrive.continueAction.label}</Text>
-          </TouchableOpacity>
-        </GlassSurface>
-
         <TouchableOpacity
           accessibilityRole="link"
           accessibilityHint={strings.preDrive.safety.fullInformationHint}
@@ -321,16 +318,7 @@ const styles = StyleSheet.create({
   emergencyGuidanceDetail: { color: colors.textSecondary, fontSize: 13, lineHeight: 20, marginTop: 4 },
   container: { flex: 1, backgroundColor: colors.background },
   scroll: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 40 },
-  hero: { alignItems: 'center', paddingTop: 12, marginBottom: 22 },
-  iconWrap: {
-    width: 66,
-    height: 66,
-    borderRadius: radii.medium,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
+  hero: { alignItems: 'center', marginBottom: 12 },
   title: { color: colors.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.6, textAlign: 'center' },
   subtitle: {
     color: colors.textSecondary,
@@ -364,7 +352,7 @@ const styles = StyleSheet.create({
   confirmationCopy: { flex: 1 },
   confirmationEyebrow: { color: colors.cyan, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
   confirmationTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginTop: 3 },
-  confirmationCount: { color: colors.textSecondary, fontSize: 13, fontWeight: '800' },
+  confirmationCount: { flexShrink: 1, color: colors.textSecondary, fontSize: 13, fontWeight: '800' },
   healthCard: {
     backgroundColor: colors.material,
     borderWidth: 1,
@@ -439,7 +427,8 @@ const styles = StyleSheet.create({
   continueSurface: {
     borderRadius: radii.large,
     overflow: 'hidden',
-    marginTop: 22,
+    marginTop: 16,
+    marginBottom: 20,
   },
   continueButton: {
     flexDirection: 'row',
@@ -447,9 +436,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
     paddingVertical: 19,
+    paddingHorizontal: 12,
   },
   continueButtonDisabled: { opacity: 0.5 },
-  continueText: { color: '#fff', fontSize: 15, fontWeight: '900', letterSpacing: 0.7 },
+  continueText: { flexShrink: 1, textAlign: 'center', color: '#fff', fontSize: 15, fontWeight: '900', letterSpacing: 0.7 },
   safetyLink: {
     minHeight: 48,
     flexDirection: 'row',

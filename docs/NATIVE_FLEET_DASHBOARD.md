@@ -23,14 +23,25 @@ shortcut and opens check-in/out, available/break, truck departure/arrival and
 fuel entry. These work statuses never alter detection, alerts or safety scores.
 The safety action returns to Home's existing recovery and pre-drive flow.
 
-The roster labels describe membership, not current availability. Invitations
-use the existing owner-authorized API. Creating an invitation does not send
-anything: the owner separately chooses **Share invitation**. The one-time
-link is kept only in memory and cannot be recovered by listing invitations.
-Replacing or revoking a pending invitation requires confirmation and checks
-that it is still eligible after the dialog. Accepted, revoked, expired and
-pending states are distinct; lists show the latest 100 records. Changing
-account, backgrounding or leaving clears any unshared secret link.
+The roster labels describe membership. Check the work board for availability.
+
+### Driver invitations
+
+Creating an invitation leaves it unsent. Choose **Share invitation** to
+open the share sheet. The app keeps the one-time link in memory while you
+stay on this screen. Switching accounts, leaving the screen or putting the
+app in the background clears the link. The list cannot recreate it.
+
+Sharing pauses while the app refreshes the latest 100 invitations. If the
+connection drops, stay on the screen and choose **Refresh invitations**
+when you reconnect. Sharing returns only if the list still confirms the
+same pending invitation, email address and expiry. A successful refresh
+that omits the invitation or shows a change clears the saved link.
+
+When an invitation expires, its actions disappear without a network request.
+Refresh to see acceptances or revocations made elsewhere. If the list changes
+while a replacement or revocation dialog is open, select the invitation again
+and confirm from the refreshed list.
 
 ## What the summary shows
 

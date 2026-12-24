@@ -1316,7 +1316,12 @@ test('phone hero keeps two main actions and one row of secondary links', async (
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
   const hero = page.locator('.hero');
-  await expect(hero.locator('.btns a')).toHaveText(['Launch Driver App', 'See How It Works']);
+  await expect(hero.locator('h1')).toHaveText('Eye-closure alerts on your phone.');
+  await expect(hero.locator('p').first()).toContainText('Try it while parked.');
+  await expect(hero.locator('p').first()).toContainText('Monitoring stops when Occulert leaves the screen');
+  await expect(hero.locator('.btns a')).toHaveText(['Launch Driver App', 'Fleet Dashboard']);
+  await expect(hero.locator('.btns a').first()).toHaveAttribute('href', '/app.html');
+  await expect(hero.locator('.btns a').last()).toHaveAttribute('href', '/fleet-dashboard.html');
   const links = hero.locator('.availability-links a');
   await expect(links).toHaveCount(3);
   const centers = await links.evaluateAll(items => items.map(item => {
@@ -1328,4 +1333,15 @@ test('phone hero keeps two main actions and one row of secondary links', async (
     await expect(link).toHaveCSS('text-decoration-line', 'underline');
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);
   }
+});
+
+test('home keeps the foreground warning and both destinations when switching languages', async ({ page }) => {
+  await page.goto('/');
+  const hero = page.locator('.hero');
+  await page.evaluate(() => window.OcculertLang.setLang('es'));
+  await expect(hero.locator('p strong[data-i18n="stats_label2"]')).toContainText('La supervisión se detiene');
+  await expect(hero.locator('.btns a')).toHaveText(['Abrir App de Conductor', 'Panel de Flota']);
+  await page.evaluate(() => window.OcculertLang.setLang('en'));
+  await expect(hero.locator('h1')).toHaveText('Eye-closure alerts on your phone.');
+  await expect(hero.locator('.btns a')).toHaveText(['Launch Driver App', 'Fleet Dashboard']);
 });
