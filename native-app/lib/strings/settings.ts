@@ -208,6 +208,18 @@ export const settingsStrings = {
     safetyLimits: "A continuous closed-eye reading reaches the prominent alert at about 0.6 seconds and, after the startup warmup, the stronger stage at 1.2 seconds. Standard alerts repeat twice and critical alerts repeat three times on each enabled output. Audio and haptic choices also control the foreground-loss warning; keep at least one enabled. Alerts cannot make drowsy driving safe—pull over and rest.",
     soundAccessibility: "{sound} alert sound"
   },
+  audioRoute: {
+    title: "Audio output at last check",
+    speaker: "iPhone speaker",
+    receiver: "Phone earpiece",
+    bluetooth: "Bluetooth audio",
+    car: "Car audio",
+    wired: "Wired audio",
+    airPlay: "AirPlay",
+    multiple: "Multiple outputs",
+    other: "Other output",
+    detail: "While parked, test the alert with spoken directions on. Bluetooth can mean headphones or a car. Test again if the output changes."
+  },
   headphones: {
     audioTitle: "AirPods / Bluetooth audio",
     audioDetail: "Uses the iPhone's current audio output automatically",
@@ -478,6 +490,10 @@ export const preDriveStrings = {
     limit: "This confirmation is required before each monitoring session and is not a substitute for attentive driving or adequate rest."
   },
   readiness: {
+    navigation: "Set up directions while parked. Keep Occulert full screen and iPhone Duo folded. Switching to Maps or locking the screen stops eye monitoring.",
+    multitaskingTitle: "Camera multitasking",
+    multitaskingReported: "Reported by iOS",
+    multitaskingDetail: "This checks a new camera session only. Monitoring beside Maps in Split View is unverified.",
     stability: {
       passedStatus: "Live streams passed",
       driverProtectedStatus: "Driver camera protected",

@@ -162,9 +162,10 @@ test('public wrappers support a missing optional module and native readiness rep
     '@react-native-async-storage/async-storage': {},
     'react-native-vision-camera': { Camera: { getAvailableCameraDevices: () => [{ position: 'front', physicalDevices: ['wide-angle-camera'] }], getCameraPermissionStatus: () => 'granted' } },
     './alertPreferenceStore': {}, './watchPreferences': {}, './watchBridge': {}, './headphoneMotion': {},
-    './deviceCondition': { getDeviceCondition: async () => ({ multiCamSupported: false, frontBackMultiCamSupported: false }), getFrontPhysicalCameras: wrapper.getFrontPhysicalCameras },
+    './deviceCondition': { ...wrapper, getDeviceCondition: async () => ({ multiCamSupported: false, frontBackMultiCamSupported: false }) },
   }).deviceReadinessSources;
   assert.equal(JSON.stringify((await sources.camera()).frontPhysicalDevices), JSON.stringify(cameras));
+  assert.equal(await sources.multitasking(), true);
 });
 
 test('older SDK compilation excludes new camera constants and native observation stays metadata-only', () => {
@@ -216,6 +217,7 @@ test('Android readiness classifies only cameras advertised in the same concurren
       './watchBridge': {}, './headphoneMotion': {},
     });
     const camera = await deviceReadinessSources.camera();
+    assert.equal(deviceReadinessSources.multitasking, undefined);
     assert.equal(camera.multiCamSupported, multiCam);
     assert.equal(camera.frontBackMultiCamSupported, frontBack);
     assert.equal(camera.multiCamProbe.state, 'notAvailable');

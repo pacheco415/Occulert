@@ -56,6 +56,7 @@ public final class OcculertDeviceConditionModule: Module {
   private let frontCameraIdentity = OcculertFrontCameraIdentity()
   private let directions = OcculertCameraDirections()
   private let cameraInterruptions = OcculertCameraInterruptions()
+  private let audioRoute = OcculertAudioRoute()
   private let stabilityQueue = DispatchQueue(
     label: "com.occulert.camera-stability",
     qos: .userInitiated
@@ -64,7 +65,12 @@ public final class OcculertDeviceConditionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("OcculertDeviceCondition")
 
-    Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged")
+    Events("frontCameraChanged", "cameraInterrupted", "cameraDirectionChanged", "audioRouteChanged")
+    AsyncFunction("getAudioOutput") { () -> String in OcculertAudioRoute.current() }
+    OnStartObserving("audioRouteChanged") {
+      self.audioRoute.start { [weak self] in self?.sendEvent("audioRouteChanged") }
+    }
+    OnStopObserving("audioRouteChanged") { self.audioRoute.stop() }
     OnCreate { [weak self] in
       self?.frontCameraIdentity.onChange = { [weak self] event in
         self?.sendEvent("frontCameraChanged", event)
@@ -140,6 +146,7 @@ public final class OcculertDeviceConditionModule: Module {
   }
 
   private func shutdownObservers() {
+    audioRoute.stop()
     frontCameraIdentity.shutdown()
     cameraInterruptions.shutdown()
     DispatchQueue.main.async { [directions] in directions.shutdown() }
