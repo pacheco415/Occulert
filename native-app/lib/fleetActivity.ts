@@ -1,5 +1,5 @@
 import type { FleetFuelEntry, FleetOperationsSnapshot } from './fleetOperationsModel';
-import { stopKey } from './fleetPickupStops.ts';
+import { compareFleetTimes, stopKey } from './fleetPickupStops.ts';
 
 const days = { rangeAll: 0, rangeDay: 1, rangeWeek: 7, rangeMonth: 30 } as const;
 export type ActivityPeriod = keyof typeof days;
@@ -25,12 +25,10 @@ export function fleetActivity(data: FleetOperationsSnapshot, search: string, per
   const query = search.trim().toLowerCase();
   const units = new Map(data.trucks.map(row => [row.id, row.unit_number]));
   const matches = (row: { truck_id: string }) => !query || units.get(row.truck_id)?.toLowerCase().includes(query);
-  const end = Date.parse(data.as_of);
-  const start = end - days[period] * 86_400_000;
+  const windowMs = days[period] * 86_400_000;
   const inRange = (stamp: string) => {
     if (period === 'rangeAll') return true;
-    const at = Date.parse(stamp);
-    return at >= start && at <= end;
+    return compareFleetTimes(data.as_of, stamp) >= 0 && compareFleetTimes(data.as_of, stamp, windowMs) <= 0;
   };
   const history = (data.handoffs ?? []).filter(row => row.completed_at && matches(row) && inRange(row.completed_at));
   const trips = [...data.active_trips, ...data.recent_trips].filter(row => matches(row) && (!row.ended_at || inRange(row.ended_at)));
