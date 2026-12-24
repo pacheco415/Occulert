@@ -50,8 +50,9 @@ All times are Pacific.
   cleanup PR and merges it once it's green. It also merges the website and
   GitHub Actions dependency bundles if they passed, and sends you a short list
   of anything that needs you. iPhone app dependency bundles wait for you.
-- **Security:** CodeQL scans the code, and a dependency audit runs whenever
-  packages change.
+- **Security:** OpenGrep checks JavaScript and TypeScript. Gitleaks checks
+  the current files for possible credentials. Both run on GitHub runners.
+  Public builds also run CodeQL. Dependency audits run on package changes.
 
 ## Only you can do these
 

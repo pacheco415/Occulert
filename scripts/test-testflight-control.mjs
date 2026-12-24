@@ -165,6 +165,16 @@ test('complete source proof uses main push checks and the exact merged PR head p
   assert.equal(fixture.calls.at(-1), '/branches/main');
 });
 
+test('TestFlight requires a successful security analysis even when CodeQL steps are unavailable', async () => {
+  assert.deepEqual(REQUIRED_WORKFLOWS['codeql.yml'], ['analyze']);
+  for (const conclusion of ['skipped', 'failure', 'cancelled']) {
+    const fixture = evidence();
+    const [run] = fixture.runs.get('codeql.yml');
+    fixture.jobs.get(run.id)[0].conclusion = conclusion;
+    await assert.rejects(() => prove(fixture), /Every source job must succeed/);
+  }
+});
+
 test('a merged policy run with no PR association revalidates the exact PR title and complete commit inventory', async () => {
   const fixture = evidence();
   fixture.runs.get('ci-policy.yml')[0].pull_requests = [];
