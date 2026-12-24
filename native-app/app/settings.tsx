@@ -18,6 +18,7 @@ import {
 } from '../lib/watchPreferences';
 import { CloudSyncCard } from '../components/CloudSyncCard';
 import { EmergencyReadinessCard } from '../components/EmergencyReadinessCard';
+import { ParkedAudioOutput } from '../components/ParkedAudioOutput';
 import { AmbientBackground } from '../components/GlassSurface';
 import { colors, radii, navigationIconStyle, trailingTextAlign } from '../constants/theme';
 import { currentAppBuildInfo, formatAppBuildLabel } from '../lib/appBuildInfo';
@@ -636,16 +637,22 @@ export default function SettingsScreen() {
             <Text style={s.refreshText}>{deviceRefreshBusy ? strings.settings.connections.refreshing : strings.settings.connections.refreshAction}</Text>
           </TouchableOpacity>
           <View style={s.div} />
-          <View style={s.row}>
-            <View style={s.rowL}>
-              <Ionicons name="headset-outline" size={18} color="#60a5fa" />
-              <View style={s.rowCopy}>
-                <Text style={s.label}>{strings.settings.headphones.audioTitle}</Text>
-                <Text style={s.sub}>{strings.settings.headphones.audioDetail}</Text>
-              </View>
+          {Platform.OS === 'ios' ? (
+            <View style={s.route}>
+              <ParkedAudioOutput refreshKey={deviceRefreshBusy} testing={audioTestBusy} />
             </View>
-            <Text style={s.status}>{strings.settings.headphones.audioStatus}</Text>
-          </View>
+          ) : (
+            <View style={s.row}>
+              <View style={s.rowL}>
+                <Ionicons name="headset-outline" size={18} color="#60a5fa" />
+                <View style={s.rowCopy}>
+                  <Text style={s.label}>{strings.settings.headphones.audioTitle}</Text>
+                  <Text style={s.sub}>{strings.settings.headphones.audioDetail}</Text>
+                </View>
+              </View>
+              <Text style={s.status}>{strings.settings.headphones.audioStatus}</Text>
+            </View>
+          )}
           <View style={s.div} />
           <TouchableOpacity
             accessibilityHint={strings.settings.audioTest.hint}
@@ -903,6 +910,7 @@ const s = StyleSheet.create({
   row:{minHeight:52,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:16,paddingVertical:14,gap:12},
   rowL:{minWidth:0,flexDirection:'row',alignItems:'center',gap:12,flex:1},
   rowCopy:{minWidth:0,flex:1},
+  route:{paddingHorizontal:16},
   label:{color:colors.text,fontSize:14,fontWeight:'700'}, sub:{color:colors.textMuted,fontSize:11,lineHeight:16,marginTop:2},
   status:{flexShrink:1,color:colors.cyan,fontSize:10,fontWeight:'900',letterSpacing:0.6,textAlign: trailingTextAlign},
   deviceSummary:{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:16,paddingTop:14,paddingBottom:10,backgroundColor:'rgba(48,209,88,0.05)'},

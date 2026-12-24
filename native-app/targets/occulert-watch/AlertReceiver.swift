@@ -24,6 +24,26 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
   private var statusTimeoutTask: Task<Void, Never>?
   private var hapticSequenceTask: Task<Void, Never>?
   private var lastStoppedStatusAt = 0.0
+  // The live and latest-state channels can reorder duplicates. Bound the
+  // rejection history separately from the last accepted time, so a skewed
+  // phone cannot lock out valid messages or grow the history indefinitely.
+  private struct FutureTimes {
+    private var times: [Double] = []
+
+    func contains(_ time: Double) -> Bool { times.contains(time) }
+
+    mutating func reject(_ time: Double) {
+      if times.count == 32 { times.removeFirst() }
+      times.append(time)
+    }
+
+    mutating func accepted(through time: Double) {
+      times.removeAll { $0 <= time }
+    }
+  }
+  private var rejectedStatuses = FutureTimes()
+  private var rejectedAlerts = FutureTimes()
+  private var pendingBackgroundAt: Double?
   private let criticalRepeatInterval = 4.0
   private let criticalEpisodeLimit = 60.0
   private var criticalEpisodeStartedAt: Double?
@@ -32,7 +52,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
   private var criticalEpisodeResetStatusAt = 0.0
   private var criticalRepeatTask: Task<Void, Never>?
   private var hapticGeneration: UInt64 = 0
-  private var isForegroundActive = WKExtension.shared().applicationState == .active
+  private var isForegroundActive = WKApplication.shared().applicationState == .active
 
   deinit {
     statusTimeoutTask?.cancel()
@@ -74,7 +94,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
 
   private func hasFreshClosedStatus() -> Bool {
     let ageMilliseconds = Date().timeIntervalSince1970 * 1_000 - lastStatusAt
-    return isForegroundActive && WKExtension.shared().applicationState == .active
+    return isForegroundActive && WKApplication.shared().applicationState == .active
       && isMonitoring && monitoringState == "closed"
       && lastStatusAt > lastStoppedStatusAt && lastAlertAt > lastStoppedStatusAt
       && lastAlertAt > criticalEpisodeResetStatusAt
@@ -245,8 +265,15 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
 
   private func handleAlert(_ message: [String: Any], shouldDeliverFeedback: Bool) {
     let sentAt = numberValue(message["at"])
-    guard sentAt > lastAlertAt else { return }
+    guard sentAt > lastAlertAt, !rejectedAlerts.contains(sentAt) else { return }
+    guard sentAt <= Date().timeIntervalSince1970 * 1_000 else {
+      rejectedAlerts.reject(sentAt)
+      pendingBackgroundAt = nil
+      cancelForegroundFeedback()
+      return
+    }
 
+    rejectedAlerts.accepted(through: sentAt)
     let level = message["level"] as? String ?? "alert"
     // A replacement owns all future feedback. Only an already-live critical
     // episode may retain its original deadline and next pattern time.
@@ -267,7 +294,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     guard shouldDeliverFeedback else { return }
-    guard WKExtension.shared().applicationState == .active else {
+    guard WKApplication.shared().applicationState == .active else {
       scheduleBackgroundAlert(level: level, message: lastMessage, sentAt: sentAt)
       return
     }
@@ -375,7 +402,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
 
   private func playCriticalPulse(generation: UInt64, requiresClosedStatus: Bool) -> Bool {
     guard generation == hapticGeneration && isForegroundActive,
-      WKExtension.shared().applicationState == .active
+      WKApplication.shared().applicationState == .active
     else { return false }
     if requiresClosedStatus && !criticalFeedbackIsEligible() {
       finishCriticalEpisode()
@@ -397,52 +424,73 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
       }
       guard !Task.isCancelled else { return }
       guard let self, self.hapticGeneration == generation,
-        self.isForegroundActive, WKExtension.shared().applicationState == .active
+        self.isForegroundActive, WKApplication.shared().applicationState == .active
       else { return }
       device.play(.notification)
     }
   }
 
   private func scheduleBackgroundAlert(level: String, message: String, sentAt: Double) {
+    pendingBackgroundAt = sentAt
     UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
       let authorized = settings.authorizationStatus == .authorized
       Task { @MainActor [weak self] in
-        guard let self, authorized else { return }
-        let ageMilliseconds = Date().timeIntervalSince1970 * 1_000 - sentAt
-        guard ageMilliseconds >= 0,
-          ageMilliseconds < self.backgroundAlertFeedbackFreshnessMilliseconds,
-          self.lastAlertAt == sentAt,
-          self.lastStoppedStatusAt < sentAt
-        else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = switch level {
-        case "critical": "PULL OVER NOW"
-        case "tracking": "Tracking lost"
-        case "watch": "Eyes drooping"
-        default: "Drowsiness detected"
-        }
-        content.body = message
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
-        content.relevanceScore = level == "critical" ? 1.0 : 0.8
-        content.userInfo = ["level": level, "at": sentAt]
-
-        let identifier = "occulert-alert-\(Int64(sentAt))"
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        self?.deliverIfCurrent(authorized: authorized, level: level, message: message, sentAt: sentAt)
       }
     }
   }
 
+  // Check and submit in the same main-actor turn. A stop or a newer alert
+  // may have arrived while we waited for notification settings.
+  private func deliverIfCurrent(authorized: Bool, level: String, message: String, sentAt: Double) {
+    guard pendingBackgroundAt == sentAt else { return }
+    pendingBackgroundAt = nil
+    guard authorized else { return }
+    let ageMilliseconds = Date().timeIntervalSince1970 * 1_000 - sentAt
+    guard ageMilliseconds >= 0,
+      ageMilliseconds < backgroundAlertFeedbackFreshnessMilliseconds,
+      lastAlertAt == sentAt,
+      lastStoppedStatusAt < sentAt
+    else { return }
+
+    let content = UNMutableNotificationContent()
+    content.title = switch level {
+    case "critical": "PULL OVER NOW"
+    case "tracking": "Tracking lost"
+    case "watch": "Eyes drooping"
+    default: "Drowsiness detected"
+    }
+    content.body = message
+    content.sound = .default
+    content.interruptionLevel = .timeSensitive
+    content.relevanceScore = level == "critical" ? 1.0 : 0.8
+    content.userInfo = ["level": level, "at": sentAt]
+
+    let identifier = "occulert-alert-\(Int64(sentAt))"
+    let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+    UNUserNotificationCenter.current().add(request)
+  }
+
   private func handleStatus(_ message: [String: Any]) {
     let sentAt = numberValue(message["at"])
-    guard sentAt > lastStatusAt else { return }
-    lastStatusAt = sentAt
+    guard sentAt > lastStatusAt, !rejectedStatuses.contains(sentAt) else { return }
     statusTimeoutTask?.cancel()
     statusTimeoutTask = nil
 
     let running = message["running"] as? Bool ?? false
+    let ageMilliseconds = Date().timeIntervalSince1970 * 1_000 - sentAt
+    // A future status is neither live nor an authoritative stop. Cancel
+    // affected feedback without blocking subsequent, correctly dated data.
+    guard ageMilliseconds >= 0 else {
+      rejectedStatuses.reject(sentAt)
+      if !running { pendingBackgroundAt = nil }
+      cancelCriticalFeedback()
+      isMonitoring = false
+      monitoringState = "stale"
+      return
+    }
+    rejectedStatuses.accepted(through: sentAt)
+    lastStatusAt = sentAt
     let fatigue = min(100, max(0, numberValue(message["fatigueScore"])))
     fatigueScore = Int(fatigue.rounded())
     let perclos = min(1, max(0, numberValue(message["perclos"])))
@@ -450,9 +498,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
     let duration = min(86_400, max(0, numberValue(message["sessionTime"])))
     sessionSeconds = Int(duration)
 
-    let statusAgeMilliseconds = Date().timeIntervalSince1970 * 1_000 - sentAt
-    let isFreshStatus = statusAgeMilliseconds >= 0
-      && statusAgeMilliseconds < statusFreshnessMilliseconds
+    let isFreshStatus = ageMilliseconds < statusFreshnessMilliseconds
     guard running else {
       if isFreshStatus && sentAt >= lastAlertAt {
         resetCriticalEpisode()
@@ -470,8 +516,7 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
     case "open", "watch", "closed", "noFace": state
     default: "noFace"
     }
-    let ageMilliseconds = max(0, Date().timeIntervalSince1970 * 1_000 - sentAt)
-    guard ageMilliseconds < statusFreshnessMilliseconds else {
+    guard isFreshStatus else {
       cancelCriticalFeedback()
       isMonitoring = false
       monitoringState = "stale"
@@ -480,9 +525,9 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
 
     isMonitoring = true
     monitoringState = acceptedState
-    if acceptedState == "open" && isFreshStatus && sentAt >= lastAlertAt {
+    if acceptedState == "open" && sentAt >= lastAlertAt {
       resetCriticalEpisode()
-    } else if acceptedState != "closed" || !isFreshStatus {
+    } else if acceptedState != "closed" {
       cancelCriticalFeedback()
     }
     let remainingMilliseconds = max(1, statusFreshnessMilliseconds - ageMilliseconds)

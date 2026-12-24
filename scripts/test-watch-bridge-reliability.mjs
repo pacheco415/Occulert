@@ -119,6 +119,28 @@ for (const contextFails of [false, true]) {
   });
 }
 
+for (const receipt of [undefined, null, {}, { received: false }, { received: 'true' }, { received: 1 }]) {
+  test(`an invalid Watch reply ${JSON.stringify(receipt)} cannot confirm a live alert`, async () => {
+    const f = watchFixture();
+    f.native.sendMessage = (_, reply) => reply(receipt);
+    const pending = observe(f.api.sendAlertToWatch(alertPayload));
+    await f.clock.advance(500);
+    assert.deepEqual(result(pending), noDelivery);
+    assert.equal(f.clock.timers.size, 0);
+  });
+}
+
+test('a negative Watch reply preserves the saved fallback without claiming live receipt', async () => {
+  const f = watchFixture();
+  f.answers.getReachability = () => Promise.resolve(true);
+  f.native.sendMessage = (_, reply) => reply({ received: false, receivedAt: alertPayload.at });
+  const pending = observe(f.api.sendAlertToWatch(alertPayload));
+  await f.clock.advance(500);
+  assert.deepEqual(result(pending), { accepted: true, reachable: true, acknowledged: false, roundTripMs: null });
+  assert.equal(f.contexts.length, 1);
+  assert.equal(f.clock.timers.size, 0);
+});
+
 for (const failedMethod of statusMethods) {
   test(`a positive live reply survives a rejected ${failedMethod} query`, async () => {
     const f = watchFixture();

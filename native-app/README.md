@@ -309,9 +309,12 @@ player before Expo disposal and preserves a concurrently playing newer cue.
 These are source policies, not guarantees of heard audio, route selection or
 external music/navigation restoration on a particular device.
 
-iOS and Android route audio to the connected Bluetooth device automatically;
-you cannot (and don't need to) address AirPods directly. Settings reports this
-as automatic routing instead of presenting a misleading AirPods switch.
+iOS chooses the output. Pre-drive and Settings show the last observed output
+category and recheck after route changes while those screens are active. A
+Bluetooth route could be a car, a headset or another accessory. The app
+never reads accessory names for this check. Older builds without the probe
+show an unconfirmed result. Test sound and wrist delivery separately while
+parked. See the [navigation and device checks](../docs/PARKED_DEVICE_READINESS.md#navigation-and-alert-output-on-iphone).
 
 ### Compatible-headphone motion diagnostics (observation only)
 

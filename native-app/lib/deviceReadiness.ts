@@ -30,6 +30,8 @@ export interface DeviceReadinessSnapshot {
   outputs: OutputReadiness | null;
   watch: WatchStatus | null;
   motion: HeadphoneMotionStatus | null;
+  // A fresh iOS session can advertise a capability without the monitor using it.
+  multitasking?: boolean | null;
 }
 
 export interface ReadinessSources {
@@ -37,6 +39,7 @@ export interface ReadinessSources {
   outputs(): Promise<OutputReadiness>;
   watch(): Promise<WatchStatus>;
   motion(): Promise<HeadphoneMotionStatus>;
+  multitasking?(): Promise<boolean | null>;
 }
 
 export interface ReadinessRow {
@@ -49,7 +52,7 @@ export interface ReadinessRow {
 
 // An unavailable optional bridge must not hold the entire setup screen open.
 // Late results are consumed but cannot change the snapshot after the deadline.
-async function readWithDeadline<T>(read: () => Promise<T>, timeoutMs: number): Promise<T | null> {
+export async function readWithDeadline<T>(read: () => Promise<T>, timeoutMs: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -67,13 +70,17 @@ export async function collectDeviceReadiness(
   timeoutMs = READINESS_TIMEOUT_MS,
 ): Promise<DeviceReadinessSnapshot> {
   const checkedAt = now();
-  const [camera, outputs, watch, motion] = await Promise.all([
+  const [camera, outputs, watch, motion, multitasking] = await Promise.all([
     readWithDeadline(sources.camera, timeoutMs),
     readWithDeadline(sources.outputs, timeoutMs),
     readWithDeadline(sources.watch, timeoutMs),
     readWithDeadline(sources.motion, timeoutMs),
+    sources.multitasking ? readWithDeadline(sources.multitasking, timeoutMs) : undefined,
   ]);
-  return { checkedAt, camera, outputs, watch, motion };
+  return {
+    checkedAt, camera, outputs, watch, motion,
+    ...(sources.multitasking && { multitasking: typeof multitasking === 'boolean' ? multitasking : null }),
+  };
 }
 
 export function isReadinessStale(snapshot: DeviceReadinessSnapshot, now: number): boolean {
