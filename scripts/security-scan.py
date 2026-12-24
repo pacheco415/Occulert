@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,64 @@ def opengrep(binary, files):
     return report["results"]
 
 
+# Synthetic JWT, public key sample and storage name from the native auth tests.
+# The Stripe test strings exercise the shape of a key, never a live account.
+FIXTURES = {
+    ("jwt", "scripts/test-native-cloud-sync.mjs", "97049cd4f50bfc1d59c4e29b923603157f9b49c9230aa83a01d15f90f8b777f6"),
+    ("generic-api-key", "scripts/test-native-cloud-sync.mjs", "800b3c130f6ad545f8c9571144e496499259cfa8754b3e6575e4f9fb866913c0"),
+    ("generic-api-key", "scripts/test-native-cloud-sync.mjs", "b51ba969b7baf287886ad66b089b9771ea3348ed6a4a16ca0c717c3b7f34e17d"),
+    ("stripe-access-token", "scripts/test-fleet-ask.mjs", "8d98f15c0933694d4e30982da8ec3840d4115b8659cc03c9104c7fa2a9e14c8e"),
+    ("stripe-access-token", "scripts/test-account-deletion.mjs", "865914bcad127f9ec38a2c3cdec19efedadf90704d37d7f3dbc895bc7833de48"),
+    ("stripe-access-token", "scripts/test-account-deletion.mjs", "11c86784caef4658d6b3a041b18527cef70486f114303040ab7a4efc1b95fc0e"),
+}
+
+
+def verified_checksum(path, line):
+    # Gitleaks matches "auth" in filenames. Recalculate the actual file digest.
+    if path not in {"asset-integrity.json", "vendor/supabase-2.112.3/upstream.json"}:
+        return False
+    pair = re.fullmatch(r'\s*"([a-zA-Z0-9./_-]+)": "([a-f0-9]{64})",?', line)
+    if not pair:
+        return False
+    asset = Path(pair[1])
+    if asset.is_absolute() or ".." in asset.parts or asset.resolve() != Path.cwd() / asset:
+        return False
+    return asset.is_file() and hashlib.sha256(asset.read_bytes()).hexdigest() == pair[2]
+
+
+def check_credentials(binary):
+    if any(Path(name).exists() for name in (".gitleaksignore", ".gitleaks.toml")):
+        raise SystemExit("Unexpected Gitleaks override in the checkout.")
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp, "redacted.json")
+        result = subprocess.run([binary, "dir", "--no-banner", "--redact=100",
+                                 "--ignore-gitleaks-allow", "--report-path", report,
+                                 "--exit-code=23", "."], capture_output=True)
+        if result.returncode not in (0, 23):
+            raise SystemExit(f"Gitleaks failed (exit {result.returncode}).")
+        flags = json.loads(report.read_text())
+    if not isinstance(flags, list) or bool(flags) != (result.returncode == 23):
+        raise SystemExit("Gitleaks results disagree with the exit code.")
+    remaining = FIXTURES.copy()
+    unknown = 0
+    for item in flags:
+        rule, path, number = item["RuleID"], item["File"], item["StartLine"]
+        manifest = path in {"asset-integrity.json", "vendor/supabase-2.112.3/upstream.json"}
+        fixture = any((rule, path) == entry[:2] for entry in FIXTURES)
+        if (manifest or fixture) and item["EndLine"] == number and number >= 1:
+            line = Path(path).read_text().splitlines()[number - 1]
+            if rule == "generic-api-key" and verified_checksum(path, line):
+                continue
+            key = (rule, path, hashlib.sha256(line.encode()).hexdigest())
+            if key in remaining:
+                remaining.remove(key)
+                continue
+        unknown += 1
+    print(f"Gitleaks completed. Verified matches: {len(flags)-unknown}. Unreviewed: {unknown}.")
+    if unknown:
+        raise SystemExit("Inspect the Gitleaks report locally before proceeding.")
+
+
 def main(tools):
     # Check both parsers with synthetic violations outside the source tree.
     with tempfile.TemporaryDirectory() as tmp:
@@ -84,20 +143,7 @@ def main(tools):
     print(f"OpenGrep scanned {len(files)} source files. Reviewed: {len(raw)-len(hits)}. New: {len(hits)}.")
     for hit in hits[:25]:
         print("Review:", json.dumps([hit["check_id"], hit["path"], hit["start"]["line"]]))
-    with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp, "redacted.json")
-        secrets = subprocess.run([tools / "gitleaks", "dir", "--no-banner", "--redact=100",
-                                  "--report-path", report, "--exit-code=23", "."], capture_output=True)
-        if secrets.returncode == 23:
-            flags = json.loads(report.read_text())
-            print(f"Gitleaks reported {len(flags)} potential credentials.")
-            for item in flags[:30]:
-                file_id = hashlib.sha256(item["File"].encode()).hexdigest()[:12]
-                print("Check privately:", json.dumps([item["RuleID"], file_id]))
-            raise SystemExit("Inspect the checkout privately before proceeding.")
-    if secrets.returncode:
-        raise SystemExit(f"Gitleaks failed (exit {secrets.returncode}).")
-    print("Gitleaks completed with no findings in the checkout.")
+    check_credentials(tools / "gitleaks")
     if hits:
         raise SystemExit("OpenGrep findings require review.")
 

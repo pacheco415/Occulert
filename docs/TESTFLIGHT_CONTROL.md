@@ -71,9 +71,17 @@ The existing `codeql.yml` workflow keeps one required `analyze` job. On every
 run, digest-verified OpenGrep checks tracked JavaScript and TypeScript (excluding
 vendor code and declaration files) against the local rules in
 `.github/security/occulert.yml`. Gitleaks scans the current checkout. These
-checks stop on findings or tool failures. They do not upload reports. Reproduce
+checks stop on new findings or tool failures. They do not upload reports. Reproduce
 findings privately using the pinned tool versions and `python3 scripts/security-scan.py /path/to/tools`.
 The directory must contain the `opengrep` and `gitleaks` executables.
+
+The scanner recognizes reviewed syntax probes and synthetic test data by
+rule, path and exact source digest, once per match. The tenant test digest
+includes its column allowlist. For asset manifests, the scanner recomputes each
+flagged checksum from the referenced file. If a fixture changes, inspect the
+actual change before updating a digest. Never paste credential findings into
+a PR or a public log. Run `gitleaks dir --redact=100 --ignore-gitleaks-allow -v .`
+in a private checkout to locate possible credentials.
 
 While the repository is public, the same job also runs GitHub CodeQL. The
 local checks cover different patterns and do not replace GitHub's alert history,

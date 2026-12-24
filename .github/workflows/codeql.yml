@@ -19,9 +19,11 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
           persist-credentials: false
       - name: Verify security tools and scan the checkout
+        timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
@@ -40,10 +42,11 @@ jobs:
           )
           python3 scripts/security-scan.py "$tools"
       # Keep GitHub code scanning in addition to the local checks while public.
-      - if: github.event.repository.private != true
+      - if: ${{ !cancelled() && github.event.repository.private != true && steps.checkout.outcome == 'success' }}
+        id: codeql_init
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           languages: javascript-typescript
           build-mode: none
-      - if: github.event.repository.private != true
+      - if: ${{ !cancelled() && github.event.repository.private != true && steps.codeql_init.outcome == 'success' }}
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4

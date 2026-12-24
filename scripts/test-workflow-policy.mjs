@@ -232,6 +232,20 @@ test('security analysis always scans the checkout and limits only CodeQL to publ
   assert.match(local, /[a-f0-9]{64}  opengrep' \| sha256sum --check --strict/);
   assert.match(local, /[a-f0-9]{64}  gitleaks\.tar\.gz' \| sha256sum --check --strict/);
   assert.match(local, /^          python3 scripts\/security-scan\.py "\$tools"$/m);
-  const gated = [...jobs.matchAll(/- if: github\.event\.repository\.private != true\n        uses: github\/codeql-action\/(\w+)@/g)];
-  assert.deepEqual(gated.map(m => m[1]), ['init', 'analyze']);
+  assert.match(local, /id: checkout/);
+  const gated = jobs.split('      - if: ').slice(1);
+  assert.equal(gated.length, 2);
+  for (const [step, dependency, action] of [[gated[0], 'checkout', 'init'], [gated[1], 'codeql_init', 'analyze']]) {
+    assert.equal(step.split('\n')[0],
+      "${{ !cancelled() && github.event.repository.private != true && steps." + dependency + ".outcome == 'success' }}");
+    assert.ok(step.includes('uses: github/codeql-action/' + action + '@'));
+  }
+  assert.match(gated[0], /id: codeql_init/);
+});
+
+test('local security scanners reject missing coverage and changed fixtures', () => {
+  const run = spawnSync('python3', ['-B', 'scripts/test-security-scan.py'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
 });
