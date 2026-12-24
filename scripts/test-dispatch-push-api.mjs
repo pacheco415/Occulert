@@ -152,6 +152,8 @@ test('preview deployments cannot enroll or contact production APNs', async t => 
   assert.equal((await f.settings(production)).statusCode, 501, 'the app environment must match the server');
   process.env.OCCULERT_DISPATCH_APNS_ENV = 'production';
   process.env.VERCEL_ENV = 'preview';
+  // Use an isolated database so this test reaches the independent APNs check.
+  process.env.SUPABASE_URL = 'https://abcdefghijklmnopqrst.supabase.co';
   assert.equal((await f.settings(production)).statusCode, 501);
   assert.deepEqual(f.rpc, []);
   await f.arrive();

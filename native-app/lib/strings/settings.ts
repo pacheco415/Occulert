@@ -141,6 +141,11 @@ export const settingsStrings = {
       actionDetail: "Keeps existing session history and removes only the temporary checkpoint."
     },
     title: "PRIVACY & LOCAL DATA",
+    policy: {
+      title: "Privacy policy",
+      hint: "Opens the Occulert privacy policy in your browser",
+      unavailable: "Open {address} in your browser."
+    },
     storedTitle: "Stored on this iPhone",
     storedDetail: "Session summaries, your reviews and test conditions, bounded performance diagnostics, preferences, and a temporary interrupted-drive checkpoint.",
     privacyDetail: "Occulert does not save camera video, photos, microphone audio, or a location route. Optional Apple Health context is a small local summary managed from the pre-drive screen.",
@@ -208,6 +213,18 @@ export const settingsStrings = {
     safetyLimits: "A continuous closed-eye reading reaches the prominent alert at about 0.6 seconds and, after the startup warmup, the stronger stage at 1.2 seconds. Standard alerts repeat twice and critical alerts repeat three times on each enabled output. Audio and haptic choices also control the foreground-loss warning; keep at least one enabled. Alerts cannot make drowsy driving safe—pull over and rest.",
     soundAccessibility: "{sound} alert sound"
   },
+  audioRoute: {
+    title: "Audio output at last check",
+    speaker: "iPhone speaker",
+    receiver: "Phone earpiece",
+    bluetooth: "Bluetooth audio",
+    car: "Car audio",
+    wired: "Wired audio",
+    airPlay: "AirPlay",
+    multiple: "Multiple outputs",
+    other: "Other output",
+    detail: "While parked, test the alert with spoken directions on. Bluetooth can mean headphones or a car. Test again if the output changes."
+  },
   headphones: {
     audioTitle: "AirPods / Bluetooth audio",
     audioDetail: "Uses the iPhone's current audio output automatically",
@@ -236,7 +253,7 @@ export const settingsStrings = {
     retrySignInDetail: "Sign in again or check your connection, then try once more.",
     consent: {
       title: "Share session summaries?",
-      detail: "Occulert will send timestamps, fatigue scores, and alert counts to your protected account. Camera images, video, audio, location, and alert ratings stay off the server.",
+      detail: "Occulert sends timestamps, fatigue scores and alert counts to your protected account. Session sync excludes camera images, video, audio, location and alert ratings. Sharing a location with your fleet is a separate choice for each check-in.",
       cancel: "Cancel",
       enable: "Enable"
     },
@@ -308,7 +325,7 @@ export const settingsStrings = {
       limits: "This local snapshot does not confirm cloud synchronization. Monitoring and local alerts continue independently.",
       counts: "{pending} pending; {capacityRejected} rejected at capacity; {expired} expired; {permanentRejected} rejected; {exhausted} exhausted; {stopped} discarded at Stop."
     },
-    privacyDetail: "Sign-in tokens use protected device storage. No camera images, video, audio, GPS location, or alert ratings are uploaded.",
+    privacyDetail: "Sign-in tokens use protected device storage. Session sync never sends your location. After you check in, your fleet manager can see a position only if you allow sharing and tap “Update shared location”.",
     accountPageUnavailableDetail: "Open {address} in your browser. Browser sign-in is separate from this iPhone.",
     auth: {
       invalidCredentials: "Email or password is incorrect.",
@@ -453,7 +470,7 @@ export const preDriveStrings = {
     sleepHoursMinutes: "{hours}h {minutes}m",
     sleepMinutes: "{minutes}m",
     hrvMilliseconds: "{milliseconds} ms",
-    updated: "Updated {time}"
+    updated: "Both time windows end at {time}. Refresh for the latest Apple Health data."
   },
   screen: {
     title: "Confirm your safe setup",
@@ -478,9 +495,13 @@ export const preDriveStrings = {
     limit: "This confirmation is required before each monitoring session and is not a substitute for attentive driving or adequate rest."
   },
   readiness: {
+    navigation: "Set up directions while parked. Keep Occulert full screen and iPhone Duo folded. Switching to Maps or locking the screen stops eye monitoring.",
+    multitaskingTitle: "Camera multitasking",
+    multitaskingReported: "Reported by iOS",
+    multitaskingDetail: "This checks a new camera session only. Monitoring beside Maps in Split View is unverified.",
     stability: {
-      passedStatus: "Live streams passed",
-      driverProtectedStatus: "Driver camera protected",
+      passedStatus: "Both cameras delivered frames",
+      driverProtectedStatus: "Road stream limited",
       driverFailedStatus: "Driver stream failed",
       blockedStatus: "Test blocked",
       blockedDetail: "Apple’s resource budget was exceeded before live capture. Road monitoring remains disabled.",
@@ -499,7 +520,8 @@ export const preDriveStrings = {
       busyAction: "Testing for 5 seconds…",
       action: "Run parked camera test",
       measurements: "{driverFrames} driver frames and {roadFrames} road frames in {seconds}s. Peak camera pressure {pressure}; phone heat {thermalState}.",
-      driverProtectedDetail: "Occulert disabled or withheld the road stream while preserving driver frames. {measurements}",
+      gaps: "Longest wait for a driver frame, including startup and the end of the test, was {longest} ms. Time since the last frame at the end was {tail} ms.",
+      driverProtectedDetail: "The road stream stopped or delivered no frames. {measurements}",
       driverFailedDetail: "The protected driver stream produced no frames. Road monitoring remains disabled. {measurements}"
     },
     title: "Your devices before this drive",

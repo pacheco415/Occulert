@@ -162,9 +162,10 @@ test('public wrappers support a missing optional module and native readiness rep
     '@react-native-async-storage/async-storage': {},
     'react-native-vision-camera': { Camera: { getAvailableCameraDevices: () => [{ position: 'front', physicalDevices: ['wide-angle-camera'] }], getCameraPermissionStatus: () => 'granted' } },
     './alertPreferenceStore': {}, './watchPreferences': {}, './watchBridge': {}, './headphoneMotion': {},
-    './deviceCondition': { getDeviceCondition: async () => ({ multiCamSupported: false, frontBackMultiCamSupported: false }), getFrontPhysicalCameras: wrapper.getFrontPhysicalCameras },
+    './deviceCondition': { ...wrapper, getDeviceCondition: async () => ({ multiCamSupported: false, frontBackMultiCamSupported: false }) },
   }).deviceReadinessSources;
   assert.equal(JSON.stringify((await sources.camera()).frontPhysicalDevices), JSON.stringify(cameras));
+  assert.equal(await sources.multitasking(), true);
 });
 
 test('older SDK compilation excludes new camera constants and native observation stays metadata-only', () => {
@@ -216,6 +217,7 @@ test('Android readiness classifies only cameras advertised in the same concurren
       './watchBridge': {}, './headphoneMotion': {},
     });
     const camera = await deviceReadinessSources.camera();
+    assert.equal(deviceReadinessSources.multitasking, undefined);
     assert.equal(camera.multiCamSupported, multiCam);
     assert.equal(camera.frontBackMultiCamSupported, frontBack);
     assert.equal(camera.multiCamProbe.state, 'notAvailable');
@@ -238,4 +240,25 @@ test('the registered Android camera module only reads capability metadata on API
   assert.match(kotlin, /CameraCharacteristics\.LENS_FACING/);
   assert.doesNotMatch(kotlin, /openCamera|createCapture|requestPermissions/);
   assert.doesNotMatch(readFileSync(new URL('android/src/main/AndroidManifest.xml', moduleRoot), 'utf8'), /uses-permission/);
+});
+
+test('parked frame gaps need a coherent native pair and a driver frame, with no invented zeros for older builds', async () => {
+  let response;
+  const wrapper = loadModule('../lib/deviceCondition.ts', {
+    'expo-modules-core': { requireOptionalNativeModule: () => ({ runMultiCamStabilityTest: async () => response }) },
+    './frontCameraIdentity': model, './cameraInterruptions': interruptions,
+  });
+  const read = async changes => {
+    response = { state: 'passed', elapsedMs: 5000, frontFrames: 15, roadFrames: 20, ...changes };
+    const result = await wrapper.runMultiCamStabilityTest();
+    return [result.frontMaxSilenceMs, result.frontEndSilenceMs];
+  };
+  const valid = { frontMaxSilenceMs: 700, frontEndSilenceMs: 0 };
+  assert.deepEqual(await read(valid), [700, 0]);
+  assert.deepEqual(await read({ ...valid, state: 'driverOnlyFallback', frontEndSilenceMs: 700 }), [700, 700]);
+  for (const invalid of [{}, { ...valid, frontFrames: 0 }, { ...valid, frontEndSilenceMs: -1 },
+    { ...valid, frontEndSilenceMs: 701 }, { ...valid, frontMaxSilenceMs: 5001 },
+    { ...valid, frontEndSilenceMs: null }, { ...valid, frontMaxSilenceMs: NaN }]) {
+    assert.deepEqual(await read(invalid), [null, null]);
+  }
 });

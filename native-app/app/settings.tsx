@@ -18,6 +18,7 @@ import {
 } from '../lib/watchPreferences';
 import { CloudSyncCard } from '../components/CloudSyncCard';
 import { EmergencyReadinessCard } from '../components/EmergencyReadinessCard';
+import { ParkedAudioOutput } from '../components/ParkedAudioOutput';
 import { AmbientBackground } from '../components/GlassSurface';
 import { colors, radii, navigationIconStyle, trailingTextAlign } from '../constants/theme';
 import { currentAppBuildInfo, formatAppBuildLabel } from '../lib/appBuildInfo';
@@ -510,8 +511,10 @@ export default function SettingsScreen() {
     );
   };
 
-  const openSupportPage = async () => {
-    const url = 'https://www.occulert.com/support.html';
+  const openSettingsPage = async (page: 'privacy' | 'support') => {
+    const url = page === 'privacy'
+      ? 'https://www.occulert.com/privacy.html'
+      : 'https://www.occulert.com/support.html';
     try {
       if (await Linking.canOpenURL(url)) {
         if (!settingsMountedRef.current) return;
@@ -521,7 +524,11 @@ export default function SettingsScreen() {
     } catch {
       // Offer the same manual recovery if the browser cannot open the link.
     }
-    if (settingsMountedRef.current) {
+    if (!settingsMountedRef.current) return;
+    if (page === 'privacy') {
+      const policy = strings.settings.localData.policy;
+      Alert.alert(policy.title, formatString(policy.unavailable, { address: url }));
+    } else {
       Alert.alert(strings.settings.support.unavailableTitle, strings.settings.support.unavailableDetail);
     }
   };
@@ -636,16 +643,22 @@ export default function SettingsScreen() {
             <Text style={s.refreshText}>{deviceRefreshBusy ? strings.settings.connections.refreshing : strings.settings.connections.refreshAction}</Text>
           </TouchableOpacity>
           <View style={s.div} />
-          <View style={s.row}>
-            <View style={s.rowL}>
-              <Ionicons name="headset-outline" size={18} color="#60a5fa" />
-              <View style={s.rowCopy}>
-                <Text style={s.label}>{strings.settings.headphones.audioTitle}</Text>
-                <Text style={s.sub}>{strings.settings.headphones.audioDetail}</Text>
-              </View>
+          {Platform.OS === 'ios' ? (
+            <View style={s.route}>
+              <ParkedAudioOutput refreshKey={deviceRefreshBusy} testing={audioTestBusy} />
             </View>
-            <Text style={s.status}>{strings.settings.headphones.audioStatus}</Text>
-          </View>
+          ) : (
+            <View style={s.row}>
+              <View style={s.rowL}>
+                <Ionicons name="headset-outline" size={18} color="#60a5fa" />
+                <View style={s.rowCopy}>
+                  <Text style={s.label}>{strings.settings.headphones.audioTitle}</Text>
+                  <Text style={s.sub}>{strings.settings.headphones.audioDetail}</Text>
+                </View>
+              </View>
+              <Text style={s.status}>{strings.settings.headphones.audioStatus}</Text>
+            </View>
+          )}
           <View style={s.div} />
           <TouchableOpacity
             accessibilityHint={strings.settings.audioTest.hint}
@@ -745,6 +758,21 @@ export default function SettingsScreen() {
         <CloudSyncCard />
         <View style={s.card}>
           <Text style={s.cardTitle}>{strings.settings.localData.title}</Text>
+          <TouchableOpacity
+            accessibilityRole="link"
+            accessibilityLabel={strings.settings.localData.policy.title}
+            accessibilityHint={strings.settings.localData.policy.hint}
+            style={s.row}
+            onPress={() => { void openSettingsPage('privacy'); }}
+          >
+            <View style={s.rowL}>
+              <Ionicons name="shield-checkmark-outline" size={18} color="#60a5fa" />
+              <View style={s.rowCopy}>
+                <Text style={s.label}>{strings.settings.localData.policy.title}</Text>
+              </View>
+            </View>
+            <Ionicons name="open-outline" size={18} color="#4a7a8a" />
+          </TouchableOpacity>
           <View style={s.privacySummary}>
             <View style={s.privacySummaryIcon}>
               <Ionicons name="phone-portrait-outline" size={19} color={colors.green} />
@@ -861,7 +889,7 @@ export default function SettingsScreen() {
             accessibilityLabel={strings.settings.support.helpTitle}
             accessibilityHint={strings.settings.support.helpHint}
             style={s.row}
-            onPress={() => { void openSupportPage(); }}
+            onPress={() => { void openSettingsPage('support'); }}
           >
             <View style={s.rowL}><Ionicons name="help-circle-outline" size={18} color="#60a5fa" /><View style={s.rowCopy}><Text style={s.label}>{strings.settings.support.helpTitle}</Text><Text style={s.sub}>{strings.settings.support.helpDetail}</Text></View></View>
             <Ionicons name="open-outline" size={18} color="#4a7a8a" />
@@ -903,6 +931,7 @@ const s = StyleSheet.create({
   row:{minHeight:52,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:16,paddingVertical:14,gap:12},
   rowL:{minWidth:0,flexDirection:'row',alignItems:'center',gap:12,flex:1},
   rowCopy:{minWidth:0,flex:1},
+  route:{paddingHorizontal:16},
   label:{color:colors.text,fontSize:14,fontWeight:'700'}, sub:{color:colors.textMuted,fontSize:11,lineHeight:16,marginTop:2},
   status:{flexShrink:1,color:colors.cyan,fontSize:10,fontWeight:'900',letterSpacing:0.6,textAlign: trailingTextAlign},
   deviceSummary:{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:16,paddingTop:14,paddingBottom:10,backgroundColor:'rgba(48,209,88,0.05)'},

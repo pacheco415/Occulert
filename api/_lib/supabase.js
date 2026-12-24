@@ -1,3 +1,4 @@
+const { previewDatabaseBlocked, PREVIEW_ERROR, PRODUCTION_REF } = require('./preview-database');
 const { remainingProviderMs } = require('./provider-budget');
 const { createCachedJwtVerifier, MAX_JWKS_BYTES } = require('./cached-jwks');
 const verifyCachedJwt = createCachedJwtVerifier();
@@ -46,10 +47,19 @@ function requireEnv(name) {
 // Public capability checks may learn only whether storage is configured,
 // never the server credential itself. This helper performs no network request.
 function serverStorageConfigured() {
-  return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return !previewDatabaseBlocked(process.env) && Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+function assertPreviewDatabase(url) {
+  if (process.env.VERCEL_ENV !== 'preview') return;
+  if (previewDatabaseBlocked(process.env) || (url && new URL(url).hostname.replace(/\.$/, '') === PRODUCTION_REF + '.supabase.co')) {
+    throw supabaseError(PREVIEW_ERROR, 503);
+  }
 }
 
 function supabaseUrl() {
+  // Reject before consulting cached identities as well as before network I/O.
+  assertPreviewDatabase();
   return requireEnv("SUPABASE_URL").replace(/\/+$/, "");
 }
 
@@ -66,6 +76,7 @@ function serviceHeaders() {
 // a transport timeout does not prove that a server transaction was rolled back.
 function fetchTextWithDeadline(url, options, maxBytes) {
   return new Promise((resolve, reject) => {
+    assertPreviewDatabase(url);
     let timeoutMs;
     try { timeoutMs = remainingProviderMs(8000); }
     catch { reject(supabaseError('supabase_unavailable', 504)); return; }

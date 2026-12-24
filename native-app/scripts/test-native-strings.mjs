@@ -227,12 +227,38 @@ test('device language and layout use only a complete catalog with a fluent revie
   } finally { Object.assign(review, original); }
 });
 
+test('Settings links directly to the privacy policy independently of account and support actions', () => {
+  const settings = readFileSync(new URL('../app/settings.tsx', import.meta.url), 'utf8');
+  const row = settings.slice(settings.indexOf('{strings.settings.localData.title}'), settings.indexOf('<View style={s.privacySummary}>'));
+  assert.match(row, /accessibilityRole="link"/);
+  assert.match(row, /accessibilityLabel=\{strings\.settings\.localData\.policy\.title\}/);
+  assert.match(row, /accessibilityHint=\{strings\.settings\.localData\.policy\.hint\}/);
+  assert.match(row, /openSettingsPage\('privacy'\)/);
+  assert.match(settings, /openSettingsPage\('support'\)/);
+  assert.match(settings, /page === 'privacy'\s*\? 'https:\/\/www\.occulert\.com\/privacy\.html'\s*: 'https:\/\/www\.occulert\.com\/support\.html'/);
+  assert.match(settings, /formatString\(policy\.unavailable, \{ address: url \}\)/);
+});
+
+test('privacy copy distinguishes session sync from a driver-initiated fleet location update', () => {
+  assert.match(en.settings.cloud.consent.detail, /Session sync excludes .*location.*separate choice for each check-in/);
+  assert.match(en.settings.cloud.privacyDetail, /Session sync never sends your location.*allow sharing and tap/);
+  for (const [locale, catalog] of Object.entries(nativeCatalogs)) {
+    const { localData, cloud } = catalog.settings;
+    assert.ok(cloud.privacyDetail.includes(catalog.operations.updateLocation), locale);
+    assert.deepEqual(templatePlaceholders(localData.policy.unavailable), ['address'], locale);
+    if (locale !== 'en') {
+      assert.notEqual(localData.policy.title, en.settings.localData.policy.title, locale);
+      assert.notEqual(cloud.privacyDetail, en.settings.cloud.privacyDetail, locale);
+    }
+  }
+});
+
 test('Monitor alerts, cloud consent, recovery and all pre-drive acknowledgments retain released wording', () => {
   assert.equal(en.monitor.alerts.critical.title, 'PULL OVER NOW');
   assert.equal(en.monitor.alerts.critical.detail, 'High fatigue detected. Pull over safely and rest now.');
   assert.equal(en.monitor.faults.analysisStalled, 'Monitoring stopped: camera analysis stalled. Pull over safely before checking the phone or restarting.');
   assert.equal(en.monitor.safeStop.warning, 'Only use this after you are safely parked, or ask a passenger. Opening Maps ends monitoring and saves this drive first.');
-  assert.equal(en.settings.cloud.consent.detail, 'Occulert will send timestamps, fatigue scores, and alert counts to your protected account. Camera images, video, audio, location, and alert ratings stay off the server.');
+  assert.equal(en.settings.cloud.consent.detail, 'Occulert sends timestamps, fatigue scores and alert counts to your protected account. Session sync excludes camera images, video, audio, location and alert ratings. Sharing a location with your fleet is a separate choice for each check-in.');
   assert.equal(en.settings.cloud.signOutIncompleteDetail, 'Sharing is off in this open app, but saved sign-in or sharing settings could not be fully cleared. They may return after restarting. Retry sign-out before closing the app.');
   assert.equal(en.history.alerts.deleteConfirmDetail, 'This permanently removes the local session summary from this iPhone. This cannot be undone.');
   assert.deepEqual(['parked', 'limits', 'foreground', 'rest'].map(key => en.preDrive.confirmations[key]), [
