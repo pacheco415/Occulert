@@ -338,6 +338,7 @@ async function mount({ mode = 'manager', expectedFleetId, mock, read = async m =
     has: label => controls(label).length > 0,
     props: label => control(label).props,
     press: label => act(async () => { control(label).props.onPress(); }),
+    pressAt: (label, index) => act(async () => { controls(label)[index].props.onPress(); }),
     input: (label, value) => act(async () => { control(label).props.onChangeText(value); }),
     invoke: callback => act(async () => { callback(); }),
     confirm: label => act(async () => {
@@ -438,6 +439,7 @@ test('dispatch checks preserve manager drafts and never refresh or retry an unre
   assert.equal(f.reads.length, 2);
   assert.equal(f.props(copy.unitNumber).value, 'Truck 19');
   await f.press(copy.cancel);
+  await f.confirm(copy.discardDraft);
   await f.advance(29999);
   assert.equal(f.reads.length, 2);
   await f.advance(1);
@@ -745,6 +747,133 @@ test('Activity never substitutes zero for missing amounts or costs and resets th
   await f.changeAccount();
   assert.equal(f.props(copy.rangeAll).accessibilityState.selected, true);
   assert.ok(f.text().includes('Company fuel card'));
+});
+
+test('draft survives a repeated tab, fuel action or arrival action, including validation feedback', async t => {
+  const data = snapshot('driver', { checkins: [shift({ availability: 'on_trip' })], active_trips: [trip({ driver_id: DRIVER })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press('Van 3'); await f.press(copy.liters);
+  await f.input(copy.quantity, '10001'); await f.input(copy.notes, 'Keep this note');
+  await f.press(copy.save);
+  await f.press(copy.overview); await f.press(copy.addFuel);
+  assert.equal(f.props(copy.notes).value, 'Keep this note');
+  assert.equal(f.props(copy.quantity).value, '10001');
+  assert.equal(f.props(copy.liters).accessibilityState.selected, true);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  assert.ok(f.text().includes(copy.quantity + ' ≤ ' + (10000).toLocaleString()));
+  assert.deepEqual(f.alerts, []);
+  await f.press(copy.endTrip); await f.confirm(copy.keepEditing);
+  assert.equal(f.props(copy.notes).value, 'Keep this note');
+  await f.press(copy.endTrip); await f.confirm(copy.discardDraft);
+  assert.ok(!f.has(copy.quantity));
+  await f.input(copy.odometerEnd, '15022'); await f.press(copy.endTrip);
+  assert.equal(f.props(copy.odometerEnd).value, '15022');
+  assert.equal(f.reads.length, 1); assert.deepEqual(f.writes, []);
+});
+
+test('draft navigation requires a decision and a dismissed prompt cannot discard a later edit', async t => {
+  const f = await mount(); t.after(f.close);
+  await f.press(copy.trucks); await f.press(copy.addTruck);
+  await f.input(copy.unitNumber, 'Unit 9'); await f.press(copy.addTruck); await f.press(copy.trucks);
+  assert.equal(f.props(copy.unitNumber).value, 'Unit 9');
+  await f.press(copy.people); await f.press(copy.people);
+  assert.equal(f.alerts.length, 1); assert.equal(f.alerts[0][0], copy.discardDraftTitle);
+  const stale = f.alerts[0][2].find(option => option.text === copy.discardDraft).onPress;
+  await f.invoke(f.alerts[0][3].onDismiss);
+  await f.input(copy.description, 'New truck'); await f.invoke(stale);
+  assert.equal(f.props(copy.description).value, 'New truck');
+  await f.press(copy.refresh); await f.confirm(copy.keepEditing);
+  assert.equal(f.reads.length, 1); assert.equal(f.props(copy.unitNumber).value, 'Unit 9');
+  await f.press(copy.people); await f.confirm(copy.discardDraft);
+  assert.equal(f.props(copy.people).accessibilityState.selected, true);
+  await f.press(copy.trucks); await f.press(copy.addTruck);
+  assert.equal(f.props(copy.unitNumber).value, '');
+  await f.input(copy.unitNumber, 'Unit 30'); await f.press(copy.refresh); await f.confirm(copy.discardDraft);
+  assert.equal(f.reads.length, 2); assert.ok(!f.has(copy.unitNumber)); assert.deepEqual(f.writes, []);
+});
+
+test('draft changes reject callbacks from an earlier form on the same board', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press('Truck 12'); await f.input(copy.quantity, '7.25');
+  const staleSave = f.props(copy.save).onPress;
+  const staleUnit = f.props(copy.liters).onPress;
+  const staleNote = f.props(copy.notes).onChangeText;
+  const staleCancel = f.props(copy.cancel).onPress;
+  await f.press(copy.startTrip); await f.confirm(copy.discardDraft);
+  await f.press('Van 3'); await f.input(copy.notes, 'New note');
+  await f.invoke(() => { staleNote('Old note'); staleUnit(); staleCancel(); staleSave(); });
+  assert.equal(f.props(copy.notes).value, 'New note');
+  assert.equal(f.alerts.length, 1); assert.deepEqual(f.writes, []);
+  await f.input(copy.origin, 'South'); await f.input(copy.destination, 'North'); await f.press(copy.save);
+  assert.equal(f.writes.length, 1); assert.equal(f.writes[0].command.action, 'start_trip');
+  assert.equal(f.writes[0].command.truck_id, SECOND_TRUCK);
+  assert.equal(f.writes[0].command.notes, 'New note');
+});
+
+test('draft exits invalidate old decisions after a context change and never persist work in another shift', async () => {
+  for (const change of ['account', 'background', 'mode']) {
+    const f = await mount({ mode: 'driver', read: async m => ready(snapshot(m, { checkins: [shift()] })) });
+    try {
+      await f.press(copy.addFuel); await f.press('Truck 12'); await f.input(copy.notes, 'Previous note');
+      await f.press(copy.activity);
+      if (change === 'account') await f.changeAccount();
+      if (change === 'mode') await f.changeMode('manager');
+      if (change === 'background') { await f.state('background'); await f.state('active'); }
+      await f.confirm(copy.discardDraft);
+      assert.equal(f.props(copy.overview).accessibilityState.selected, true);
+      assert.ok(!f.has(copy.notes));
+      if (change !== 'mode') { await f.press(copy.addFuel); assert.equal(f.props(copy.notes).value, ''); }
+      assert.deepEqual(f.writes, []);
+    } finally { await f.close(); }
+  }
+});
+
+test('drafts distinguish a second truck from another tap on the selected truck', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.trucks); await f.pressAt(copy.startTrip, 0);
+  await f.input(copy.origin, 'North'); await f.pressAt(copy.startTrip, 0);
+  assert.deepEqual(f.alerts, []);
+  assert.equal(f.props(copy.origin).value, 'North');
+  await f.pressAt(copy.startTrip, 1); await f.confirm(copy.keepEditing);
+  assert.equal(f.props('Truck 12').accessibilityState.selected, true);
+  assert.equal(f.props(copy.origin).value, 'North');
+  await f.pressAt(copy.startTrip, 1); await f.confirm(copy.discardDraft);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  assert.equal(f.props(copy.origin).value, '');
+  await f.press(copy.overview); assert.equal(f.alerts.length, 2, 'the untouched form needs no extra prompt');
+  assert.deepEqual(f.writes, []);
+});
+
+test('keeping a draft prevents the pending shift, Maps or location action and any later replay', async t => {
+  const data = snapshot('driver', { checkins: [snapshot().checkins[0]] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press(copy.liters);
+  for (const action of [copy.takeBreak, copy.openMap, copy.updateLocation]) {
+    await f.press(action);
+    const confirm = f.alerts.at(-1)[2].find(item => item.text === action);
+    assert.ok(confirm);
+    await f.confirm(copy.keepEditing);
+    await f.invoke(confirm.onPress);
+  }
+  assert.equal(f.props(copy.liters).accessibilityState.selected, true);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+  await f.press(copy.takeBreak); await f.confirm(copy.takeBreak);
+  assert.deepEqual(f.writes.map(entry => entry.command.action), ['set_availability']);
+  assert.ok(!f.has(copy.quantity));
+});
+
+test('draft guards never delay removal of a shared location or checkout', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.input(copy.notes, 'Unfinished');
+  await f.press(copy.stopLocation); assert.deepEqual(f.alerts, []);
+  await f.press(copy.startTrip); await f.input(copy.origin, 'South');
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut);
+  assert.equal(f.alerts.length, 1);
+  assert.deepEqual(f.writes.map(row => row.command.action), ['set_location_sharing', 'check_out']);
 });
 
 test('parked trip form reuses distinct recent stops, keeps fields editable and never auto-submits', async t => {
@@ -1923,4 +2052,451 @@ test('failed, older and wrong-scope pickup reads retire the board until a manual
       assert.ok(f.has(copy.confirmPickup)); assert.equal(f.writes.length, 0);
     } finally { await f.close(); }
   }
+});
+
+const RIDE_TRIP = '99999999-9999-4999-8999-999999999999';
+const RIDE = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+const OFFER_SHIFT = '55555555-5555-4555-8555-555555555555';
+const rideOffer = () => ({ id: RIDE, trip_id: TRIP, ride_trip_id: RIDE_TRIP, rider_driver_id: DRIVER,
+  driver_id: PEER, offered_at: stamp(3), accepted_at: null, eta_minutes: null, seats: null });
+function rideBoard(role) {
+  const data = snapshot();
+  data.checkins[0] = waitingShift(stamp(3));
+  data.checkins[0].pickup.offers_allowed = true;
+  Object.assign(data.checkins[1], { relief: null, relief_revision: 2 });
+  Object.assign(data.checkins[2], { relief: null, relief_revision: 0 });
+  data.active_trips[0].id = RIDE_TRIP;
+  data.recent_trips = [trip({ id: TRIP, driver_id: DRIVER, driver_name: 'Avery Example',
+    truck_id: SECOND_TRUCK, status: 'completed', ended_at: stamp(5) })];
+  data.rides = [rideOffer()];
+  data.fuel_entries = [];
+  if (role !== 'manager') {
+    const id = role === 'rider' ? DRIVER : PEER;
+    data.viewer = { role: 'driver', driver_id: id };
+    data.checkins = data.checkins.filter(row => row.driver_id === id);
+    data.drivers = data.drivers.filter(row => row.id === id);
+  }
+  return data;
+}
+const rideChoice = formatString(copy.pickupMatchUnit, { driver: 'Blair Example', unit: 'Truck 12' });
+const offerFor = rider => formatString(copy.offerLabel, { rider, destination: 'South branch' });
+const withdrawFor = rider => formatString(copy.withdrawPickupLabel, { rider, destination: 'South branch' });
+
+for (const role of ['manager', 'rider', 'driver']) {
+  test(`a fleet server without pickup offers preserves the existing ${role} board`, async t => {
+    const data = rideBoard(role);
+    delete data.rides;
+    for (const shift of data.checkins) {
+      if (shift.pickup) {
+        delete shift.pickup.offers_allowed;
+        shift.pickup.acknowledged_at = null;
+      }
+    }
+    const f = await mount({ mode: role === 'manager' ? 'manager' : 'driver', read: async () => ready(data) });
+    t.after(f.close);
+    for (const label of [copy.allowPickupOffer, offerFor('Avery Example'), withdrawFor('Avery Example'),
+      copy.acceptRide, copy.declineRide, copy.cancelRide, copy.rideSeats, copy.rideEtaLabel]) {
+      assert.equal(f.has(label), false, label);
+    }
+    if (role === 'manager') assert.ok(f.has(acknowledgeLabel('Avery Example')));
+    if (role === 'rider') assert.ok(f.has(copy.confirmPickup) && f.has(copy.cancelPickup));
+    if (role === 'driver') assert.ok(f.has(copy.endTrip) && f.has(copy.addFuel));
+    await f.advance(30000);
+    assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+  });
+}
+
+test('ride controls require support, a matching eligible trip and the selected request, with explicit offer and withdrawal', async t => {
+  const data = rideBoard('manager');
+  data.checkins[0].pickup.acknowledged_at = null;
+  delete data.rides;
+  const f = await mount({ read: async () => ready(data), write: async command => {
+    if (command.action === 'offer_pickup') {
+      data.rides = [rideOffer()]; data.checkins[0].pickup.acknowledged_at = stamp(3);
+    } else if (command.action === 'withdraw_pickup') data.rides = [];
+    return receipt(command);
+  } }); t.after(f.close);
+  const choose = offerFor('Avery Example');
+  assert.ok(!f.has(choose));
+  data.rides = [];
+  data.active_trips[0].destination = 'South branch 2';
+  await f.press(copy.refresh); assert.ok(!f.has(choose));
+  data.active_trips[0].destination = 'SOUTH  BRANCH';
+  data.checkins[1].availability = 'break';
+  await f.press(copy.refresh); assert.ok(!f.has(choose));
+  data.checkins[1].availability = 'on_trip';
+  delete data.checkins[1].relief_revision;
+  await f.press(copy.refresh); assert.ok(!f.has(choose), 'an old board cannot identify the current operator stint');
+  data.checkins[1].relief_revision = 2;
+  await f.press(copy.refresh);
+  await f.press(choose); await f.press(rideChoice);
+  assert.ok(f.alerts.at(-1)[1].includes('Avery Example'));
+  assert.ok(f.alerts.at(-1)[1].includes('Truck 12'));
+  assert.equal(f.writes.length, 0);
+  await f.confirm(copy.offerPickup);
+  assert.deepEqual(f.writes[0].command, { action: 'offer_pickup', mode: 'manager', expected_fleet_id: FLEET,
+    checkin_id: SHIFT, trip_id: TRIP, ride_trip_id: RIDE_TRIP, ride_checkin_id: OFFER_SHIFT,
+    ride_relief_revision: 2, request_id: f.writes[0].command.request_id });
+  assert.ok(!f.has(choose)); assert.ok(!f.has(acknowledgeLabel('Avery Example')));
+  data.checkins[2].pickup = { ...waitingShift().pickup, trip_id: randomUUID(), offers_allowed: true };
+  Object.assign(data.rides[0], { accepted_at: stamp(1), seats: 2, eta_minutes: 15 });
+  await f.press(copy.refresh);
+  assert.ok(!f.has(offerFor('Casey Example')), 'occupied trip is reserved for one rider');
+  assert.ok(f.text().includes(formatString(copy.rideAccepted, { time: new Date(stamp(1)).toLocaleString(), seats: 2 })));
+  await f.press(withdrawFor('Avery Example')); await f.confirm(copy.withdrawPickup);
+  assert.deepEqual(f.writes[1].command, { action: 'withdraw_pickup', mode: 'manager', expected_fleet_id: FLEET,
+    checkin_id: SHIFT, trip_id: TRIP, ride_id: RIDE, request_id: f.writes[1].command.request_id });
+  assert.ok(f.has(choose) && f.has(offerFor('Casey Example')));
+  assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('a waiting rider sees the offered unit and timestamp, then the accepted ETA without assuming boarding', async t => {
+  const data = rideBoard('rider');
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  assert.ok(f.text().includes(rideChoice));
+  assert.ok(f.text().includes(formatString(copy.ridePending, { time: new Date(stamp(3)).toLocaleString() })));
+  assert.ok(!f.has(copy.declineRide) && !f.has(copy.acceptRide));
+  Object.assign(data.rides[0], { accepted_at: stamp(2), eta_minutes: 12, seats: 3 });
+  await f.advance(30000);
+  assert.ok(f.text().includes(formatString(copy.rideEta, { time: new Date(stamp(-10)).toLocaleString() })));
+  assert.ok(!f.text().includes(copy.rideOverdue));
+  data.as_of = stamp(-11);
+  await f.advance(30000); assert.ok(f.text().includes(copy.rideOverdue));
+  data.rides = []; await f.advance(30000);
+  assert.ok(!f.text().includes(rideChoice) && !f.text().includes(copy.rideOverdue));
+  assert.ok(f.has(copy.confirmPickup) && f.has(copy.cancelPickup));
+  assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+});
+
+test('only the offered driver can accept while parked, with valid whole minutes and seats, then cancel', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'accept_pickup_ride') Object.assign(data.rides[0],
+      { accepted_at: stamp(0), eta_minutes: command.eta_minutes, seats: command.seats });
+    if (command.action === 'decline_pickup_ride') data.rides = [];
+    return receipt(command);
+  } }); t.after(f.close);
+  assert.ok(f.text().includes('Avery Example'));
+  assert.ok(!f.has(copy.confirmPickup) && !f.has(copy.cancelPickup));
+  await f.press(copy.acceptRide);
+  for (const [eta, seats] of [['', ''], ['0', '1'], ['181', '2'], ['45', '13'], ['1', '0'], ['1.5', '1'], ['1e2', '2'], ['1', '1.5']]) {
+    await f.input(copy.rideEtaLabel, eta); await f.input(copy.rideSeats, seats);
+    await f.press(copy.parkedAccept);
+    assert.ok(f.text().includes(copy.rideInvalid));
+  }
+  await f.advance(30000);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.alerts, f.writes], [[], []]);
+  await f.input(copy.rideEtaLabel, '180'); await f.input(copy.rideSeats, '12');
+  await f.press(copy.parkedAccept);
+  assert.ok(f.alerts.at(-1)[1].includes('180'));
+  assert.equal(f.writes.length, 0);
+  await f.confirm(copy.parkedAccept);
+  const target = { mode: 'driver', checkin_id: OFFER_SHIFT, trip_id: TRIP, ride_id: RIDE, expected_fleet_id: FLEET };
+  assert.deepEqual(f.writes[0].command, { ...target, action: 'accept_pickup_ride', parked_confirmed: true,
+    eta_minutes: 180, seats: 12, request_id: f.writes[0].command.request_id });
+  assert.ok(!f.has(copy.acceptRide));
+  await f.press(copy.cancelRide); await f.confirm(copy.cancelRide);
+  assert.deepEqual(f.writes[1].command, { ...target, action: 'decline_pickup_ride', request_id: f.writes[1].command.request_id });
+  assert.ok(f.text().includes(copy.rideRefresh));
+  await f.advance(30000); assert.equal(f.reads.length, 3);
+  assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('a parked ride draft cannot be replaced by an arrival or fuel form', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.acceptRide);
+  await f.input(copy.rideEtaLabel, '11'); await f.input(copy.rideSeats, '2');
+  for (const label of [copy.addFuel, copy.endTrip]) assert.equal(f.props(label).disabled, true);
+  assert.equal(f.props(copy.rideEtaLabel).value, '11');
+  assert.equal(f.props(copy.rideSeats).value, '2');
+  await f.press(copy.cancel);
+  for (const label of [copy.addFuel, copy.endTrip]) assert.equal(f.props(label).disabled, false);
+  await f.press(copy.addFuel);
+  assert.equal(f.props(copy.acceptRide).disabled, true);
+  assert.deepEqual(f.writes, []);
+});
+
+test('the pickup driver sees a name fallback and contact reminder once the delivery leaves recent history', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  assert.ok(f.text().includes('Avery Example'));
+  data.recent_trips = [];
+  await f.advance(30000);
+  assert.ok(!f.text().includes('Avery Example'));
+  assert.ok(f.text().includes(copy.riderUnavailable));
+  assert.ok(f.text().includes(copy.rideContact));
+  assert.ok(f.has(copy.acceptRide) && f.has(copy.declineRide));
+  assert.deepEqual(f.writes, []);
+});
+
+test('ride forms and confirmations expire with the board, and another driver’s route never supplies the rider name', async t => {
+  const data = rideBoard('driver');
+  data.recent_trips[0].driver_id = BREAK;
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  assert.ok(!f.text().includes('Avery Example'));
+  await f.press(copy.acceptRide); await f.input(copy.rideEtaLabel, '1'); await f.input(copy.rideSeats, '1');
+  await f.press(copy.parkedAccept); await f.changeAccount(); await f.confirm(copy.parkedAccept);
+  assert.ok(!f.has(copy.rideEtaLabel));
+  await f.press(copy.declineRide); await f.press(copy.refresh); await f.confirm(copy.declineRide);
+  assert.equal(f.writes.length, 0);
+  data.rides = [];
+  await f.advance(30000);
+  assert.ok(!f.has(copy.acceptRide));
+  assert.ok(f.text().includes(copy.rideRefresh));
+  assert.equal(f.writes.length, 0);
+});
+
+test('declining an offer uses the displayed ride and an uncertain result only retries that UUID explicitly', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) }); t.after(f.close);
+  await f.press(copy.declineRide); await f.confirm(copy.declineRide);
+  assert.deepEqual(f.writes[0].command, { mode: 'driver', checkin_id: OFFER_SHIFT, trip_id: TRIP, ride_id: RIDE,
+    action: 'decline_pickup_ride', expected_fleet_id: FLEET, request_id: f.writes[0].command.request_id });
+  await f.press(copy.refresh);
+  await f.advance(60000); assert.equal(f.writes.length, 1);
+  assert.equal(f.props(copy.checkOut).disabled, false);
+  await f.press(retryLabel(copy.declineRide));
+  assert.deepEqual(f.writes[1], f.writes[0]);
+});
+
+test('a truck handoff preserves the trip ID but a fresh pickup offer pins the new driver’s check-in', async t => {
+  const data = rideBoard('manager');
+  data.rides = [];
+  const f = await mount({ read: async () => ready(data), write: async () => ({ status: 'rejected', reason: 'pickup_changed' }) });
+  t.after(f.close);
+  await f.press(offerFor('Avery Example')); await f.press(rideChoice);
+  data.checkins[1].availability = 'break';
+  data.checkins[2].availability = 'on_trip';
+  Object.assign(data.active_trips[0], { driver_id: BREAK, driver_name: 'Casey Example' });
+  await f.press(copy.refresh); await f.confirm(copy.offerPickup);
+  assert.equal(f.writes.length, 0, 'stale prompt is no longer actionable');
+  await f.press(offerFor('Avery Example'));
+  await f.press(formatString(copy.pickupMatchUnit, { driver: 'Casey Example', unit: 'Truck 12' }));
+  await f.confirm(copy.offerPickup);
+  assert.equal(f.writes[0].command.ride_trip_id, RIDE_TRIP);
+  assert.equal(f.writes[0].command.ride_checkin_id, data.checkins[2].id);
+  assert.equal(f.writes[0].command.ride_relief_revision, 0);
+  assert.ok(f.text().includes(copy.pickupChanged));
+  assert.equal(f.writes.length, 1);
+});
+
+test('a retry of uncertain ride acceptance requires parked confirmation of the original seats and estimate', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.acceptRide); await f.input(copy.rideEtaLabel, '12'); await f.input(copy.rideSeats, '1');
+  await f.press(copy.parkedAccept); await f.confirm(copy.parkedAccept);
+  assert.equal(f.writes.length, 1);
+  await f.press(copy.refresh); await f.press(retryLabel(copy.acceptRide));
+  assert.equal(f.alerts.at(-1)[1], formatString(copy.rideConsent, { minutes: 12, seats: 1 }));
+  assert.equal(f.writes.length, 1);
+  await f.press(copy.refresh); await f.confirm(copy.parkedAccept);
+  assert.equal(f.writes.length, 1, 'refresh makes the earlier retry stale');
+  await f.press(retryLabel(copy.acceptRide)); await f.confirm(copy.parkedAccept);
+  assert.deepEqual(f.writes[1], f.writes[0]);
+});
+
+for (const [reason, action, change] of [
+  ['the rider cancels', copy.acceptRide, data => { data.rides = []; }],
+  ['the ride is already accepted', copy.acceptRide, data => {
+    Object.assign(data.rides[0], { accepted_at: stamp(0), eta_minutes: 12, seats: 1 });
+  }],
+  ['a different ride replaces it', copy.declineRide, data => { data.rides[0].id = randomUUID(); }],
+  ['the driver shift changes', copy.declineRide, data => { data.checkins[0].id = randomUUID(); }],
+  ['ride support is disabled', copy.withdrawPickup, data => { delete data.rides; delete data.checkins[0].pickup.offers_allowed; }],
+  ['the withdrawal is visible', copy.withdrawPickup, data => { data.rides = []; }],
+]) {
+  test('an uncertain ' + action + ' retry expires when ' + reason, async t => {
+    const mode = action === copy.withdrawPickup ? 'manager' : 'driver';
+    const data = rideBoard(mode);
+    const f = await mount({ mode, read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+    t.after(f.close);
+    await f.press(mode === 'manager' ? withdrawFor('Avery Example') : action);
+    if (action === copy.acceptRide) {
+      await f.input(copy.rideEtaLabel, '12'); await f.input(copy.rideSeats, '1');
+      await f.press(copy.parkedAccept); await f.confirm(copy.parkedAccept);
+    } else await f.confirm(action);
+    await f.press(copy.refresh);
+    const retry = retryLabel(action);
+    const oldRetry = f.props(retry).onPress;
+    const ordinaryAction = mode === 'manager' ? copy.startDispatch : copy.addFuel;
+    assert.equal(f.props(ordinaryAction).disabled, true);
+    change(data);
+    await f.press(copy.refresh);
+    assert.ok(!f.has(retry));
+    assert.ok(f.text().includes(copy.pickupRetryRetired));
+    assert.equal(f.props(ordinaryAction).disabled, false);
+    await f.invoke(oldRetry);
+    if (action === copy.acceptRide) await f.confirm(copy.parkedAccept);
+    assert.equal(f.writes.length, 1, 'the retired action is never sent again');
+  });
+}
+
+for (const [reason, change] of [
+  ['same operator returns after relief', data => { data.checkins[1].relief_revision += 2; }],
+  ['selected shift changes', data => { data.checkins[1].id = randomUUID(); }],
+  ['truck trip ends', data => { data.active_trips = []; data.checkins[1].availability = 'available'; }],
+  ['pickup has an offer', data => { data.rides = [rideOffer()]; }],
+  ['truck trip is reserved for another rider', data => {
+    data.checkins[2].pickup = { ...waitingShift(stamp(3)).pickup, trip_id: randomUUID(), offers_allowed: true };
+    data.rides = [{ ...rideOffer(), rider_driver_id: BREAK, trip_id: data.checkins[2].pickup.trip_id }];
+  }],
+]) {
+  test('a manager can retry the same unresolved pickup offer only until the ' + reason, async t => {
+    const data = rideBoard('manager');
+    data.rides = [];
+    const f = await mount({ read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+    t.after(f.close);
+    await f.press(offerFor('Avery Example')); await f.press(rideChoice); await f.confirm(copy.offerPickup);
+    await f.press(copy.refresh);
+    const retry = retryLabel(copy.offerPickup);
+    await f.press(retry);
+    assert.equal(f.writes.length, 2);
+    assert.deepEqual(f.writes[1], f.writes[0], 'same command, shift, relief revision and request ID');
+    change(data);
+    await f.press(copy.refresh);
+    assert.ok(!f.has(retry));
+    assert.ok(f.text().includes(copy.pickupRetryRetired));
+    assert.equal(f.props(copy.startDispatch).disabled, false);
+    assert.equal(f.writes.length, 2);
+  });
+}
+
+test('pickup offers stay private without an explicit per-request opt-in and acknowledgment stays available', async t => {
+  const data = rideBoard('manager');
+  const pickup = data.checkins[0].pickup;
+  data.rides = []; pickup.acknowledged_at = null; delete pickup.offers_allowed;
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  assert.ok(!f.has(offerFor('Avery Example')));
+  pickup.offers_allowed = false;
+  await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.pickupPrivate));
+  assert.ok(!f.has(offerFor('Avery Example')) && !f.has(copy.allowPickupOffer));
+  await f.press(acknowledgeLabel('Avery Example'));
+  assert.equal(f.writes[0].command.action, 'acknowledge_pickup');
+  assert.ok(!f.has(offerFor('Avery Example')));
+  pickup.offers_allowed = true;
+  await f.press(copy.refresh);
+  assert.ok(f.has(offerFor('Avery Example')));
+});
+
+test('the waiting driver must opt in at each stop and can cancel or dismiss a stale consent prompt', async t => {
+  const data = rideBoard('rider');
+  const pickup = data.checkins[0].pickup;
+  delete data.rides; pickup.offers_allowed = false;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action === 'allow_pickup_offer') pickup.offers_allowed = true;
+    return receipt(command);
+  } }); t.after(f.close);
+  assert.ok(!f.has(copy.allowPickupOffer));
+  data.rides = []; delete pickup.offers_allowed;
+  await f.press(copy.refresh); assert.ok(!f.has(copy.allowPickupOffer));
+  pickup.offers_allowed = false; await f.press(copy.refresh);
+  assert.ok(f.text().includes(copy.pickupPrivate));
+  await f.press(copy.allowPickupOffer); await f.advance(30000);
+  assert.equal(f.reads.length, 3, 'consent pauses automatic checks');
+  assert.equal(f.alerts.at(-1)[1], copy.pickupSharingDetail);
+  await f.confirm(copy.cancel);
+  await f.press(copy.allowPickupOffer); await f.changeAccount(); await f.confirm(copy.allowPickupOffer);
+  assert.equal(f.writes.length, 0);
+  await f.press(copy.allowPickupOffer); await f.confirm(copy.allowPickupOffer);
+  assert.deepEqual(f.writes[0].command, { mode: 'driver', action: 'allow_pickup_offer', trip_id: TRIP, checkin_id: SHIFT,
+    sharing_confirmed: true, expected_fleet_id: FLEET, request_id: f.writes[0].command.request_id });
+  assert.ok(!f.has(copy.allowPickupOffer));
+  assert.ok(f.text().includes(copy.pickupSharingOn) && f.has(copy.cancelPickup));
+  pickup.trip_id = randomUUID(); pickup.offers_allowed = false;
+  await f.advance(30000);
+  assert.ok(f.has(copy.allowPickupOffer));
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('uncertain pickup opt-in needs re-confirmation, permits cancellation and cannot follow a later pickup', async t => {
+  const data = rideBoard('rider');
+  data.rides = []; data.checkins[0].pickup.offers_allowed = false;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+    if (command.action !== 'cancel_pickup') return { status: 'uncertain' };
+    data.checkins[0].pickup = null;
+    return receipt(command);
+  } }); t.after(f.close);
+  await f.press(copy.allowPickupOffer); await f.confirm(copy.allowPickupOffer);
+  await f.press(copy.refresh);
+  const retry = retryLabel(copy.allowPickupOffer);
+  await f.press(retry);
+  assert.equal(f.alerts.at(-1)[1], copy.pickupSharingDetail);
+  assert.equal(f.writes.length, 1);
+  await f.press(copy.refresh); await f.confirm(copy.allowPickupOffer);
+  assert.equal(f.writes.length, 1);
+  await f.press(retry); await f.confirm(copy.allowPickupOffer);
+  assert.deepEqual(f.writes[0], f.writes[1]);
+  await f.press(copy.refresh);
+  assert.equal(f.props(copy.cancelPickup).disabled, false);
+  await f.press(copy.cancelPickup); await f.confirm(copy.cancelPickup);
+  assert.equal(f.writes[2].command.action, 'cancel_pickup');
+  assert.ok(!f.has(retry));
+  assert.equal(f.props(copy.markAvailable).disabled, false);
+  data.checkins[0] = waitingShift();
+  data.checkins[0].pickup = { ...data.checkins[0].pickup, trip_id: randomUUID(), offers_allowed: false };
+  await f.press(copy.refresh);
+  assert.ok(!f.has(retry) && f.has(copy.allowPickupOffer));
+});
+
+test('a pending checkout blocks sharing an earlier estimate and seats until the driver shift closes', async t => {
+  const data = rideBoard('driver');
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.acceptRide); await f.input(copy.rideEtaLabel, '8'); await f.input(copy.rideSeats, '2');
+  await f.press(copy.parkedAccept); await f.confirm(copy.parkedAccept); await f.press(copy.refresh);
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut); await f.press(copy.refresh);
+  assert.equal(f.props(retryLabel(copy.acceptRide)).disabled, true);
+  assert.equal(f.props(retryLabel(copy.checkOut)).disabled, false);
+  await f.press(retryLabel(copy.acceptRide)); await f.confirm(copy.parkedAccept);
+  assert.equal(f.writes.length, 2);
+  data.checkins = []; data.active_trips = []; data.rides = [];
+  await f.press(copy.refresh);
+  assert.ok(!f.has(retryLabel(copy.acceptRide)) && !f.has(retryLabel(copy.checkOut)));
+  assert.equal(f.props(copy.checkIn).disabled, false);
+});
+
+for (const exit of [copy.cancelPickup, copy.checkOut]) {
+  test('a pending ' + exit + ' blocks the earlier pickup sharing retry until the request closes', async t => {
+    const data = rideBoard('rider');
+    data.rides = []; data.checkins[0].pickup.offers_allowed = false;
+    let attempts = 0;
+    const f = await mount({ mode: 'driver', read: async () => ready(data), write: async command => {
+      if (command.action === 'allow_pickup_offer' || ++attempts === 1) return { status: 'uncertain' };
+      if (command.action === 'check_out') data.checkins = [];
+      else data.checkins[0].pickup = null;
+      return receipt(command);
+    } });
+    t.after(f.close);
+    await f.press(copy.allowPickupOffer); await f.confirm(copy.allowPickupOffer); await f.press(copy.refresh);
+    await f.press(exit); await f.confirm(exit); await f.press(copy.refresh);
+    const sharingRetry = retryLabel(copy.allowPickupOffer);
+    assert.equal(f.props(sharingRetry).disabled, true);
+    assert.equal(f.props(retryLabel(exit)).disabled, false);
+    // Exercise the hook guard independently of the disabled button.
+    await f.press(sharingRetry); await f.confirm(copy.allowPickupOffer);
+    assert.equal(f.writes.length, 2);
+    await f.press(retryLabel(exit));
+    assert.deepEqual(f.writes[2], f.writes[1]);
+    assert.ok(!f.has(sharingRetry) && !f.has(retryLabel(exit)));
+    assert.equal(f.props(exit === copy.checkOut ? copy.checkIn : copy.markAvailable).disabled, false);
+  });
+}
+
+test('a fresh board showing opt-in already granted retires the old permission request without retrying', async t => {
+  const data = rideBoard('rider');
+  data.rides = []; data.checkins[0].pickup.offers_allowed = false;
+  const f = await mount({ mode: 'driver', read: async () => ready(data), write: async () => ({ status: 'uncertain' }) });
+  t.after(f.close);
+  await f.press(copy.allowPickupOffer); await f.confirm(copy.allowPickupOffer);
+  data.checkins[0].pickup.offers_allowed = true;
+  await f.press(copy.refresh);
+  assert.ok(!f.has(retryLabel(copy.allowPickupOffer)) && !f.has(copy.allowPickupOffer));
+  assert.ok(f.text().includes(copy.pickupSharingOn));
+  assert.equal(f.props(copy.confirmPickup).disabled, false);
+  assert.equal(f.writes.length, 1);
 });
