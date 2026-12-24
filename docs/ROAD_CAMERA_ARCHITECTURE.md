@@ -56,7 +56,7 @@ resolution does not establish the exact native Pods in a candidate binary.
 | [Monitor analysis](../native-app/hooks/useMonitorAnalysis.ts) | Single v4 driver stream; native ML Kit eye-open probabilities, fast classification, largest face, missing eyes `-1`, explicit no-face result. Only primitive eyes, pose, bounds, frame dimensions and inference duration cross to JS. Preserve scoring, thresholds and alert timing. |
 | [Capture wrapper](../native-app/components/MonitorCaptureCamera.tsx), [load model](../native-app/lib/captureLoadPolicy.ts) | Default-off experiment adds no format/fps props when disabled. Its optional 30/15 capture fps is separate from the existing 100/200 ms pre-inference throttle in [camera resilience](../native-app/lib/cameraResilience.ts). Neither is a road-stream default. |
 | [Camera lifecycle](../native-app/hooks/useMonitorCameraLifecycle.ts) | Ten-second startup grace, five-second stall deadline, one shared automatic restart budget, bounded interruption query and owner/epoch guards. A road reconfiguration cannot repeatedly renew grace or fabricate a healthy driver sample. |
-| [Device-condition module](../native-app/modules/occulert-device-condition/ios/OcculertDeviceConditionModule.swift) | Its parked `buildMultiCamGraph` creates two outputs with explicit connections. The 3–10-second stability test only counts frames and drops the rear connection under load. It performs no driver inference, preview integration or road analysis. |
+| [Device-condition module](../native-app/modules/occulert-device-condition/ios/OcculertDeviceConditionModule.swift) | Its parked `buildMultiCamGraph` creates two outputs with explicit connections. The 3–10-second stability test counts frames, measures driver frame gaps and drops the rear connection under load. It performs no driver inference, preview integration or road analysis. |
 
 The parked graph selects a supported logical input pair with default formats.
 On iOS 27.1 and later it matches the direction map below, including the physical
@@ -259,6 +259,14 @@ AVKit descriptors. AVFoundation discovery and probing happen separately.
 Scope the observer to the focused parked screen. It clears obsolete results
 and drops the rear connection at the existing stability check’s next load
 sample when a direction change invalidates the tested pair.
+
+The parked test measures the longest wait for a driver frame, including
+startup and the wait from the final frame to the end of the test. It also
+shows that final wait separately. Both values use monotonic delegate arrival
+times, rounded down to milliseconds. Missing driver frames or an older native
+build leave timing unavailable. No images, individual timestamps or frame
+traces leave the counter. Seeing frames from both cameras does not establish
+continuous capture, detection quality, Split View support or driver safety.
 
 The [direction gate](../native-app/lib/cameraDirection.ts) requires the current
 owner, revision and sequence plus an exact forward physical streaming ID and

@@ -29,6 +29,11 @@ function rounded(value: number, places: number): number {
   return Math.round(value * scale) / scale;
 }
 
+function withinHrvWindow(at: number, capturedAt: number): boolean {
+  const age = capturedAt - at;
+  return Number.isFinite(age) && age >= 0 && age <= 7 * 24 * 60 * 60 * 1_000;
+}
+
 /**
  * Returns unique time marked asleep within the requested window. Overlapping
  * stages and duplicate source samples are merged so the total is not inflated.
@@ -86,14 +91,14 @@ export function createHealthReadinessSnapshot(input: {
   );
   const hrv = input.latestHrvSample;
   const hrvAt = hrv ? timestamp(hrv.startDate) : Number.NaN;
+  const hrvMs = hrv && Number.isFinite(hrv.quantity) ? rounded(hrv.quantity, 1) : Number.NaN;
+  const hasHrv = Number.isFinite(hrvMs) && hrvMs > 0 && withinHrvWindow(hrvAt, rangeEnd.getTime());
 
   return {
     capturedAt: rangeEnd.toISOString(),
     sleepMinutes24h: totalAsleepMinutes(input.sleepSamples, rangeStart, rangeEnd),
-    latestHrvMs: hrv && Number.isFinite(hrv.quantity) && hrv.quantity > 0
-      ? rounded(hrv.quantity, 1)
-      : null,
-    latestHrvAt: Number.isFinite(hrvAt) ? new Date(hrvAt).toISOString() : null,
+    latestHrvMs: hasHrv ? hrvMs : null,
+    latestHrvAt: hasHrv ? new Date(hrvAt).toISOString() : null,
   };
 }
 
@@ -105,16 +110,17 @@ export function isHealthReadinessSnapshot(value: unknown): value is HealthReadin
     : Number.NaN;
   const hrvAt = typeof snapshot.latestHrvAt === 'string'
     ? Date.parse(snapshot.latestHrvAt)
-    : snapshot.latestHrvAt === null ? 0 : Number.NaN;
+    : Number.NaN;
   const validSleep = snapshot.sleepMinutes24h === null
     || (typeof snapshot.sleepMinutes24h === 'number'
       && Number.isFinite(snapshot.sleepMinutes24h)
       && snapshot.sleepMinutes24h >= 0
       && snapshot.sleepMinutes24h <= HEALTH_READINESS_LOOKBACK_HOURS * 60);
-  const validHrv = snapshot.latestHrvMs === null
+  const validHrv = (snapshot.latestHrvMs === null && snapshot.latestHrvAt === null)
     || (typeof snapshot.latestHrvMs === 'number'
       && Number.isFinite(snapshot.latestHrvMs)
-      && snapshot.latestHrvMs > 0);
+      && snapshot.latestHrvMs > 0
+      && withinHrvWindow(hrvAt, capturedAt));
 
-  return Number.isFinite(capturedAt) && Number.isFinite(hrvAt) && validSleep && validHrv;
+  return Number.isFinite(capturedAt) && validSleep && validHrv;
 }

@@ -1,0 +1,94 @@
+# Local rules only. Keep reports off public logs and third-party services.
+rules:
+  - id: disabled-tls-verification
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Keep peer certificate verification enabled.
+    pattern-either:
+      - pattern: '{..., rejectUnauthorized: false, ...}'
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+  - id: dynamic-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Avoid evaluating strings as code.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: $WINDOW.eval(...)
+  - id: unsigned-jwt
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Never allow unsigned authentication tokens.
+    pattern-either:
+      - pattern: '{..., algorithms: [..., "none", ...], ...}'
+      - pattern: '{..., algorithm: "none", ...}'
+  - id: exposed-service-key
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Keep service role credentials outside public build variables.
+    patterns:
+      - pattern: process.env.$NAME
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: ^(EXPO_PUBLIC_|NEXT_PUBLIC_|VITE_|REACT_APP_).*SERVICE_ROLE
+  - id: insecure-session-cookie
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Keep session cookie protections enabled.
+    pattern-either:
+      - pattern: '$RES.cookie(..., {..., httpOnly: false, ...})'
+      - pattern: '$RES.cookie(..., {..., secure: false, ...})'
+  - id: untrusted-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Render external content as text or sanitize it before HTML insertion.
+    mode: taint
+    pattern-sources:
+      - pattern: location.search
+      - pattern: location.hash
+      - pattern: window.location.search
+      - pattern: window.location.hash
+      - pattern: $URL.searchParams.get(...)
+      - pattern: $REQ.query.$FIELD
+      - pattern: $REQ.body.$FIELD
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+    pattern-sinks:
+      - pattern: $NODE.innerHTML = $HTML
+      - pattern: $NODE.outerHTML = $HTML
+      - pattern: $NODE.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+  - id: untrusted-backend-input
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Keep request data out of executable commands, file paths and SQL text.
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.query
+      - pattern: $REQ.body
+      - pattern: $REQ.params
+      - pattern: $REQ.headers
+      - pattern: $URL.searchParams.get(...)
+    pattern-sinks:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: execSync(...)
+      - pattern: fs.readFileSync(...)
+      - pattern: fs.writeFileSync(...)
+      - pattern: fs.readFile(...)
+      - patterns:
+          - pattern: $DB.query($SQL, ...)
+          - focus-metavariable: $SQL
+  - id: unsafe-redirect
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Validate untrusted redirect destinations against an allowlist.
+    pattern-either:
+      - pattern: $RES.redirect($REQ.query.$FIELD)
+      - pattern: $RES.redirect($REQ.body.$FIELD)
+      - pattern: window.location.href = $URL.searchParams.get(...)
+  - id: message-to-any-origin
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Specify the intended recipient origin for browser messages.
+    pattern: $TARGET.postMessage($MSG, "*")

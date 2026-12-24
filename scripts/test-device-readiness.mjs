@@ -160,6 +160,23 @@ test('a stalled bridge times out without discarding other readings or accepting 
   assert.equal(result.watch, null);
 });
 
+test('camera multitasking probe is optional and cannot discard the independent parked checks', async () => {
+  const expected = baseline();
+  const sources = {
+    camera: async () => expected.camera, outputs: async () => expected.outputs,
+    watch: async () => expected.watch, motion: async () => expected.motion,
+  };
+  assert.deepEqual(await collectDeviceReadiness(sources, () => now), expected);
+  for (const [multitasking, value] of [
+    [async () => true, true], [async () => false, false], [async () => 'yes', null],
+    [() => { throw Error('unavailable'); }, null], [() => new Promise(() => {}), null],
+  ]) {
+    const result = await collectDeviceReadiness({ ...sources, multitasking }, () => now, 20);
+    assert.deepEqual(result, { ...expected, multitasking: value });
+    assert.deepEqual(describeDeviceReadiness(result, now), describeDeviceReadiness(expected, now));
+  }
+});
+
 test('repeated refresh taps share one read; backgrounding discards it and permits a new check', async () => {
   const pending = [];
   const published = [];

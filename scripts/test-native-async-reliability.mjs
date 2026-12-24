@@ -400,6 +400,19 @@ function healthFixture() {
   return f;
 }
 
+test('a legacy invalid HRV pair leaves the sleep total visible and the summary removable without a write', async () => {
+  const f = healthFixture();
+  const old = { capturedAt: '2026-12-24T02:00:00.000Z', latestHrvMs: 70, latestHrvAt: null, sleepMinutes24h: 309 };
+  f.store.set(HEALTH_KEY, JSON.stringify(old));
+  const restored = await f.api.loadStoredHealthReadiness();
+  assert.equal(restored.sleepMinutes24h, 309);
+  assert.equal(restored.latestHrvMs, null);
+  assert.equal(restored.latestHrvAt, null);
+  assert.equal(f.store.get(HEALTH_KEY), JSON.stringify(old));
+  await f.api.clearStoredHealthReadiness();
+  assert.equal(f.store.has(HEALTH_KEY), false);
+});
+
 test('deleted Health context cannot be restored by an older in-flight query', async () => {
   const f = healthFixture();
   const pending = f.api.refreshAppleHealthReadiness();
