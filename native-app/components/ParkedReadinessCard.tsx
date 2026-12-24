@@ -21,7 +21,15 @@ import {
 
 function describeStabilityResult(result: MultiCamStabilityResult) {
   const seconds = (result.elapsedMs / 1_000).toFixed(1);
-  const measurements = formatString(strings.preDrive.readiness.stability.measurements, { driverFrames: String(result.frontFrames), roadFrames: String(result.roadFrames), seconds, pressure: String(result.maxPressureLevel), thermalState: String(result.thermalState) });
+  const counts = formatString(strings.preDrive.readiness.stability.measurements, {
+    driverFrames: String(result.frontFrames), roadFrames: String(result.roadFrames),
+    seconds, pressure: String(result.maxPressureLevel), thermalState: String(result.thermalState),
+  });
+  const measurements = result.frontMaxSilenceMs != null && result.frontEndSilenceMs != null
+    ? counts + ' ' + formatString(strings.preDrive.readiness.stability.gaps, {
+        longest: result.frontMaxSilenceMs, tail: result.frontEndSilenceMs,
+      })
+    : counts;
   switch (result.state) {
   case 'passed':
     return { status: strings.preDrive.readiness.stability.passedStatus, detail: measurements, attention: false };

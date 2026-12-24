@@ -69,8 +69,9 @@ results. Use no names, routes, images or Health readings. Keep the car parked.
 | --- | --- |
 | Phone alone, then car audio or one compatible earbud | Test the sound in Settings during a spoken direction. Note if either cue is inaudible or directions fail to return to normal volume. Test phone vibration separately. |
 | Disconnect during the check | Verify the prior output clears and the new category matches iOS. Retest sound. A motion permission change alone must never identify the audio output. |
-| Watch active, then inactive with notifications allowed, then Focus enabled | Record the actual tap, delay or missed alert. Repeat without the Watch and verify phone alerts independently. |
-| Health access off or missing data | Phone setup must still work. No missing reading or summary may be used to clear the driver. |
+| Watch active, then inactive with notifications allowed, then Focus enabled | Only a positive reply confirms receipt by the companion. Check the actual tap, delay or missed alert separately. Repeat without the Watch and verify phone alerts independently. |
+| Compatible headphones with motion enabled | Stop and restart monitoring, then leave and reopen the app. Check that late samples and errors from the previous session cannot appear in the next one. |
+| Optional Apple Health summary | Check the saved summary date and the separate HRV sample date before refreshing. Readings outside the seven days ending at capture are omitted. Remove the summary and verify that it stays removed. Phone setup must still work with access off or missing data. No summary may clear a driver to drive. |
 | Folded Duo, then lock or switch apps | Check camera framing and eye visibility before starting. Verify monitoring stops on foreground loss. A new session requires a parked restart. |
 | Separate experimental build only | Check camera continuity beside Maps, fold transitions, thermal pressure and alert audibility. Record lost frames and interruptions independently of the capability label. |
 

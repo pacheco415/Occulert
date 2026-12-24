@@ -221,7 +221,14 @@ test('parked checks keep warnings, four confirmations and Continue ahead of opti
     '../components/GlassSurface': { AmbientBackground: 'Background', GlassSurface: 'GlassSurface' },
     '../constants/theme': { colors: {}, radii: {} },
     '../lib/strings.ts': { strings, formatString },
-    '../lib/appleHealth': { loadStoredHealthReadiness: async () => null, isAppleHealthAvailable: async () => true },
+    '../lib/appleHealth': {
+      loadStoredHealthReadiness: async () => ({
+        capturedAt: '2025-06-20T12:00:00Z', sleepMinutes24h: 390,
+        latestHrvMs: 40, latestHrvAt: '2025-06-18T10:00:00Z',
+      }),
+      isAppleHealthAvailable: async () => true,
+      refreshAppleHealthReadiness: async () => { events.push('health refresh'); },
+    },
     '../lib/preDriveGate': { confirmPreDriveSafety: () => events.push('confirmed') },
     '../lib/deviceReadiness': await import('../lib/deviceReadiness.ts'),
     '../lib/deviceReadinessSession': await import('../lib/deviceReadinessSession.ts'),
@@ -257,6 +264,13 @@ test('parked checks keep warnings, four confirmations and Continue ahead of opti
   assert.ok(lines.indexOf(continueAction.label) > lines.indexOf(devices.watch.unreachableDetail));
   assert.ok(lines.indexOf(continueAction.label) < lines.indexOf(emergency.title));
   assert.ok(lines.indexOf(continueAction.label) < lines.indexOf(health.title));
+  const localTime = iso => new Date(iso).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  const summary = formatString(health.updated, { time: localTime('2025-06-20T12:00:00Z') });
+  assert.ok(lines.indexOf(summary) > lines.indexOf(health.title));
+  assert.ok(lines.indexOf(summary) < lines.indexOf(health.sleepLabel));
+  assert.ok(lines.indexOf(localTime('2025-06-18T10:00:00Z')) > lines.indexOf(health.hrvLabel));
   assert.ok(!lines.includes(readiness.stability.action));
   assert.ok(lines.includes(readiness.navigation));
   assert.ok(lines.includes(strings.settings.audioRoute.bluetooth));

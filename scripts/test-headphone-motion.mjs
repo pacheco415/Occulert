@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import ts from 'typescript';
 import { strings } from '../native-app/lib/strings.ts';
 import { readHistorySourceOwners } from './lib/history-source-owners.mjs';
@@ -85,4 +87,138 @@ test('optional headphone startup never delays core camera monitoring', () => {
   assert.ok(headphoneResultIndex > monitoringStartIndex);
   assert.match(monitor, /startAttempt !== startAttemptRef\.current/);
   assert.match(monitor, /if \(!monitoringActiveRef\.current\) await stopHeadphoneMotion\(\)/);
+});
+
+// Keep the production bridge intact, replacing only SDK interfaces. The mock
+// retains old handlers so cancellation cannot hide a late sample or error.
+test('headphone motion rejects old callbacks after stop, restart, background and teardown', t => {
+  const source = read('native-app/modules/occulert-headphone-motion/ios/OcculertHeadphoneMotionModule.swift')
+    .replace(/^import (CoreMotion|ExpoModulesCore|UIKit)$/gm, '');
+  const fixture = String.raw`
+import Foundation
+typealias Payload = [String: Any]
+public typealias ModuleDefinition = Void
+public protocol Module {}
+extension Module {
+  func sendEvent(_ name: String, _ payload: Payload) {
+    events.append(payload["state"] as? String ?? name)
+  }
+}
+var events = [String]()
+var calls = [String: () -> Payload]()
+var background = {}, destroy = {}, destroyContext = {}
+func Name(_ name: String) {}
+func Events(_ names: String...) {}
+func OnAppEntersBackground(_ action: @escaping () -> Void) { background = action }
+func OnDestroy(_ action: @escaping () -> Void) { destroy = action }
+func OnAppContextDestroys(_ action: @escaping () -> Void) { destroyContext = action }
+struct Function {
+  func runOnQueue(_ queue: DispatchQueue) { check(queue.label == DispatchQueue.main.label, "bridge queue") }
+}
+@discardableResult func AsyncFunction(_ name: String, _ action: @escaping () -> Payload) -> Function {
+  calls[name] = action
+  return Function()
+}
+class UIApplication {
+  static let shared = UIApplication()
+  enum State { case active, background }
+  var applicationState = State.active
+}
+enum CMAuthorizationStatus { case authorized, denied, restricted, notDetermined }
+struct Sample {
+  let timestamp: Double
+  let attitude = (pitch: 0.5, yaw: 0.0, roll: 0.0)
+  let userAcceleration = (x: 0.0, y: 0.0, z: 0.0)
+}
+typealias Handler = (Sample?, Error?) -> Void
+var handlers = [Handler]()
+var usesMainQueue = true
+final class CMHeadphoneMotionManager {
+  static func authorizationStatus() -> CMAuthorizationStatus { .authorized }
+  var isDeviceMotionAvailable = true
+  var isDeviceMotionActive = false
+  func startDeviceMotionUpdates(to queue: OperationQueue, withHandler handler: @escaping Handler) {
+    usesMainQueue = usesMainQueue && queue === OperationQueue.main
+    check(!isDeviceMotionActive, "new handler installed before old one stopped")
+    handlers.append(handler)
+    isDeviceMotionActive = true
+  }
+  func stopDeviceMotionUpdates() { isDeviceMotionActive = false }
+}
+${source}
+func check(_ condition: Bool, _ reason: String) {
+  if !condition { print("FAIL: " + reason); exit(1) }
+}
+let bridge = OcculertHeadphoneMotionModule()
+bridge.definition()
+let start = calls["start"]!, stop = calls["stop"]!, status = calls["getStatus"]!
+let failure = NSError(domain: "headphone-fixture", code: 1)
+func offMain(_ work: @escaping () -> Void) {
+  let done = DispatchSemaphore(value: 0)
+  DispatchQueue.global().async { work(); done.signal() }
+  check(done.wait(timeout: .now() + 1) == .success, "teardown blocked on the main queue")
+}
+_ = start()
+let old = handlers[0]
+_ = stop()
+_ = start()
+let current = handlers[1]
+events.removeAll()
+old(Sample(timestamp: 100), nil)
+old(nil, failure)
+check(status()["isActive"] as? Bool == true, "late error stopped replacement")
+check(usesMainQueue, "Core Motion delivery queue")
+current(Sample(timestamp: 1), nil)
+current(Sample(timestamp: 1.01), nil)
+current(Sample(timestamp: 1.10), nil)
+check(events == ["active", "onMotionSample", "onMotionSample"], "wrong sample owner or throttle")
+current(nil, failure)
+current(Sample(timestamp: 2), nil)
+check(events.count == 4 && events.last == "error", "failed stream emitted a sample")
+_ = start()
+let pending = handlers[2]
+UIApplication.shared.applicationState = .background
+background()
+check(start()["state"] as? String == "stopped" && handlers.count == 3, "background restart")
+UIApplication.shared.applicationState = .active
+_ = start()
+events.removeAll()
+pending(Sample(timestamp: 3), nil)
+pending(nil, failure)
+check(events.isEmpty && status()["isActive"] as? Bool == true, "background stream resumed")
+let live = handlers[3]
+_ = stop()
+live(Sample(timestamp: 4), nil)
+live(nil, failure)
+check(events.isEmpty, "post-stop emission")
+_ = start()
+let finalStream = handlers[4]
+events.removeAll()
+offMain(background)
+finalStream(Sample(timestamp: 5), nil)
+check(events.isEmpty, "off-main background retained its stream")
+_ = start()
+let resumed = handlers[5]
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+check(status()["isActive"] as? Bool == true, "delayed stop killed a replacement stream")
+events.removeAll()
+offMain(destroyContext)
+resumed(Sample(timestamp: 6), nil)
+finalStream(Sample(timestamp: 5), nil)
+destroy()
+check(events.isEmpty && start()["state"] as? String == "stopped" && handlers.count == 6, "destroyed bridge restarted")
+print("PASS")
+`;
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'occulert-headphones-'));
+  try {
+    const input = path.join(dir, 'main.swift'), output = path.join(dir, 'test');
+    fs.writeFileSync(input, fixture);
+    const compile = spawnSync('swiftc', ['-swift-version', '5', '-module-cache-path', path.join(dir, 'cache'),
+      input, '-o', output], { encoding: 'utf8', timeout: 30000 });
+    if (compile.error?.code === 'ENOENT' && process.platform !== 'darwin') return t.skip('Swift compiler unavailable');
+    assert.equal(compile.status, 0, compile.error?.message ?? compile.stderr);
+    const run = spawnSync(output, [], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(run.status, 0, run.error?.message ?? run.stdout + run.stderr);
+    assert.equal(run.stdout.trim(), 'PASS');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

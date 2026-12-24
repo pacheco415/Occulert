@@ -50,6 +50,8 @@ export interface MultiCamStabilityResult {
   elapsedMs: number;
   frontFrames: number;
   roadFrames: number;
+  frontMaxSilenceMs: number | null;
+  frontEndSilenceMs: number | null;
   hardwareCost: number | null;
   configuredPressureCost: number | null;
   maxPressureLevel: string;
@@ -77,6 +79,8 @@ const UNKNOWN_STABILITY_RESULT: MultiCamStabilityResult = {
   elapsedMs: 0,
   frontFrames: 0,
   roadFrames: 0,
+  frontMaxSilenceMs: null,
+  frontEndSilenceMs: null,
   hardwareCost: null,
   configuredPressureCost: null,
   maxPressureLevel: 'unknown',
@@ -187,7 +191,16 @@ export async function runMultiCamStabilityTest(
     const nullableNumber = (value: unknown) => (
       typeof value === 'number' && Number.isFinite(value) ? value : null
     );
+    // Older binaries have no timing evidence. Reject inconsistent pairs together.
+    const validGaps = Number.isSafeInteger(result.frontFrames) && result.frontFrames > 0
+      && Number.isSafeInteger(result.elapsedMs)
+      && typeof result.frontMaxSilenceMs === 'number' && Number.isSafeInteger(result.frontMaxSilenceMs)
+      && typeof result.frontEndSilenceMs === 'number' && Number.isSafeInteger(result.frontEndSilenceMs)
+      && result.frontEndSilenceMs >= 0 && result.frontEndSilenceMs <= result.frontMaxSilenceMs
+      && result.frontMaxSilenceMs <= result.elapsedMs;
     return {
+      frontMaxSilenceMs: validGaps ? result.frontMaxSilenceMs : null,
+      frontEndSilenceMs: validGaps ? result.frontEndSilenceMs : null,
       state: validStates.includes(result.state) ? result.state : 'configurationFailed',
       elapsedMs: Math.max(0, finiteNumber(result.elapsedMs, 0)),
       frontFrames: Math.max(0, finiteNumber(result.frontFrames, 0)),

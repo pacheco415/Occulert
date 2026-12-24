@@ -465,7 +465,7 @@ export const preDriveStrings = {
     sleepHoursMinutes: "{hours}h {minutes}m",
     sleepMinutes: "{minutes}m",
     hrvMilliseconds: "{milliseconds} ms",
-    updated: "Updated {time}"
+    updated: "Both time windows end at {time}. Refresh for the latest Apple Health data."
   },
   screen: {
     title: "Confirm your safe setup",
@@ -495,8 +495,8 @@ export const preDriveStrings = {
     multitaskingReported: "Reported by iOS",
     multitaskingDetail: "This checks a new camera session only. Monitoring beside Maps in Split View is unverified.",
     stability: {
-      passedStatus: "Live streams passed",
-      driverProtectedStatus: "Driver camera protected",
+      passedStatus: "Both cameras delivered frames",
+      driverProtectedStatus: "Road stream limited",
       driverFailedStatus: "Driver stream failed",
       blockedStatus: "Test blocked",
       blockedDetail: "Apple’s resource budget was exceeded before live capture. Road monitoring remains disabled.",
@@ -515,7 +515,8 @@ export const preDriveStrings = {
       busyAction: "Testing for 5 seconds…",
       action: "Run parked camera test",
       measurements: "{driverFrames} driver frames and {roadFrames} road frames in {seconds}s. Peak camera pressure {pressure}; phone heat {thermalState}.",
-      driverProtectedDetail: "Occulert disabled or withheld the road stream while preserving driver frames. {measurements}",
+      gaps: "Longest wait for a driver frame, including startup and the end of the test, was {longest} ms. Time since the last frame at the end was {tail} ms.",
+      driverProtectedDetail: "The road stream stopped or delivered no frames. {measurements}",
       driverFailedDetail: "The protected driver stream produced no frames. Road monitoring remains disabled. {measurements}"
     },
     title: "Your devices before this drive",
