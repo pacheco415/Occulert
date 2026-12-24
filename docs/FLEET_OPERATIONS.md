@@ -100,9 +100,10 @@ channels. [Optional manager reminders](DISPATCH_PUSH.md) require separate
 approval, configuration and opt-in. They are off by default. The board
 never assigns a vehicle automatically.
 
-Only the driver and their fleet owner see the original pickup request. They appear on
-the current check-in, independent of the 100 most recent trip records. The
-destination is the existing trip destination. Arrival notes are visible to
+Only the requesting driver and fleet owner see the original request on the
+current check-in, even after the trip leaves the 100 most recent records.
+[Pickup offers](#optional-pickup-offers) have a separate opt-in for sharing
+with a selected driver. The stop is the existing trip destination. Arrival notes are visible to
 other drivers as part of normal truck history, so keep private details out.
 Manager acknowledgment records the first acknowledgment time. Arrange the
 ride and pickup time directly with dispatch.
