@@ -11,7 +11,7 @@ const fixtureId='11111111-1111-4111-8111-111111111111';
 function legacyToken(){const enc=value=>Buffer.from(JSON.stringify(value)).toString('base64url');const input=enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:fixtureId,iss:'https://fixture.supabase.co/auth/v1',aud:'authenticated',role:'authenticated',exp:Math.floor(Date.now()/1000)+3600});return input+'.'+createHmac('sha256','fixture-only-secret').update(input).digest('base64url');}
 const source=fs.readFileSync('api/_lib/provider-budget.js','utf8');
 function boot(){let time=0,id=0;const logs=[],module={exports:{}};
- vm.runInNewContext(source,{module,require:name=>name==='node:async_hooks'?{AsyncLocalStorage}:name==='node:perf_hooks'?{performance:{now:()=>time}}:name==='node:crypto'?{randomUUID:()=>`fixture-request-${++id}`}:(()=>{throw Error('Unexpected import')})(),console:{error:value=>logs.push(value)}});
+ vm.runInNewContext(source,{module,require:name=>name==='./preview-database'?supabaseRequire(name):name==='node:async_hooks'?{AsyncLocalStorage}:name==='node:perf_hooks'?{performance:{now:()=>time}}:name==='node:crypto'?{randomUUID:()=>`fixture-request-${++id}`}:(()=>{throw Error('Unexpected import')})(),console:{error:value=>logs.push(value)}});
  return {lib:module.exports,logs,set:ms=>{time=ms},now:()=>time,response:(status=200)=>({statusCode:status,headers:{},setHeader(key,value){this.headers[key]=value}})};
 }
 const deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes});return {promise,resolve}};

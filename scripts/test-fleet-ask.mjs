@@ -115,7 +115,7 @@ function setup(t, { pilotGrant = null, pilotFlag = '', companyName = 'Private Tr
     return send(input, options);
   });
   const logs = t.mock.method(console, 'error', () => {});
-  for (const [key, value] of Object.entries({ SUPABASE_URL: 'https://example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'fixture',
+  for (const [key, value] of Object.entries({ SUPABASE_URL: 'https://fixture.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'fixture',
     ANTHROPIC_API_KEY: secret, OCCULERT_FLEET_ASK_ENABLED: '1', OCCULERT_INSIGHTS_MODEL: 'fixture-model',
     OCCULERT_FLEET_PILOT_ENTITLEMENTS: pilotFlag, STRIPE_FLEET_ACCESS_READ_KEY: readKey, OCCULERT_FLEET_ASK_PRICE_IDS: 'price_Start,price_Growth' })) {
     const old = process.env[key]; process.env[key] = value;
