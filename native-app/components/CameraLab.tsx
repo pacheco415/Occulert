@@ -9,7 +9,7 @@ import { observeParkedCameraDirection } from '../lib/parkedCameraDirection';
 import type { CameraDirection } from '../lib/cameraDirection';
 import { assessCameraSetup } from '../lib/cameraSetup';
 import { deriveCameraLoadPolicy } from '../lib/cameraResilience';
-import { createLabRun, type LabBridge, type LabReading } from '../lib/roadPrototype';
+import { completedLabRun, createLabRun, type LabBridge, type LabReading } from '../lib/roadPrototype';
 import { labCopy as copy } from '../lib/strings/cameraLab';
 import { formatString } from '../lib/strings';
 
@@ -24,6 +24,9 @@ function describe(value: LabReading) {
   return [
     formatString(copy.reason, { reason }),
     formatString(copy.counts, { drivers: value.drivers, rear: value.rearFrames }),
+    Number.isSafeInteger(value.withFace) && Number.isSafeInteger(value.withBothEyes)
+      && formatString(copy.coverage, { face: value.withFace, eyes: value.withBothEyes }),
+    value.overlapped === true ? copy.overlap : copy.noOverlap,
     formatString(copy.continuity, { after: value.rearFrames > 0 ? value.after : 0 }),
     formatString(copy.peak, { age: Math.round(value.ageMs), time: Math.round(value.inferenceMs) }),
     formatString(copy.gap, { gap: Math.round(value.gapMs) }),
@@ -99,7 +102,7 @@ export function CameraLab() {
         if (!value) throw Error();
         setDetails(describe(value));
         if (!value.active) {
-          const complete = value.road === 'planned' && value.rearFrames > 0 && value.after > 0;
+          const complete = completedLabRun(value);
           setMessage(value.end !== 'finished' ? copy.unavailable : complete ? copy.complete : copy.incomplete);
           return;
         }

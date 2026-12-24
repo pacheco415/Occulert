@@ -11,8 +11,12 @@ final class OcculertRoadRun {
     var lastDriver: Double?
     var lastRear: Double?
     var lens = ""
+    var lensChanged = false
     var drivers = 0
+    var withFace = 0
+    var withBothEyes = 0
     var rear = 0
+    var overlapped = false
     var afterRemoval = 0
     var maxGap = 0.0
     var maxAge = 0.0
@@ -26,6 +30,9 @@ final class OcculertRoadRun {
   private var lastStart: Double?
   private var busy = false
   private var removedAt: Double?
+  private var admittedAt: Double?
+  private var firstRear: Double?
+  private var driverInside: Double?
 
   init(_ owner: String) { self.owner = owner }
 
@@ -46,9 +53,11 @@ final class OcculertRoadRun {
     }
   }
 
-  func enable() -> Bool {
+  func enable(at now: Double) -> Bool {
     locked {
-      guard value.active, value.road == "waiting", value.lastDriver != nil else { return false }
+      guard value.active, value.road == "waiting", let last = value.lastDriver,
+            (0...500).contains(now - last) else { return false }
+      admittedAt = now
       value.road = "running"
       return true
     }
@@ -71,11 +80,26 @@ final class OcculertRoadRun {
     return try body(lease.takeUnretainedValue())
   }
 
-  func countRear(at now: Double) {
+  // Both streams use host-clock presentation times. One driver capture must
+  // fall strictly between two valid rear captures. Inference can finish after
+  // the second rear callback. Retain only scalar bounds for this one run.
+  private func checkOverlap() {
+    guard !value.overlapped, let firstRear, let lastRear = value.lastRear else { return }
+    if driverInside == nil, let driver = value.lastDriver, driver > firstRear {
+      driverInside = driver
+    }
+    if let driverInside, driverInside < lastRear { value.overlapped = true }
+  }
+
+  func countRear(capture: Double, now: Double) {
     locked {
-      guard value.active, value.road == "running" else { return }
+      guard value.active, value.road == "running", let admittedAt,
+            capture >= admittedAt, capture > (value.lastRear ?? -.infinity),
+            (0...500).contains(now - capture) else { return }
       value.rear += 1
-      value.lastRear = now
+      if firstRear == nil { firstRear = capture }
+      value.lastRear = capture
+      checkOverlap()
     }
   }
 
@@ -102,8 +126,17 @@ final class OcculertRoadRun {
       guard value.active else { return }
       if let last = value.lastDriver { value.maxGap = max(value.maxGap, capture - last) }
       value.lastDriver = capture
+      if !value.lens.isEmpty && value.lens != id { value.lensChanged = true }
       value.lens = id
       value.drivers += 1
+      if result["faceFound"] as? Bool == true {
+        value.withFace += 1
+        if Self.eye(result["leftEyeOpenProbability"] as? Double) >= 0,
+           Self.eye(result["rightEyeOpenProbability"] as? Double) >= 0 {
+          value.withBothEyes += 1
+        }
+      }
+      checkOverlap()
       if let removedAt, capture > removedAt { value.afterRemoval += 1 }
       value.maxAge = max(value.maxAge, end - capture)
       value.maxInference = max(value.maxInference, end - start)

@@ -1,4 +1,5 @@
 import { assetByStem } from './lib/current-assets.mjs';
+import { allowsDetectorCdn } from './lib/csp-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -21,8 +22,12 @@ for (const rule of cspRules) {
     if (header.key === 'Content-Security-Policy') assert.ok(!header.value.includes("'unsafe-eval'"), 'JavaScript eval permission must stay removed');
   }
 }
-const appCsp = cspRules.find(rule => rule.source === '/app.html' && rule.headers.some(h => h.key === 'Content-Security-Policy'));
-assert.ok(appCsp && !JSON.stringify(appCsp).includes('cdn.jsdelivr.net'), 'Monitor policy must not depend on the detector CDN');
+const appPolicies = cspRules.filter(rule => rule.source === '/app.html')
+  .flatMap(rule => rule.headers.filter(header => header.key.toLowerCase() === 'content-security-policy'));
+assert.ok(appPolicies.length, 'Monitor policy is missing');
+for (const { value } of appPolicies) {
+  assert.ok(value.trim() && !allowsDetectorCdn(value), 'Monitor policy must not depend on the detector CDN');
+}
 assert.ok(readFileSync(`${assetByStem('driver-app.js')}`, 'utf8').includes("FACE_MESH_ASSET_BASE='/vendor/mediapipe/"));
 assert.equal(createHash('sha384').update(readFileSync(root + 'face_mesh.js')).digest('base64'), readFileSync(`${assetByStem('driver-app.js')}`, 'utf8').match(/FACE_MESH_SCRIPT_INTEGRITY='sha384-([^']+)'/)[1]);
 console.log('Self-hosted MediaPipe integrity, offline asset set and CSP checks passed.');

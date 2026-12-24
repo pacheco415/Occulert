@@ -23,7 +23,13 @@ test('manager history is scoped through fleet sessions and excludes location fie
   assert.match(api, /owner_user_id: "eq\." \+ user\.id/);
   assert.match(api, /fleet_id: "eq\." \+ fleet\.id/);
   assert.match(api, /session_id: "in\.\(" \+ sessionIds\.join\(","\) \+ "\)"/);
-  assert.match(api, /select: "id,session_id,type,fatigue_score,confidence,created_at"/);
+  assert.match(api, /const EVENT_FIELDS = "id,session_id,type,fatigue_score,confidence,created_at";/);
+  for (const fields of ['FLEET_FIELDS', 'DRIVER_FIELDS', 'SESSION_FIELDS', 'EVENT_FIELDS']) {
+    assert.ok(api.includes('select: ' + fields));
+    const list = api.split('const ' + fields + ' = "')[1].split('"')[0];
+    assert.doesNotMatch(list, /latitude|longitude|raw_motion|personal_media|email/i);
+  }
+  assert.match(api, /summaryRows\(eventRows, EVENT_FIELDS, 200\)/);
   assert.doesNotMatch(api, /select: "[^"]*(?:latitude|longitude)/i);
   assert.match(api, /includes_location: false/);
   assert.match(api, /includes_personal_media: false/);
@@ -150,6 +156,42 @@ test('every protected CSV and copy action rechecks the owner, freshness, and pri
   fresh.user({ id: 'another-owner' });
   fresh.context.copyDriver('driver'); fresh.context.copyOpsSummary();
   assert.equal(fresh.copies.length, 2, 'same-tab account switch blocks cached protected copies');
+});
+
+test('a pending clipboard result stays with the original dashboard owner and fleet', async () => {
+  const changes = {
+    'account changed before storage event': app => app.user({ id: 'other' }),
+    'signed out to local mode': app => {
+      app.user(null);
+      Object.assign(app.context, { fleetMode: false, protectedUserId: '', protectedFleetId: '' });
+    },
+    'another signed-in owner': app => {
+      app.user({ id: 'other' });
+      app.context.protectedUserId = 'other';
+    },
+    'different fleet': app => { app.context.protectedFleetId = 'other-fleet'; },
+    'superseded refresh': app => { app.context.protectedFleetGeneration++; },
+    'sharing access expired': app => { app.context.protectedRefreshFailures = 1; },
+    'same snapshot': () => {},
+  };
+  for (const action of ['copyDriver', 'copyOpsSummary']) {
+    for (const [change, update] of Object.entries(changes)) {
+      for (const success of [true, false]) {
+        const app = dashboardShareHarness(), pending = Promise.withResolvers();
+        let written;
+        app.context.navigator.clipboard.writeText = text => { written = text; return pending.promise; };
+        app.context[action]('driver');
+        assert.match(written, /Private Driver/);
+        update(app);
+        if (success) pending.resolve();
+        else pending.reject(new Error('permission denied'));
+        await new Promise(resolve => setImmediate(resolve));
+        const current = change === 'same snapshot', label = [action, change, success].join(' / ');
+        assert.deepEqual(app.copies, current && !success ? [written] : [], label);
+        assert.equal(app.notices.some(message => message.endsWith(' copied')), current && success, label);
+      }
+    }
+  }
 });
 
 test('local fallback exports are explicitly labeled and never become a protected trial report', () => {

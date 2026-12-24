@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createLabRun } from '../lib/roadPrototype.ts';
+import { completedLabRun, createLabRun } from '../lib/roadPrototype.ts';
 import { NORMAL_ANALYSIS_INTERVAL_MS, REDUCED_ANALYSIS_INTERVAL_MS } from '../lib/cameraResilience.ts';
 
 const ios = 'modules/occulert-device-condition/ios/';
@@ -81,6 +81,30 @@ test('direction change latches road off, driver snapshots keep arriving and an o
   }
 });
 
+const finished = {
+  active: false, end: 'finished', road: 'planned', drivers: 3, after: 1,
+  rearFrames: 2, overlapped: true, gapMs: 500, withFace: 0, withBothEyes: 0,
+};
+test('completed camera transport requires actual overlap, timely driver samples and planned removal', () => {
+  assert.equal(completedLabRun(finished), true, 'no face is a valid classifier output');
+  for (const patch of [
+    { active: true }, { end: 'interrupted' }, { road: 'heat' }, { after: 0 }, { drivers: 2 },
+    { rearFrames: 1 }, { overlapped: false }, { overlapped: undefined }, { gapMs: 1800 },
+    { gapMs: 0 }, { gapMs: NaN }, { withFace: 4 }, { withBothEyes: 1 }, { after: 0.5 },
+  ]) assert.equal(completedLabRun({ ...finished, ...patch }), false);
+  assert.match(read('components/CameraLab.tsx'), /const complete = completedLabRun\(value\)/);
+});
+
+test('a map change after rear removal still invalidates a delayed final report', async () => {
+  for (const event of ['same', 'direction', 'invalidated']) {
+    const f = fixture(finished);
+    await f.run.start(false);
+    if (event === 'direction') f.update({ ...map, revision: 3 });
+    if (event === 'invalidated') await f.run.invalidateRoad();
+    assert.equal(completedLabRun(await f.run.read()), event === 'same');
+  }
+});
+
 test('profile isolates the development owner, production config and delivery stay unchanged', () => {
   const eas = JSON.parse(read('eas.json'));
   const name = 'road-multicam-prototype';
@@ -97,6 +121,9 @@ test('profile isolates the development owner, production config and delivery sta
   };
   assert.deepEqual(JSON.parse(config().stdout), JSON.parse(read('app.json')).expo);
   const lab = JSON.parse(config(profile.env).stdout);
+  const push = { OCCULERT_DISPATCH_PUSH_BUILD: 'sandbox' };
+  assert.equal(JSON.parse(config(push).stdout).ios.entitlements['aps-environment'], 'development');
+  assert.deepEqual(JSON.parse(config({ ...profile.env, ...push }).stdout), lab);
   assert.equal(lab.ios.bundleIdentifier, 'com.occulert.app.cameralab');
   assert.equal(lab.updates.enabled, false);
   assert.equal(lab.ios.infoPlist.OcculertCameraLab, true);
@@ -109,6 +136,7 @@ test('profile isolates the development owner, production config and delivery sta
   assert.equal(graph.match(/AVCaptureMultiCamSession\(\)/g)?.length, 1);
   assert.match(graph, /removeConnection\(connection\)[\s\S]*removeOutput\(lane.output\)[\s\S]*removeInput\(lane.input\)/);
   assert.match(lane, /alwaysDiscardsLateVideoFrames = true/);
+  assert.match(lane, /CMSampleBufferGetImageBuffer\(frame\)[\s\S]*CMSyncConvertTime[\s\S]*run.countRear\(capture: capture, now: labNow\(\)\)/);
   assert.match(lane, /guard driver else \{ run.countRear[\s\S]*run.analyze[\s\S]*try classify\(frame\)/);
   assert.doesNotMatch(graph + lane, /AVAssetWriter|AVCaptureMovieFileOutput|URLSession|UserDefaults|FileManager/);
 });

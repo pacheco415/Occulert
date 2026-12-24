@@ -30,7 +30,7 @@ func sample(_ owner: String = "one", interval: Double = normal, offset: Double =
   }
 }
 
-precondition(!run.enable())
+precondition(!run.enable(at: t))
 try sample("expired")
 try sample(offset: 501)
 try sample(offset: -1)
@@ -38,8 +38,8 @@ precondition(calls == 0 && disposals == delivered)
 sample(during: { t += 12 })
 precondition(run.read().lastDriver == 1000 && run.read().maxAge == 12 && run.read().maxInference == 12)
 precondition(run.read().scalar["faceFound"] as? Bool == false)
-precondition(run.enable())
-frame { run.countRear(at: t) }
+precondition(run.enable(at: t))
+frame { run.countRear(capture: t, now: t) }
 t = 1099
 try sample()
 precondition(run.read().drivers == 1 && run.read().rear == 1 && calls == 1)
@@ -51,8 +51,8 @@ sample(during: {
   precondition(run.read().lastDriver == 1000)
 })
 precondition(run.read().drivers == 2 && calls == 2 && run.read().afterRemoval == 0)
-frame { run.countRear(at: t) }
-precondition(run.read().rear == 1 && !run.enable())
+frame { run.countRear(capture: t, now: t) }
+precondition(run.read().rear == 1 && !run.enable(at: t))
 run.remove("planned", at: t)
 precondition(run.read().road == "pressure")
 try sample(interval: reduced)
@@ -80,5 +80,49 @@ next.analyze(owner: "one", capture: t, interval: normal, now: { t }, lens: { len
   fatalError("stale owner")
 }
 precondition(next.read().lastDriver == nil)
+for (index, lensID) in ["outer", "other", "outer"].enumerated() {
+  let at = Double(index) * normal
+  next.analyze(owner: "two", capture: at, interval: normal, now: { at }, lens: { lensID }) {
+    ["faceFound": false]
+  }
+  precondition(next.read().lensChanged == (index > 0))
+}
 precondition(Run.eye(nil) == -1 && Run.eye(.nan) == -1 && Run.eye(-0.2) == -1)
 precondition(Run.eye(0) == 0 && Run.eye(1) == 1 && Run.eye(0.5) == 0.5)
+
+// Completion time cannot substitute for capture time. Run the same driver
+// inference before the first rear callback and after the second one.
+func overlapTrial(driver: Double, rearFirst: Bool) -> Run.Snapshot {
+  let trial = Run("clock")
+  func analyze(_ at: Double, _ now: Double, face: Bool, right: Double) {
+    trial.analyze(owner: "clock", capture: at, interval: normal, now: { now }, lens: { "outer" }) {
+      ["faceFound": face, "leftEyeOpenProbability": 0.0, "rightEyeOpenProbability": right]
+    }
+  }
+  analyze(0, 0, face: false, right: 1)
+  precondition(trial.enable(at: 100))
+  for invalid in [Double.nan, -.infinity, .infinity, 99, 601] {
+    trial.countRear(capture: invalid, now: 600)
+  }
+  trial.countRear(capture: 101, now: 602)
+  precondition(trial.read().rear == 0)
+  if !rearFirst { analyze(driver, 400, face: true, right: 0) }
+  trial.countRear(capture: 200, now: 410)
+  trial.countRear(capture: 200, now: 420)
+  trial.countRear(capture: 180, now: 425)
+  precondition(trial.read().rear == 1 && !trial.read().overlapped)
+  trial.countRear(capture: 350, now: 430)
+  if rearFirst { analyze(driver, 450, face: true, right: 0) }
+  trial.remove("planned", at: 505)
+  analyze(600, 600, face: true, right: -1)
+  trial.stop("finished")
+  return trial.read()
+}
+for rearFirst in [true, false] {
+  for driver in [150.0, 200, 250, 350, 390] {
+    let observed = overlapTrial(driver: driver, rearFirst: rearFirst)
+    precondition(observed.overlapped == (driver == 250))
+    precondition(observed.drivers == 3 && observed.rear == 2 && observed.afterRemoval == 1)
+    precondition(observed.withFace == 2 && observed.withBothEyes == 1 && observed.scalar.isEmpty)
+  }
+}

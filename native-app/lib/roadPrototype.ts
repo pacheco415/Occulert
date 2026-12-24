@@ -11,6 +11,9 @@ export type LabReading = {
   end: string;
   road: string;
   drivers: number;
+  withFace: number;
+  withBothEyes: number;
+  overlapped: boolean;
   rearFrames: number;
   after: number;
   ageMs: number;
@@ -23,6 +26,18 @@ export type LabReading = {
   thermalState?: DeviceThermalState;
   pressureLevel?: RoadStreamPressureLevel;
 };
+
+// Transport evidence only. A valid no-face result is still a completed
+// inference. Show face and eye coverage separately from camera delivery.
+export function completedLabRun(value: LabReading): boolean {
+  return value.active === false && value.end === 'finished' && value.road === 'planned'
+    && value.overlapped === true
+    && [value.drivers, value.rearFrames, value.after, value.withFace, value.withBothEyes]
+      .every(n => Number.isSafeInteger(n) && n >= 0)
+    && value.withBothEyes <= value.withFace && value.withFace <= value.drivers
+    && value.rearFrames >= 2 && value.after > 0 && value.drivers >= value.after + 2
+    && Number.isFinite(value.gapMs) && value.gapMs > 0 && value.gapMs <= 500;
+}
 
 export interface LabBridge {
   startCameraLab(owner: string, sequence: number, reduced: boolean): Promise<boolean>;
@@ -64,7 +79,11 @@ export function createLabRun(bridge: LabBridge, map: CameraDirection, current: (
       if (!live) return null;
       const result = await bridge.readCameraLab(owner);
       if (!live || result?.owner !== owner || result.sequence !== map.sequence) return null;
-      if (!result.active) { live = false; return result; }
+      if (!result.active) {
+        live = false;
+        return result.road === 'planned' && (latched || changed())
+          ? { ...result, end: 'direction', road: 'direction' } : result;
+      }
       if (changed()) await invalidateRoad();
       if (!latched && !decided && result.road === 'waiting' && result.drivers > 0) {
         decided = true;

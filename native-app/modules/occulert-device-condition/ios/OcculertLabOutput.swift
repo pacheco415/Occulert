@@ -47,10 +47,11 @@ final class OcculertLabOutput: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     autoreleasepool {
       OcculertRoadRun.withFrame(buffer) { frame in
         guard connection.isEnabled, CMSampleBufferDataIsReady(frame) else { return }
-        guard driver else { run.countRear(at: labNow()); return }
-        guard let clock = session?.synchronizationClock else { return }
+        guard CMSampleBufferGetImageBuffer(frame) != nil,
+              let clock = session?.synchronizationClock else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(frame)
         let capture = CMSyncConvertTime(pts, from: clock, to: CMClockGetHostTimeClock()).seconds * 1000
+        guard driver else { run.countRear(capture: capture, now: labNow()); return }
         let process = ProcessInfo.processInfo
         guard process.thermalState != .critical else { run.stop("critical"); return }
         let slow = process.thermalState == .serious || process.isLowPowerModeEnabled || reduced()

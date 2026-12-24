@@ -59,6 +59,32 @@ A planned removal alone cannot establish driver health.
 
 ## Comparison and evidence
 
+### Capture timing and coverage, December 24
+
+The parked check now uses the same host clock for both cameras. It requires
+a driver sample captured strictly between two valid rear frames, followed by
+another driver sample captured after planned removal. A late inference result
+cannot change which interval the frame belongs to. The rear counter rejects
+missing image buffers, pre-admission frames, duplicate or decreasing timestamps,
+future frames and frames more than 500 ms old.
+
+The five-second check also rejects a driver gap over 500 ms between accepted
+samples or at the end. A changed direction map or observed driver lens switch
+invalidates the result even after planned removal. The 500 ms limit is for
+this short experiment only. It has no effect on monitoring or driving alerts.
+
+The display separates driver sample counts, faces found and samples with
+both eye probabilities available. A closed eye can have a valid probability
+of zero. A missing eye cannot. Camera overlap alone cannot establish face
+visibility, eye tracking accuracy, road recognition or parity with the driver
+app. Only aggregate counts and the overlap result are added to the local
+display. No video, images or per-frame time series are saved or sent.
+
+The Swift fixture covers delayed inference, reversed callback order, strict
+boundary times, invalid rear frames, missing eyes and physical lens changes.
+The screen logic also rejects incomplete or obsolete native results. These
+are synthetic checks. All physical comparison items below remain open.
+
 | Gate | Current driver binary | Isolated candidate | Disposition |
 | --- | --- | --- | --- |
 | Exact build and Pods | Source baseline only | Profile prebuild generated separate bundle, no signed build | Open |

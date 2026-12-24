@@ -108,11 +108,11 @@ function renderOps(rows){renderMonthlyActivity();renderPlanUsage();
       if(!actions.length)actions.push({label:'No flagged records in this snapshot',value:'No review flags or data gaps found in loaded driver records.',nextStep:'Continue routine check-ins. Client-reported records do not confirm fitness to drive.'});
     }else if(!protectedRefreshFailures)actions.push({label:'Protected data not ready',value:protectedFleetLoading?'Checking fleet access and loading records.':'No protected fleet snapshot loaded.',nextStep:'Use Fleet setup if you have not created a fleet, or Refresh now to retry.'});
   }else{
-    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?'':'s'} need immediate review.`,kind:'red'});
+    if(high)actions.push({label:'Action 1',value:`${high} high-risk driver${high===1?' needs':'s need'} immediate review.`,kind:'red'});
     if(watch)actions.push({label:`Action ${actions.length+1}`,value:`${watch} driver${watch===1?' is':'s are'} in watch state.`,kind:'yellow'});
     if(stale)actions.push({label:`Action ${actions.length+1}`,value:`${stale} older session${stale===1?'':'s'}; confirm current circumstances separately.`});
     if(noGps&&activeRows.length)actions.push({label:`Action ${actions.length+1}`,value:`${noGps} active session${noGps===1?' has':'s have'} no local GPS consent.`});
-    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?'':'s'} need follow-up.`});
+    if(newLeads)actions.push({label:`Action ${actions.length+1}`,value:`${newLeads} fleet lead${newLeads===1?' needs':'s need'} follow-up.`});
     if(!drivers.length)actions.push({label:`Action ${actions.length+1}`,value:'Add driver profiles before fleet demos.'});
     if(!actions.length)actions.push({label:'No local review flags',value:'Same-browser records do not establish protected fleet status.'});
   }
@@ -256,8 +256,30 @@ function render(){let focused=captureDashboardFocus(),rows=cloudRows.map(normali
 function refreshDashboardIfNeeded(){window.OcculertPilotReport?.update();let snapshot=dashboardDataSnapshot();if(snapshot!==lastDashboardSnapshot){render();return}refreshRelativeTimes()}
 function toast(msg){let el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1800)}
 /* dashboard-sharing:start */
-function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;try{navigator.clipboard.writeText(lastOpsSummary);toast('Action summary copied')}catch(e){alert(lastOpsSummary)}}
-function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;try{navigator.clipboard.writeText(text);toast('Driver summary copied')}catch(e){alert(text)}}
+let summaryCopyRevision=0;
+window.addEventListener('pagehide',()=>{summaryCopyRevision++});
+async function copySummary(text,done){
+  const revision=++summaryCopyRevision,owner=currentProtectedOwner(),mode=fleetMode;
+  const user=protectedUserId,fleet=protectedFleetId,generation=protectedFleetGeneration;
+  // Local rows can disappear in another tab between dashboard refreshes.
+  const snapshot=mode?null:lastDashboardSnapshot;
+  if(!mode&&snapshot!==dashboardDataSnapshot()){
+    refreshDashboardIfNeeded();
+    toast('Dashboard updated. Review the current rows before copying.');
+    return;
+  }
+  let copied=false;
+  try{await navigator.clipboard.writeText(text);copied=true}catch(error){/* Manual copy needs the same access as the original request. */}
+  // A permission prompt can outlive the account, fleet or snapshot that requested it.
+  if(revision!==summaryCopyRevision||owner!==currentProtectedOwner()||mode!==fleetMode||
+    user!==protectedUserId||fleet!==protectedFleetId||generation!==protectedFleetGeneration||
+    (!mode&&(snapshot!==lastDashboardSnapshot||snapshot!==dashboardDataSnapshot()))||
+    !allowDashboardShare())return;
+  if(copied)toast(done);
+  else alert(text);
+}
+function copyOpsSummary(){if(!allowDashboardShare()||!lastOpsSummary)return;copySummary(lastOpsSummary,'Action summary copied')}
+function copyDriver(id){if(!allowDashboardShare())return;id=fromArg(id);let d=lastRows.find(x=>x.driverId===id);if(!d)return;let score=d.hasSafetyScore?d.safetyScore+'/100':'not recorded',metrics=d.hasSession?`, fatigue ${metricValue(d.fatigue,'/100')}, alerts ${d.alerts}`:', no recorded session metrics',text=`${d.name}: ${d.status}\nScore ${score}${metrics}\nUpdated ${d.hasSession?ageLabel(d):'not recorded'}${!fleetMode&&d.location?`\nGPS ${d.location.lat.toFixed(4)}, ${d.location.lng.toFixed(4)}`:''}`;copySummary(text,'Driver summary copied')}
 function exportFleetCSV(){
   if(!allowDashboardShare())return;
   const rows=lastRows.length?lastRows:[];if(!rows.length){toast('No dashboard rows to export');return}

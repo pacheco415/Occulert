@@ -7,7 +7,7 @@ assignees: ''
 ---
 
 **Component and build**
-Website URL and asset version, or native version/build; source commit if known. For the separate Occulert-AI prototype, identify that repository.
+Website URL and asset version, or native version/build; source commit if known.
 
 **Environment**
 Browser/OS or device model; online/offline state and whether cloud sharing was enabled.

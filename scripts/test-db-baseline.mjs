@@ -16,7 +16,7 @@ test('canonical baseline and ordered migrations preserve the legacy catalog and 
     assert.equal(canonicalFiles.length, historicalFiles.length - 1);
     const expected = await schemaCatalog(historical);
     assert.deepEqual(await schemaCatalog(canonical), expected);
-    assert.equal(expected.policies.length, 6);
+    assert.deepEqual(expected.policies.map(row => row.relname).sort(), ['drivers', 'events', 'fleets', 'sessions']);
     assert.ok(expected.relations.filter(row => row.relkind === 'r').every(row => row.relrowsecurity));
     assert.ok(expected.functions.some(row => row.proname === 'check_pilot_lead_rate_limit' && row.prosecdef));
 

@@ -56,7 +56,7 @@ final class OcculertCameraLab {
       guard withinBudget, front.input.device.activeFormat.isMultiCamSupported,
             back.activeFormat.isMultiCamSupported else { return "budget" }
       let value = run.read()
-      guard value.active, let last = value.lastDriver, labNow() - last <= 500,
+      guard value.active, !value.lensChanged, let last = value.lastDriver, labNow() - last <= 500,
             value.lens == lens, session.isRunning, !session.isInterrupted else { return "gap" }
       return nil
     }
@@ -90,8 +90,9 @@ final class OcculertCameraLab {
       lane.session = session
       guard withinBudget, run.read().active else { throw LabError.configuration }
       if !lane.driver {
-        guard rejection() == nil, run.enable() else { throw LabError.configuration }
+        guard rejection() == nil else { throw LabError.configuration }
         admitted = labNow()
+        guard run.enable(at: admitted) else { throw LabError.configuration }
         rear = lane
       }
       committed = true
@@ -176,7 +177,10 @@ final class OcculertCameraLab {
       g.run.stop("unavailable")
       stop(g.run.owner)
     } else if now - g.start >= 5000 {
-      g.run.stop(now - (state.lastDriver ?? -.infinity) <= 500 ? "finished" : "driverGap")
+      let current = !state.lensChanged && g.directions.snapshot().sequence == g.sequence
+        && state.lens == g.front.lens() && (state.road != "planned" || state.lens == g.offeredLens)
+      let timely = (0...500).contains(now - (state.lastDriver ?? -.infinity)) && state.maxGap <= 500
+      g.run.stop(!current ? "direction" : (timely ? "finished" : "driverGap"))
       stop(g.run.owner)
     } else if g.directions.snapshot().sequence != g.sequence {
       g.shed("direction")
@@ -224,6 +228,7 @@ final class OcculertCameraLab {
   private func summary(_ g: Graph, _ value: OcculertRoadRun.Snapshot) -> [String: Any] {
     ["owner": g.run.owner, "sequence": g.sequence, "active": value.active, "end": value.stopped,
      "drivers": value.drivers, "rearFrames": value.rear, "road": value.road, "after": value.afterRemoval,
+     "overlapped": value.overlapped, "withFace": value.withFace, "withBothEyes": value.withBothEyes,
      "ageMs": value.maxAge, "inferenceMs": value.maxInference, "gapMs": value.maxGap]
   }
 
