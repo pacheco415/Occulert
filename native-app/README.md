@@ -30,6 +30,10 @@ on physical devices.
 
 Sign in under Settings with the email and password for the account that owns the fleet. The native dashboard shows a read-only recent summary and opens the full website in the browser. Home offers the shortcut after the server confirms ownership. See [fleet scope and TestFlight device checks](../docs/NATIVE_FLEET_DASHBOARD.md).
 
+The [optional iPhone dispatch reminder](../docs/DISPATCH_PUSH.md) is disabled
+in standard builds. It has its own permission and enrollment steps and leaves
+the camera monitor and Watch alerts unchanged.
+
 ## Why Native?
 
 The PWA at occulert.com is the top-of-funnel entry point, but it has critical limitations:

@@ -12,7 +12,7 @@ import type { SessionOperation, SessionRecord } from '../../lib/historyRecord';
 import { historyReviewInput, sessionRecordKey } from '../../lib/historyReviewModel';
 import { formatSessionAlertCount } from '../../lib/sessionAlertCount';
 import { getSessionReviewProgress } from '../../lib/sessionReviewProgress';
-import { formatSessionDuration, formatSessionFatigue } from '../../lib/sessionSummaryValues';
+import { formatSessionDuration, formatSessionFatigue, formatTrackingCoverage } from '../../lib/sessionSummaryValues';
 import { HistorySessionDiagnostics } from './HistorySessionDiagnostics';
 import { HistorySessionReview, type HistoryReviewActions } from './HistorySessionReview';
 import { historyStyles as s } from './historyStyles';
@@ -39,6 +39,7 @@ export function HistorySessionCard({ item, index: i, sessionOperations, expanded
           const reviewComplete = reviewProgress.complete;
           const isExpanded = expandedSessions[sessionKey] ?? false;
           const alertCountLabel = formatSessionAlertCount(item.alertCount);
+          const coverage = formatTrackingCoverage(item.durationSec, item.monitorPerformance?.eyeTrackingMs);
           const fatigueLabel = formatSessionFatigue(item.avgFatigue);
 
   return (
@@ -76,6 +77,11 @@ export function HistorySessionCard({ item, index: i, sessionOperations, expanded
                 <Text style={s.statLbl}>{strings.history.card.sensitivity}</Text>
               </View>
             </View>
+            {coverage && <Text style={s.trackingTime}>{coverage}</Text>}
+            {item.monitorPerformance?.endedWhenInactive === true && (
+              <Text style={s.trackingTime}>{strings.history.card.leftForeground}</Text>
+            )}
+            {coverage && isExpanded && <Text style={s.performanceInfo}>{strings.history.card.coverageDetail}</Text>}
             {item.recoveredFromInterruption && (
               <View accessibilityRole="alert" style={s.recoveryNote}>
                 <Ionicons name="refresh-circle-outline" size={16} color="#86efac" />

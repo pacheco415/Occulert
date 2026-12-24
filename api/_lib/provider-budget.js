@@ -17,6 +17,13 @@ function remainingProviderMs(perCallMs) {
   }
   return Math.min(perCallMs, remaining);
 }
+// Optional work can shorten its own allowance, never extend its parent's.
+function withProviderCap(milliseconds, work) {
+  if (!Number.isSafeInteger(milliseconds) || milliseconds <= 0) throw new RangeError('invalid_provider_cap');
+  const scope = context.getStore();
+  const deadline = Math.min(scope?.deadline ?? Infinity, performance.now() + milliseconds);
+  return context.run({ ...scope, deadline }, work);
+}
 function withProviderBudget(handler) {
   const wrapped = function(request, response) {
     if (context.getStore()) return handler(request, response);
@@ -44,4 +51,4 @@ function withProviderBudget(handler) {
   };
   return Object.assign(wrapped, handler);
 }
-module.exports = { REQUEST_PROVIDER_BUDGET_MS, remainingProviderMs, withProviderBudget };
+module.exports = { REQUEST_PROVIDER_BUDGET_MS, remainingProviderMs, withProviderBudget, withProviderCap };

@@ -18,7 +18,7 @@ function harness(asset, initial = {}) {
   const context = vm.createContext({ document: { getElementById: element, querySelectorAll: () => [],
     querySelector: () => element('selector') }, localStorage, alert: message => alerts.push(message),
     confirm: () => true, crypto: { randomUUID: () => 'unique-id-' + (++timerId) },
-    location: { search: '' }, URLSearchParams, AbortController, Date,
+    location: { search: '' }, URLSearchParams, AbortController, Date, performance,
     setInterval() {}, setTimeout: callback => { const id = ++timerId; timers.set(id, callback); return id; },
     clearTimeout: id => timers.delete(id), fetch: () => { throw Error('Unexpected network request'); } });
   if (asset === 'pilot-signup-page-2.js') {

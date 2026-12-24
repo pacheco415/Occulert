@@ -94,3 +94,59 @@ test('a stalled read-only queue snapshot cannot hold subsequent outbox mutations
  await outbox.enqueue(scope,entry('two'));assert.equal(JSON.parse(stored)[scope.ownerId].length,2);
  waiting.resolve(before);assert.equal((await pending).length,1);
 });
+
+test('a finish joining an older retry flushes the newer snapshot exactly once', async () => {
+  const f = fixture(), started = deferred(), response = deferred();
+  await f.outbox.enqueue(scope, entry('old'));
+  const sent = [];
+  const send = async row => {
+    sent.push(row.session_id);
+    if (row.session_id === 'old') {
+      started.resolve();
+      await response.promise;
+    }
+    return { ok: true, status: 200 };
+  };
+  const first = f.outbox.flush(scope, send);
+  await started.promise;
+  await f.outbox.enqueue(scope, entry('new'));
+  const second = f.outbox.flush({ consentVersion: 1, ownerId: 'owner-a' }, send);
+  const third = f.outbox.flush(scope, send);
+  assert.equal(second, first);
+  assert.equal(third, first);
+  assert.deepEqual(sent, ['old']);
+  response.resolve();
+  assert.deepEqual([...(await second)], ['old', 'new']);
+  assert.deepEqual(sent, ['old', 'new']);
+  assert.deepEqual(await f.outbox.pendingEntries(scope), []);
+});
+
+for (const failure of ['offline', 'rate limit', 'history', 'revoked']) {
+  test('joining a flush respects interruption by ' + failure, async () => {
+    const f = fixture(async () => { if (failure === 'history') throw Error('busy'); });
+    const started = deferred(), response = deferred(), sent = [];
+    await f.outbox.enqueue(scope, entry('old'));
+    const send = async row => {
+      sent.push(row.session_id);
+      started.resolve();
+      await response.promise;
+      if (failure === 'offline') throw Error('offline');
+      if (failure === 'rate limit') return { ok: false, status: 429 };
+      return { ok: true, status: 200 };
+    };
+    const first = f.outbox.flush(scope, send);
+    await started.promise;
+    await f.outbox.enqueue(scope, entry('new'));
+    const second = f.outbox.flush(scope, send);
+    if (failure === 'revoked') {
+      f.switch(null);
+      await f.outbox.clear();
+    }
+    response.resolve();
+    assert.equal((await first).size, 0);
+    assert.equal((await second).size, 0);
+    assert.deepEqual(sent, ['old']);
+    if (failure === 'revoked') assert.equal(f.values.has(KEY), false);
+    else assert.deepEqual(await f.outbox.pendingEntries(scope), [entry('old'), entry('new')]);
+  });
+}

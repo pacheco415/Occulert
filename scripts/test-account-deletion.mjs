@@ -14,6 +14,8 @@ let authFailure = false;
 let deleteFailure = false;
 let ownedFleet = null, billingCustomer = null, billingReadFailure = null, stripeResponse = null;
 const stripeCalls = [], reads = [];
+const accountId = '11111111-1111-4111-8111-111111111119';
+let lookupOverride = null;
 globalThis.fetch = async (url, options = {}) => {
   stripeCalls.push({ url: String(url), method: options.method || "GET" });
   calls.push(["stripe", options.method || "GET", String(url)]);
@@ -44,8 +46,14 @@ require.cache[libPath] = {
       // Billing cleanup may read the owned fleet and its billing row only.
       if (options.method) throw new Error("Account deletion must never pre-delete application data");
       reads.push(table);
-      if (billingReadFailure) { const error = new Error("supabase_request_failed"); error.details = billingReadFailure; throw error; }
-      if (table === "fleets") return ownedFleet ? [{ id: ownedFleet }] : [];
+      if (lookupOverride?.table === table) {
+        if (lookupOverride.failure) throw Object.assign(new Error("lookup failed"), lookupOverride.failure);
+        return lookupOverride.rows;
+      }
+      if (table === "fleets") return ownedFleet ? [{ id: ownedFleet, owner_user_id: accountId }] : [];
+      if (table === "fleet_billing_test" && billingReadFailure) {
+        throw Object.assign(new Error("supabase_request_failed"), { details: billingReadFailure });
+      }
       if (table === "fleet_billing_test") return billingCustomer ? [{ fleet_id: ownedFleet, stripe_customer_id: billingCustomer }] : [];
       throw new Error("unexpected read " + table);
     },
@@ -126,7 +134,8 @@ result = await deletion();
 assert.equal(result.statusCode, 200);
 assert.deepEqual(stripeCalls, [{ url: 'https://api.stripe.com/v1/customers/cus_Fixture1', method: 'DELETE' }]);
 assert.deepEqual(calls.map(call => call[0]), ['stripe', 'auth'], 'Stripe cleanup runs before the Auth deletion');
-assert.deepEqual(reads, ['fleets', 'fleet_billing_test'], 'cleanup only reads the owned fleet and its billing row');
+assert.deepEqual(reads, ['fleets', 'fleet_billing_test', 'fleets', 'fleet_billing_test'],
+  'confirm the owned fleet and customer again after external cleanup');
 stripeResponse = { status: 404, body: { error: { code: 'resource_missing', message: 'No such customer' } } };
 result = await deletion();
 assert.equal(result.statusCode, 200, 'an already-deleted customer does not block account deletion'); assert.equal(deletedUser, '11111111-1111-4111-8111-111111111119');
@@ -152,7 +161,54 @@ assert.equal(result.statusCode, 200, 'a database without the billing migration h
 billingReadFailure = { code: '08006' };
 result = await deletion();
 assert.equal(result.statusCode, 503); assert.equal(deletedUser, null, 'an unreadable billing row keeps the account');
-billingReadFailure = null; ownedFleet = null;
+billingReadFailure = null;
+const fleetRow = { id: ownedFleet, owner_user_id: accountId };
+const customerRow = { fleet_id: ownedFleet, stripe_customer_id: billingCustomer };
+for (const [table, rows] of [
+  ['fleets', null], ['fleets', {}], ['fleets', [null]], ['fleets', [fleetRow, fleetRow]],
+  ['fleets', [{ ...fleetRow, id: 'invalid' }]], ['fleets', [{ ...fleetRow, owner_user_id: ownedFleet }]],
+  ['fleet_billing_test', null], ['fleet_billing_test', {}], ['fleet_billing_test', [null]],
+  ['fleet_billing_test', [customerRow, customerRow]], ['fleet_billing_test', [{ fleet_id: ownedFleet }]],
+  ['fleet_billing_test', [{ ...customerRow, fleet_id: accountId }]],
+  ['fleet_billing_test', [{ ...customerRow, stripe_customer_id: ['cus_Fixture1'] }]],
+]) {
+  lookupOverride = { table, rows };
+  result = await deletion();
+  assert.equal(result.statusCode, 503);
+  assert.deepEqual(result.body, { ok: false, error: 'billing_cleanup_unavailable' });
+  assert.deepEqual(calls, [], 'ambiguous billing lookup must not delete a customer or account');
+}
+for (const code of ['PGRST205', '42P01']) {
+  lookupOverride = { table: 'fleets', failure: { details: { code } } };
+  assert.equal((await deletion()).statusCode, 503);
+  assert.deepEqual(calls, []);
+  lookupOverride = { table: 'fleet_billing_test', failure: { details: { code } } };
+  assert.equal((await deletion()).statusCode, 200, 'test billing table remains optional');
+}
+lookupOverride = { table: 'fleets', failure: { provider: 'supabase', status: 504 } };
+assert.equal((await deletion()).statusCode, 504);
+assert.deepEqual(calls, []);
+lookupOverride = null;
+// Simulate checkout finishing while the external providers are still working.
+const liveCleanup = require('../api/_lib/live-subscription-cleanup');
+const originalCancel = liveCleanup.cancelLiveSubscriptions;
+try {
+  billingCustomer = null;
+  liveCleanup.cancelLiveSubscriptions = async () => { billingCustomer = 'cus_Fixture1'; };
+  assert.equal((await deletion()).statusCode, 200);
+  assert.deepEqual(calls.map(call => call[0]), ['stripe', 'auth'], 'clean up a late registration before deleting Auth');
+  assert.equal(stripeCalls[0].url, 'https://api.stripe.com/v1/customers/cus_Fixture1');
+  for (const replacement of ['cus_Other', null, 'invalid']) {
+    billingCustomer = 'cus_Fixture1';
+    liveCleanup.cancelLiveSubscriptions = async () => { billingCustomer = replacement; };
+    assert.equal((await deletion()).body.error, 'billing_cleanup_unavailable');
+    assert.deepEqual(calls, [], 'do not act on a stale or contradictory billing reference');
+  }
+} finally {
+  liveCleanup.cancelLiveSubscriptions = originalCancel;
+  billingCustomer = null;
+}
+ownedFleet = null;
 console.log("Occulert account deletion tests passed.");
 
 const { hasRecentAuthentication } = require('../api/_lib/recent-auth.js');
@@ -190,6 +246,10 @@ globalThis.fetch = async (input, options) => {
 };
 assert.equal((await deletion()).statusCode, 200);
 mode = 'active'; sub.status = 'active';
+lookupOverride = { table: 'fleets', rows: null };
+assert.equal((await deletion()).statusCode, 503);
+assert.deepEqual(calls, [], 'do not cancel live subscriptions on an ambiguous billing lookup');
+lookupOverride = null;
 assert.equal((await deletion()).statusCode, 200);
 assert.deepEqual(calls.map(c => c[0]), ['cancel', 'auth']);
 mode = 'unindexed';

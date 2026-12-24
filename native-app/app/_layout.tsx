@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppState, View } from 'react-native';
-import { retryPendingCloudSessions } from '../lib/cloudSync';
+import { dispatchDevice, stopLocalDispatch } from '../lib/dispatchPushDevice';
+import { subscribeFleetAccount, retryPendingCloudSessions } from '../lib/cloudSync';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -10,6 +11,9 @@ import { SimulatorTraceBanner } from '../components/SimulatorTraceBanner';
 import { nativeDirection, strings } from '../lib/strings';
 
 export default function RootLayout() {
+  // Stop dispatch registration on logout or account switch, including when
+  // the manager dashboard has already been closed.
+  useEffect(() => dispatchDevice ? subscribeFleetAccount(stopLocalDispatch) : undefined, []);
   useEffect(() => {
     void retryPendingCloudSessions();
     const listener = AppState.addEventListener('change', state => {
@@ -43,6 +47,7 @@ export default function RootLayout() {
         />
         <Stack.Screen name="settings" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="fleet" options={{ title: '', headerBackTitle: strings.navigation.home }} />
+        <Stack.Screen name="fleet-work" options={{ title: '', headerBackTitle: strings.navigation.home }} />
         <Stack.Screen name="history" options={{ title: '', headerBackTitle: strings.navigation.home }} />
     </Stack>
   );

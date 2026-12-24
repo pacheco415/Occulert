@@ -84,3 +84,38 @@ test('the complete History array rejects malformed observation counts before mig
   assert.throws(()=>serializeSessionHistory(rows,null),/unreadable unanswered-alert diagnostics/);
  }
 });
+
+test('legacy IDs use UUID v4 and keep existing prefixed records untouched', () => {
+  const saved = { sessionId: 'local-legacy-old-record' };
+  const { sessions } = assignMissingSessionIds([saved, {}, {}]);
+  assert.equal(sessions[0], saved);
+  for (const record of sessions.slice(1)) {
+    assert.match(record.sessionId, /^local-legacy-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  }
+  assert.notEqual(sessions[1].sessionId, sessions[2].sessionId);
+});
+
+test('Expo UUID bridge works without Web Crypto and missing generators fail closed', () => {
+  const crypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const expo = Object.getOwnPropertyDescriptor(globalThis, 'expo');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    Object.defineProperty(globalThis, 'expo', { configurable: true, value: { uuidv4: () => 'native-uuid' } });
+    assert.equal(assignMissingSessionIds([{}]).sessions[0].sessionId, 'local-legacy-native-uuid');
+    delete globalThis.expo;
+    assert.throws(() => assignMissingSessionIds([{}]), /identity/);
+  } finally {
+    if (crypto) Object.defineProperty(globalThis, 'crypto', crypto);
+    else delete globalThis.crypto;
+    if (expo) Object.defineProperty(globalThis, 'expo', expo);
+    else delete globalThis.expo;
+  }
+});
+
+test('legacy ID collisions stop after 32 attempts without mutating the input', () => {
+  const original = [{ sessionId: 'taken' }, {}];
+  let attempts = 0;
+  assert.throws(() => assignMissingSessionIds(original, () => { attempts++; return 'taken'; }), /identity/);
+  assert.equal(attempts, 32);
+  assert.deepEqual(original[1], {});
+});

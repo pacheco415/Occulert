@@ -143,7 +143,7 @@ test('Apple interruption reasons retain unknown and require the matching camera'
     assert.deepEqual(normalizeCameraInterruption(value, 'front'), unknownCameraInterruption('front'));
   }
   assert.equal(normalizeCameraInterruption({ ...raw(), deviceIds: ['back'] }, 'front', true).state, 'notAvailable');
-  assert.equal(MULTITASKING_CAMERA_MESSAGE, 'Camera paused because another app is sharing the screen. Make Occulert full screen, then restart when parked.');
+  assert.equal(MULTITASKING_CAMERA_MESSAGE, 'Camera stopped because another app is sharing the screen. When safely parked, make Occulert full screen and restart.');
 });
 
 test('listener precedes snapshot; delayed initial read and old events cannot undo a named interruption', async () => {

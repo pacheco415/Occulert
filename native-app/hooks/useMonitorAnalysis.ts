@@ -177,6 +177,7 @@ export function useMonitorAnalysis({
     const rawResult = faceFound
       ? processEyeOpenness(leftProb, rightProb)
       : processNoFace();
+    performanceTrackerRef.current.recordEyeTracking(now, rawResult.state !== 'noFace');
 
     if (rawResult.state === 'closed') {
       closedSinceRef.current ??= now;

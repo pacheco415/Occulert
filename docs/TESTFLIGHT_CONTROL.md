@@ -113,7 +113,7 @@ build fingerprint, version/build number and IPA SHA-256. The report contains:
 | Evidence | Checks on the actual archive |
 | --- | --- |
 | Phone and Watch identity | Both bundle identifiers match source; both versions and remote build numbers match the EAS receipt; device families/platforms are iPhone and Watch; the Watch companion reference matches the phone. The Watch identity comes from the locked Expo config plugin's resolved target, not a guessed suffix. |
-| Permissions and capabilities | Required camera, Motion and both Health prompts match source byte for byte; any additional known prompts match resolved source config and are included in the report. Location/microphone disclosures are absent, phone background modes remain audio only, Health background access is off, and Watch time-sensitive notifications remain enabled. Extra feature entitlements and extra keychain groups require a separate source review. |
+| Permissions and capabilities | Required camera, Motion and both Health prompts match source byte for byte; any additional known prompts match resolved source config and are included in the report. Schema 1 archives require location and microphone disclosures to be absent. Schema 2 permits only the exact reviewed phone WhenInUse location configuration described below; microphone and Watch location remain absent. Phone background modes remain audio only, Health background access is off, and Watch time-sensitive notifications remain enabled. Extra feature entitlements and extra keychain groups require a separate source review. |
 | Signature and provisioning | `codesign --verify --deep --strict` checks integrity; `codesign --display --entitlements - --xml` reads signed entitlements. `security cms -D` decodes each profile. Each profile must be current, have the expected team and store-distribution shape, permit every signed entitlement, and include the actual leaf signing certificate extracted by `codesign`. Application prefixes may legitimately differ from the team; debugging is disabled. |
 | Privacy manifests | Both phone and Watch root manifests must exist. The Watch root must declare `NSPrivacyAccessedAPICategorySystemBootTime` with reason `35F9.1` for the existing local alert-freshness timer; a phone declaration cannot substitute for it. Every embedded manifest is readable and schema checked; tracking declarations/domains are rejected. The report records phone/Watch counts, the Watch timer declaration, collected-data counts, required-reason categories/codes and a manifest-set digest. |
 | Detectable experiments | The simulator plist marker and multitasking-camera entitlement are disabled. Ordinary production flags remain verified by source/configuration and environment preflight. |
@@ -124,6 +124,28 @@ strings, booleans, counts and hashes, without new provider/account/team IDs.
 No separate Expo login or private IPA export is needed to review this report.
 The Watch privacy-manifest packaging fix is a prerequisite to this release;
 the inspector deliberately refuses a binary that omits that declaration.
+
+The fleet operations source introduces archive-review schema 2 for a single,
+explicitly requested foreground phone location. The source gate verifies the
+locked `expo-location` version, exact plugin options and WhenInUse purpose,
+and the phone's precise-location privacy declaration (linked to the user for
+app functionality, never tracking). The archive gate checks the generated
+permission and manifest against that source. It rejects Always and temporary
+precision permissions, background location, microphone access, and Watch
+location declarations. `locationAndMicrophoneAbsent` is deliberately **false**
+for this phone; separate true checks report source-matched foreground location,
+no microphone and no background location. Schema 1 receipts preserve their
+original no-location requirements and cannot certify this new source.
+
+This permission does not turn on collection. A driver must check in, allow
+sharing for that check-in, and choose **Update shared location** for each point.
+The server flag remains off until the fleet operations migration and rollout
+are approved and verified. Review the matching App Store privacy answers and
+public privacy text before submitting a build containing the module. The
+[fleet operations acceptance plan](FLEET_OPERATIONS.md#device-acceptance)
+includes denied permission, permission-sheet interruption, opt-out, checkout,
+membership changes and another-account checks. Software packaging tests do not
+establish device behavior or Apple's acceptance of the disclosures.
 
 The report has explicit limits. CMS decoding and signer membership do not
 independently establish Apple's certificate-chain trust. Privacy schema checks

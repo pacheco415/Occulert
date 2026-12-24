@@ -3,10 +3,19 @@ const { json, reportCountFields, ownerPeriodRequest, fetchPeriodReport } = requi
 const { fetchTimeOfDayReport } = require('../fleet-time-of-day');
 const { requestText } = require('../anthropic-text');
 const paidAccess = require('../fleet-paid-access');
-const { REQUEST_PROVIDER_BUDGET_MS, remainingProviderMs, withProviderBudget } = require('../provider-budget');
+const { REQUEST_PROVIDER_BUDGET_MS, remainingProviderMs, withProviderBudget, withProviderCap } = require('../provider-budget');
 const { pgFetch } = require('../supabase');
 const { supabaseErrorStatus } = require('../supabase-errors');
 const { isUuid, storableText, validJsonBody } = require('../validation');
+
+const RELEASE_RESERVE_MS = 2500;
+const MIN_ANSWER_MS = 4000;
+
+function remainingAnswerMs(minimum = 1) {
+  const available = remainingProviderMs(REQUEST_PROVIDER_BUDGET_MS) - RELEASE_RESERVE_MS;
+  if (available < minimum) throw Object.assign(new Error('ask_timeout'), { status: 504 });
+  return available;
+}
 
 const SYSTEM_PROMPT = [
   'Answer the fleet manager in up to four plain sentences totaling under 600 characters, using only the supplied aggregate counts, monitored hours and precomputed ratios.',
@@ -177,21 +186,23 @@ module.exports = withProviderBudget(async function handler(request, response) {
     if (await mentionsRoster(aggregateQuestion, owner.fleet.id)) {
       return json(response, 400, { ok: false, error: 'question_has_personal_details', reason: 'driver_or_vehicle' });
     }
+    // Don't consume either allowance if the owner and roster checks ran too long.
+    remainingAnswerMs(MIN_ANSWER_MS);
     const reservation = await reserveQuestion(owner, response, accessMode);
     if (!reservation) return;
     releaseBody = { p_actor_id: owner.actorId, p_fleet_id: owner.fleet.id, p_month_start: reservation.month_start };
-    const [week, month, timeReport] = await Promise.all([
+    // Keep recovery on the original deadline, outside the shorter report budget.
+    const [week, month, timeReport] = await withProviderCap(remainingAnswerMs(), () => Promise.all([
       fetchPeriodReport(owner.actorId, owner.fleet.id, 7), fetchPeriodReport(owner.actorId, owner.fleet.id, 30),
       fetchTimeOfDayReport(pgFetch, owner.actorId, owner.fleet.id, days),
-    ]);
+    ]));
     const model = process.env.OCCULERT_INSIGHTS_MODEL?.trim() || 'claude-haiku-5-5';
     if (model.includes(apiKey) || question.includes(apiKey)) throw new Error('invalid_input');
     const input = { question: aggregateQuestion, days, week: periodCounts(week), month: periodCounts(month),
       time_of_day: { days: timeReport.days, window_start: timeReport.window_start, window_end: timeReport.window_end,
         timezone: timeReport.timezone, blocks: timeReport.blocks } };
     const answer = await requestText({ feature: 'fleet_ask', model, apiKey, input, systemPrompt: SYSTEM_PROMPT, maxLength: 700,
-      // Keep time in the shared request budget for the release RPC on timeout.
-      timeoutMs: remainingProviderMs(REQUEST_PROVIDER_BUDGET_MS) - 2500 });
+      timeoutMs: remainingAnswerMs() });
     releaseBody = null;
     const selected = days === 7 ? week : month;
     return json(response, 200, { ok: true, answer, model, days, monthly_remaining: reservation.monthly_remaining, window_start: selected.window_start,

@@ -68,6 +68,28 @@ test('every deployed entry and routed child returns the same uncached 503 before
   assert.doesNotMatch(JSON.stringify(logs.mock.calls.map(call => call.arguments)), /fixture|supabase\.co/);
 });
 
+test('preview dispatch writes stop before authentication, storage and push when the database is missing or live', async t => {
+  configure(t, 'preview', undefined);
+  const apns = require('../api/_lib/dispatch-apns');
+  const unexpected = () => { throw Error('unexpected provider call'); };
+  const calls = [t.mock.method(db, 'verifyAccessToken', unexpected), t.mock.method(db, 'pgFetch', unexpected),
+    t.mock.method(apns, 'sendDispatch', unexpected), t.mock.method(globalThis, 'fetch', unexpected)];
+  t.mock.method(console, 'error', () => {});
+  const dispatcher = require('../api/[endpoint].js');
+  for (const url of [undefined, live]) {
+    if (url) process.env.SUPABASE_URL = url;
+    for (const [route, action] of [['fleet-dispatch-push', 'enable'], ['fleet-operations', 'end_trip']]) {
+      const res = response();
+      await dispatcher({ url: '/api/' + route, method: 'POST', body: { action },
+        headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' } }, res);
+      assert.equal(res.statusCode, 503);
+      assert.deepEqual(res.body, { ok: false, error: errorCode });
+      assert.equal(res.headers['Cache-Control'], 'no-store');
+    }
+  }
+  for (const call of calls) assert.equal(call.mock.callCount(), 0);
+});
+
 test('direct REST, RPC, Auth, JWKS, admin and low-level transport calls stop before fetch', async t => {
   configure(t, 'preview', live);
   const network = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected request'); });

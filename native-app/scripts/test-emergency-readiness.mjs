@@ -203,3 +203,68 @@ test('unmount invalidates pending browser completion without later state writes'
   request.reject(Error('late-browser-failure')); await f.flush();
   assert.equal(f.stateWrites.length, writesAtUnmount);
 });
+
+test('parked checks keep warnings, four confirmations and Continue ahead of optional Health and camera details', async t => {
+  const renderer = createRoot(), events = [];
+  t.after(() => act(async () => renderer.unmount()));
+  const router = { replace: route => events.push(route) };
+  const deps = {
+    react: React,
+    'react-native': {
+      Platform: { OS: 'ios' }, StyleSheet: { create: value => value },
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+      Text: 'Text', View: 'View', SafeAreaView: 'SafeAreaView', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity',
+    },
+    'expo-router': { useRouter: () => router, useFocusEffect: cb => React.useEffect(cb, [cb]) },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '../components/GlassSurface': { AmbientBackground: 'Background', GlassSurface: 'GlassSurface' },
+    '../constants/theme': { colors: {}, radii: {} },
+    '../lib/strings.ts': { strings, formatString },
+    '../lib/appleHealth': { loadStoredHealthReadiness: async () => null, isAppleHealthAvailable: async () => true },
+    '../lib/preDriveGate': { confirmPreDriveSafety: () => events.push('confirmed') },
+    '../lib/deviceReadiness': await import('../lib/deviceReadiness.ts'),
+    '../lib/deviceReadinessSession': await import('../lib/deviceReadinessSession.ts'),
+    '../lib/deviceReadinessSources': { deviceReadinessSources: {
+      camera: async () => ({ permission: 'granted', frontAvailable: true, backAvailable: true,
+        frontBackMultiCamSupported: true, multiCamProbe: { state: 'withinBudget' } }),
+      outputs: async () => ({ audio: false, haptic: false, watch: true }),
+      watch: async () => ({ moduleAvailable: true, paired: true, appInstalled: true, reachable: false }),
+      motion: async () => null,
+    } },
+    '../lib/deviceCondition': {}, '../lib/parkedCameraDirection': { observeParkedCameraDirection: () => null },
+    './CameraDirectionDiagnostics': { CameraDirectionDiagnostics: 'Diagnostics' },
+  };
+  function load(file) {
+    const url = new URL(file, import.meta.url);
+    const script = ts.transpileModule(readFileSync(url, 'utf8'), { fileName: url.pathname,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+    const exports = {};
+    vm.runInNewContext(script, { exports, require: name => { assert.ok(Object.hasOwn(deps, name), name); return deps[name]; } });
+    return exports;
+  }
+  deps['../components/ParkedReadinessCard'] = load('../components/ParkedReadinessCard.tsx');
+  const Screen = load('../app/pre-drive.tsx').default;
+  await act(async () => renderer.render(React.createElement(Screen)));
+  const text = () => renderer.container.queryAll(node => node.type === 'Text').map(node => node.children.join(''));
+  const button = accessibilityLabel => byProps(renderer.container, { accessibilityLabel }).props;
+  const press = label => act(async () => button(label).onPress());
+  const { readiness, devices, continueAction, health, emergency, confirmations } = strings.preDrive;
+  const lines = text();
+  for (const line of [devices.outputs.offDetail, devices.watch.unreachableDetail, readiness.snapshotLimit]) assert.ok(lines.includes(line));
+  assert.ok(lines.indexOf(continueAction.label) > lines.indexOf(devices.watch.unreachableDetail));
+  assert.ok(lines.indexOf(continueAction.label) < lines.indexOf(emergency.title));
+  assert.ok(lines.indexOf(continueAction.label) < lines.indexOf(health.title));
+  assert.ok(!lines.includes(readiness.stability.action));
+  await press(readiness.showDetails);
+  assert.ok(text().includes(readiness.stability.action));
+  await press(readiness.hideDetails);
+  assert.ok(!text().includes(readiness.stability.action));
+  for (const check of [confirmations.parked, confirmations.limits, confirmations.foreground, confirmations.rest]) {
+    assert.equal(button(continueAction.accessibility).disabled, true);
+    await press(check.title);
+  }
+  assert.deepEqual(events, []);
+  assert.equal(button(continueAction.accessibility).disabled, false);
+  await press(continueAction.accessibility);
+  assert.deepEqual(events, ['confirmed', '/monitor']);
+});

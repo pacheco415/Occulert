@@ -141,6 +141,68 @@ test('malformed legacy RPC replies fail without an unbounded insert fallback', a
   }
 });
 
+
+test('event receipts expose only the driver fields with either protocol setting', async () => {
+  const stored = { ...event, confidence: 0, fatigue_score: null, latitude: null,
+    longitude: 0, created_at: '2026-10-20T12:00:01.123456+00:00' };
+  for (const enabled of [false, true]) {
+    for (const keyed of enabled ? [false, true] : [false]) {
+      const state = harness('events', {
+        env: { OCCULERT_EVENT_IDEMPOTENCY_ENABLED: String(enabled) },
+        fetcher: table => {
+          if (table === 'drivers') return [{ id: driverId }];
+          if (table === 'sessions') return [session];
+          return { event: { ...stored, internal_note: 'fixture' },
+            client_event_id: keyed ? key : null, replayed: keyed };
+        },
+      });
+      const result = await state.post(keyed ? { ...defaultEventBody, client_event_id: key } : defaultEventBody);
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body.event, stored);
+      assert.equal(result.body.client_event_id, enabled ? (keyed ? key : null) : undefined);
+      assert.equal(result.body.replayed, enabled ? keyed : undefined);
+      assert.equal(rpcCalls(state).length, 1);
+    }
+  }
+});
+
+test('enabled event identity rejects inconsistent acknowledgements without repeating a write', async () => {
+  const env = { OCCULERT_EVENT_IDEMPOTENCY_ENABLED: 'true' };
+  const receipt = { event, client_event_id: key, replayed: false };
+  for (const change of [
+    { error: 'other' }, { error: ['session_ended'] }, { client_event_id: otherId },
+    { client_event_id: 21 }, { replayed: 1 }, { event: { ...event, session_id: 42 } },
+    { event: { ...event, type: 'yawn' } }, { event: { ...event, confidence: { note: 'fixture' } } },
+    { event: { ...event, created_at: 'invalid' } },
+  ]) {
+    const state = harness('events', { env, fetcher: () => ({ ...receipt, ...change }) });
+    const result = await state.post({ ...defaultEventBody, client_event_id: key });
+    assert.equal(result.status, 502);
+    assert.deepEqual(result.body, { ok: false, error: 'event_not_saved' });
+    assert.equal(state.calls.length, 1);
+  }
+  const state = harness('events', { env, fetcher: () => ({ event, client_event_id: null, replayed: true }) });
+  assert.equal((await state.post(defaultEventBody)).status, 502);
+  assert.equal(state.calls.length, 1);
+});
+
+test('enabled event quota headers give whole seconds for keyed and unkeyed requests', async () => {
+  const env = { OCCULERT_EVENT_IDEMPOTENCY_ENABLED: 'true' };
+  for (const body of [defaultEventBody, { ...defaultEventBody, client_event_id: key }]) {
+    for (const [error, retry_after, delay] of [
+      ['event_rate_limited', 2.2, '3'], ['event_rate_limited', -5, '1'],
+      ['event_rate_limited', {}, '60'], ['session_event_limit', undefined, '60'],
+    ]) {
+      const state = harness('events', { env, fetcher: () => ({ error, retry_after }) });
+      const result = await state.post(body);
+      assert.equal(result.status, 429);
+      assert.equal(result.headers['retry-after'], delay);
+      assert.deepEqual(result.body, { ok: false, error });
+      assert.equal(state.calls.length, 1);
+    }
+  }
+});
+
 test('session starts send only verified identity and bounded metadata to the atomic RPC', async () => {
   const state = harness('sessions');
   const result = await state.post({ driver_id: otherId, fleet_id: otherId, user_id: otherId,

@@ -4,6 +4,7 @@ import { loadDraft } from './strings/load-draft.cjs';
 export { catalogKeyPaths, compareCatalogKeys } from './strings/catalog-shape.ts';
 import { monitorStrings } from './strings/monitor.ts';
 import { fleetStrings } from './strings/fleet.ts';
+import { fleetOperationsStrings } from './strings/fleet-operations.ts';
 import { historyStrings } from './strings/history.ts';
 import { settingsStrings, preDriveStrings } from './strings/settings.ts';
 export { formatString, templatePlaceholders } from './strings/format.ts';
@@ -14,13 +15,14 @@ export const en = {
   monitor: monitorStrings,
   history: historyStrings,
   fleet: fleetStrings,
+  operations: fleetOperationsStrings,
   settings: settingsStrings,
   preDrive: preDriveStrings,
   home: {
     privacyPill: 'ON-DEVICE · PRIVATE',
     eyebrow: 'DRIVER AWARENESS',
-    title: 'Stay alert.\nArrive safe.',
-    subtitle: 'Supplemental fatigue alerts, designed to stay clear and calm when the road needs your attention.',
+    title: 'Before you drive',
+    subtitle: 'Eye monitoring stops when you lock the screen or switch to another app like Maps.',
     parkedSetup: 'Set up only while parked. Mount the phone facing you, then keep Occulert in the foreground.',
     recoveryChecking: {
       accessibilityLabel: 'Checking for an interrupted previous drive',
@@ -43,15 +45,15 @@ export const en = {
     },
     start: {
       blockedAccessibilityLabel: 'Pre-drive safety check unavailable while previous drive recovery is unresolved',
-      readyAccessibilityLabel: 'Begin pre-drive safety check',
+      readyAccessibilityLabel: 'Start Drive. Begin pre-drive safety check',
       checkingHint: 'Wait for the local recovery check to finish',
       errorHint: 'Retry previous drive recovery before starting another session',
       readyHint: 'Opens the parked pre-drive safety confirmation',
       checkingLabel: 'Checking previous drive…',
       errorLabel: 'Recovery check required',
-      readyLabel: 'Begin safely',
+      readyLabel: 'Start Drive',
       blockedDetail: 'Resolve local recovery first',
-      readyDetail: 'Pre-drive check',
+      readyDetail: 'Start with the parked safety check',
     },
     sectionLabel: 'YOUR OCCULERT',
     historyLink: { label: 'Session history', detail: 'Review test sessions' },

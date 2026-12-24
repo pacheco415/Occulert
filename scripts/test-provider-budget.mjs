@@ -205,3 +205,17 @@ test('the actual dispatcher and history child share one deadline and emit one sa
  assert.deepEqual(calls,['fleets']);assert.equal(response.statusCode,502);assert.equal(response.headers.Vary,'Authorization');assert.equal(response.headers['Cache-Control'],'no-store');
  assert.equal(response.headers['X-Occulert-Request-ID'],'fixture-request-1');assert.equal(b.logs.length,1);const diagnostic=JSON.parse(b.logs[0]);assert.equal(diagnostic.elapsedMs,7000);assert.equal(diagnostic.requestId,'fixture-request-1');assert.doesNotMatch(b.logs[0],/private|11111111|fleet-session-history/);
 });
+
+test('optional dispatch delivery cannot borrow time from a later request or extend the parent', async () => {
+  const b = boot();
+  await b.lib.withProviderBudget(async () => {
+    await b.lib.withProviderCap(1600, async () => {
+      assert.equal(b.lib.remainingProviderMs(8000), 1600);
+      b.set(1601);
+      assert.throws(() => b.lib.remainingProviderMs(1000), error => error.status === 504);
+    });
+    assert.equal(b.lib.remainingProviderMs(8000), 8000);
+    b.set(11900);
+    await b.lib.withProviderCap(1600, async () => assert.equal(b.lib.remainingProviderMs(8000), 100));
+  })({}, b.response());
+});

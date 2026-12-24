@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { parseTable } from '../benchmark/csv.mjs';
 
 const source = readFileSync(new URL(`../${assetByStem('fleet-history-page.js')}`, import.meta.url), 'utf8');
 const OWNER = '11111111-1111-4111-8111-111111111111';
@@ -99,7 +100,18 @@ test('history keeps safe detector provenance in its shown records and CSV', asyn
   assert.match(app.downloads[0], /"detector_pipeline","detector_version","app_version","detector_provenance_trust"/);
   assert.match(app.downloads[0], /"ios_mlkit_eye_probability","ios-eye-1\.2","2\.0\.1","client_declared"/);
   assert.match(app.downloads[0], /"","","","not_recorded"/);
-  assert.doesNotMatch(app.downloads[0], /HYPERLINK|3\.0\/unsafe|<script>/);
+  const { rows } = parseTable(app.downloads[0]);
+  assert.equal(rows.length, 2);
+  const rejected = rows.find(row => row.recorded_start_timestamp === '2026-09-26T12:00:00Z');
+  assert.equal(rejected.detector_pipeline, '');
+  assert.equal(rejected.detector_version, '');
+  assert.equal(rejected.app_version, '');
+  assert.equal(rejected.detector_provenance_trust, 'not_recorded');
+  for (const text of [shown, app.downloads[0]]) {
+    for (const marker of ['hyperlink', '3.0/unsafe', '<script']) {
+      assert.equal(text.toLowerCase().includes(marker), false, `Unexpected provenance content: ${marker}`);
+    }
+  }
 });
 
 const preferenceKey = 'occulert-history-view-v1:' + OWNER + ':' + FLEET;
