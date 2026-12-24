@@ -12,8 +12,23 @@ export function stopKey(destination: string): string {
   return destination.trim().replace(/\s+/gu, ' ').normalize('NFC').toLowerCase();
 }
 
+// Fleet timestamps may carry six fractional digits. Keep the part Date.parse
+// drops separate so we never need to represent an entire epoch in microseconds.
+function microsWithinMillisecond(stamp: string): number {
+  const digits = /\.\d{3}(\d{1,3})/.exec(stamp)?.[1];
+  return digits ? Number(digits.padEnd(3, '0')) : 0;
+}
+
+/** Compare left against right plus an optional whole-millisecond interval. */
+export function compareFleetTimes(left: string, right: string, intervalMs = 0): number {
+  const delta = Date.parse(left) - Date.parse(right) - intervalMs;
+  return delta === 0 ? microsWithinMillisecond(left) - microsWithinMillisecond(right) : delta;
+}
+
 export function pickupWaitMinutes(asOf: string, requestedAt: string): number | null {
-  const elapsed = Date.parse(asOf) - Date.parse(requestedAt);
+  // Borrow a millisecond when the final fractional part is smaller.
+  const borrow = microsWithinMillisecond(asOf) < microsWithinMillisecond(requestedAt) ? 1 : 0;
+  const elapsed = Date.parse(asOf) - Date.parse(requestedAt) - borrow;
   return elapsed >= 0 ? Math.floor(elapsed / 60_000) : null;
 }
 
@@ -25,7 +40,7 @@ export function managerPickupStops(data: FleetOperationsSnapshot): PickupStop[] 
   const waitingDrivers = new Set<string>();
   const deliveredTrips = new Set<string>();
   const waiting = data.checkins.filter(row => row.pickup).sort((a, b) =>
-    Date.parse(a.pickup!.requested_at) - Date.parse(b.pickup!.requested_at));
+    compareFleetTimes(a.pickup!.requested_at, b.pickup!.requested_at));
   for (const row of waiting) {
     const pickup = row.pickup!;
     const key = stopKey(pickup.destination);
