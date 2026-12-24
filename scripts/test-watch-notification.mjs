@@ -156,10 +156,10 @@ struct UNAuthorizationOptions: OptionSet, Sendable {
     callbacks[index](NotificationSettings(authorizationStatus: authorized))
   }
 }
-@MainActor final class WKExtension {
+@MainActor final class WKApplication {
   enum State { case active, inactive, background }
-  static let singleton = WKExtension()
-  static func shared() -> WKExtension { singleton }
+  static let singleton = WKApplication()
+  static func shared() -> WKApplication { singleton }
   var applicationState: State = .background
 }
 @MainActor final class WKInterfaceDevice {
@@ -179,7 +179,7 @@ ${receiver}
   }
   @MainActor static func fixture(active: Bool = false) -> AlertReceiver {
     TestClock.reset()
-    WKExtension.shared().applicationState = active ? .active : .background
+    WKApplication.shared().applicationState = active ? .active : .background
     WCSession.default.receivedApplicationContext = [:]
     WKInterfaceDevice.current().pulses = []
     let subject = AlertReceiver()
@@ -267,7 +267,8 @@ ${receiver}
     do {
       let s = fixture(); alert(s, feedback:false)
       precondition(center.callbacks.isEmpty && center.requests.isEmpty)
-      WKExtension.shared().applicationState = .active; s.setForegroundActive(true)
+      WKApplication.shared().applicationState = .active; s.setForegroundActive(true)
+      Date.clock += 1
       alert(s, at:100_001, level:"alert"); assertTimes([0], kind:.notification)
       precondition(center.callbacks.isEmpty)
       pass("replay silent and ordinary foreground haptic preserved")
@@ -290,6 +291,59 @@ ${receiver}
       assertTimes(offset == -11_999 ? [0] : [0,400,800])
     }
     pass("status freshness is strict and future status never arms")
+    for running in [true, false] {
+      let s = fixture(active:true)
+      status(s, at:99_000)
+      status(s, state:"open", at:160_000, running:running)
+      precondition(!s.isMonitoring && s.monitoringState == "stale", "unconfirmed status appeared live or stopped")
+      precondition(s.lastStatusAt == 99_000, "invalid status advanced the Watch clock")
+      await TestClock.advance(to:100)
+      status(s)
+      precondition(s.isMonitoring && s.monitoringState == "closed" && s.lastStatusAt == Date.clock)
+      alert(s)
+      await TestClock.advance(to:900)
+      assertTimes([100,500,900])
+    }
+    pass("future status or stop cannot block fresh recovery")
+    do {
+      let s = fixture(active:true)
+      status(s, at:100_010)
+      alert(s, at:100_010, feedback:false)
+      status(s, at:100_015)
+      alert(s, at:100_015, feedback:false)
+      await TestClock.advance(to:20)
+      // Latest-state duplicates must stay rejected when the clock catches up.
+      status(s, at:100_010)
+      alert(s, at:100_010)
+      status(s, at:100_015)
+      alert(s, at:100_015)
+      precondition(!s.isMonitoring && s.lastAlertAt == 0)
+      assertTimes([])
+      status(s); alert(s)
+      assertTimes([20])
+      pass("a rejected message cannot become fresh through replay")
+    }
+    do {
+      let s = fixture(active:true)
+      alert(s, at:160_000, feedback:false)
+      precondition(s.lastAlertAt == 0 && s.lastLevel == "none", "invalid alert advanced the Watch clock")
+      status(s); alert(s)
+      await TestClock.advance(to:800)
+      assertTimes([0,400,800])
+      pass("future alert does not suppress the next valid wrist cue")
+    }
+    do {
+      let s = fixture()
+      alert(s)
+      alert(s, at:160_000, feedback:false)
+      center.release(); await TestClock.flush()
+      precondition(center.requests.isEmpty)
+      await TestClock.advance(to:10)
+      alert(s)
+      center.release(1); await TestClock.flush()
+      precondition(center.requests.count == 1)
+      pass("future alert cancels pending fallback without blocking the next one")
+    }
     for state in ["open", "noFace", "watch", "unexpected"] {
       let s = fixture(active:true); status(s); alert(s)
       await TestClock.advance(to:200); status(s, state:state)
@@ -318,12 +372,12 @@ ${receiver}
       await TestClock.advance(to:8_000); assertTimes([0])
     }
     pass("lower and replacement alerts cannot revive continuous episode")
-    for state in [WKExtension.State.inactive, .background] {
+    for state in [WKApplication.State.inactive, .background] {
       let s = fixture(active:true); status(s); alert(s)
       await TestClock.advance(to:200)
-      WKExtension.shared().applicationState = state; s.setForegroundActive(false)
+      WKApplication.shared().applicationState = state; s.setForegroundActive(false)
       await TestClock.advance(to:1_000)
-      WKExtension.shared().applicationState = .active; s.setForegroundActive(true)
+      WKApplication.shared().applicationState = .active; s.setForegroundActive(true)
       status(s); alert(s)
       await TestClock.advance(to:8_000); assertTimes([0])
     }
@@ -473,7 +527,7 @@ for (const version of ['5', '6']) {
       const result = spawnSync(executable, [], { encoding: 'utf8', timeout: 10000 });
       assert.equal(result.error, undefined, result.error?.message);
       assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      const scenarios = version === '6' ? 30 : 32;
+      const scenarios = version === '6' ? 34 : 36;
       assert.equal(result.stdout.match(/^PASS /gm)?.length, scenarios, result.stdout);
       assert.match(result.stdout, new RegExp(`SCENARIOS ${scenarios}`));
     } finally {

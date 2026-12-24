@@ -7,11 +7,14 @@ import { WATCH_ALERTS_PREFERENCE_KEY } from './watchPreferences';
 import { getWatchStatus } from './watchBridge';
 import { getHeadphoneMotionStatus } from './headphoneMotion';
 import type { ReadinessSources } from './deviceReadiness';
-import { getDeviceCondition, getFrontPhysicalCameras, probeMultiCamConfiguration } from './deviceCondition';
+import {
+  getDeviceCondition, getFrontPhysicalCameras, isMultitaskingCameraAccessSupported, probeMultiCamConfiguration,
+} from './deviceCondition';
 
 // Read persisted choices directly: a failed read must be "not confirmed", not
 // the delivery layer's cached/default fallback presented as verified settings.
 export const deviceReadinessSources: ReadinessSources = {
+  multitasking: Platform.OS === 'ios' ? isMultitaskingCameraAccessSupported : undefined,
   async camera() {
     const devices = Camera.getAvailableCameraDevices();
     const android = Platform.OS === 'android';

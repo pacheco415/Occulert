@@ -516,7 +516,16 @@ test('live parked test is bounded, counts both streams, and protects the driver 
   assert.match(stabilityFunction, /session\.startRunning\(\)/);
   assert.match(stabilityFunction, /session\.stopRunning\(\)/);
   assert.match(stabilityFunction, /backConnection\.isEnabled = false/);
-  assert.match(stabilityFunction, /frontCounter\.count == 0/);
+  assert.match(stabilityFunction, /withExtendedLifetime\(\(graph\.frontCounter, graph\.backCounter\)\)/);
+  assert.match(stabilityFunction, /graph\.window\.begin\(\)\s+graph\.session\.startRunning\(\)/);
+  assert.match(stabilityFunction, /while graph\.window\.elapsedMs < durationMs/);
+  assert.match(stabilityFunction, /isInterrupted \{\s+return stabilityResult\(state: "sessionFailed"/);
+  assert.match(stabilityFunction, /let summary = graph\.window\.finish\(\)/);
+  assert.match(stabilityFunction, /summary\.frontFrames == 0/);
+  assert.match(stabilityFunction, /summary\.roadFrames == 0/);
+  assert.match(nativeProbe, /frontCounter = OcculertFrameCounter\(window: window, driver: true\)/);
+  assert.match(nativeProbe, /backCounter = OcculertFrameCounter\(window: window, driver: false\)/);
+  assert.match(readinessCard, /result\.frontMaxSilenceMs != null && result\.frontEndSilenceMs != null/);
   assert.match(stabilityFunction, /roadStreamStayedEnabled/);
   assert.match(nativeProbe, /OcculertFrameCounter/);
   assertCatalogCopy(readinessCard, "preDrive.readiness.stability.action", "Run parked camera test");

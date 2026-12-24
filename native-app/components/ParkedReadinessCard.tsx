@@ -9,6 +9,7 @@ import {
   isReadinessStale,
 } from '../lib/deviceReadiness';
 import { CameraDirectionDiagnostics } from './CameraDirectionDiagnostics';
+import { ParkedAudioOutput } from './ParkedAudioOutput';
 import { observeParkedCameraDirection } from '../lib/parkedCameraDirection';
 import type { CameraDirection } from '../lib/cameraDirection';
 import { deviceReadinessSources } from '../lib/deviceReadinessSources';
@@ -20,7 +21,15 @@ import {
 
 function describeStabilityResult(result: MultiCamStabilityResult) {
   const seconds = (result.elapsedMs / 1_000).toFixed(1);
-  const measurements = formatString(strings.preDrive.readiness.stability.measurements, { driverFrames: String(result.frontFrames), roadFrames: String(result.roadFrames), seconds, pressure: String(result.maxPressureLevel), thermalState: String(result.thermalState) });
+  const counts = formatString(strings.preDrive.readiness.stability.measurements, {
+    driverFrames: String(result.frontFrames), roadFrames: String(result.roadFrames),
+    seconds, pressure: String(result.maxPressureLevel), thermalState: String(result.thermalState),
+  });
+  const measurements = result.frontMaxSilenceMs != null && result.frontEndSilenceMs != null
+    ? counts + ' ' + formatString(strings.preDrive.readiness.stability.gaps, {
+        longest: result.frontMaxSilenceMs, tail: result.frontEndSilenceMs,
+      })
+    : counts;
   switch (result.state) {
   case 'passed':
     return { status: strings.preDrive.readiness.stability.passedStatus, detail: measurements, attention: false };
@@ -139,6 +148,7 @@ export function ParkedReadinessCard() {
     <View style={styles.card}>
       <Text style={styles.title}>{strings.preDrive.readiness.title}</Text>
       <Text style={styles.description}>{strings.preDrive.readiness.detail}</Text>
+      {Platform.OS === 'ios' && <Text style={styles.description}>{strings.preDrive.readiness.navigation}</Text>}
       <View accessibilityLiveRegion="polite">
         {busy ? <Text style={styles.description}>{strings.preDrive.readiness.checking}</Text> : null}
         {!busy && !snapshot ? <Text style={styles.description}>{strings.preDrive.readiness.empty}</Text> : null}
@@ -157,6 +167,11 @@ export function ParkedReadinessCard() {
             {(expanded || row.attention) && <Text style={styles.detail}>{row.detail}</Text>}
           </View>
         ))}
+        {Platform.OS === 'ios' && snapshot && !stale && (
+          <View style={styles.summaryRow}>
+            <ParkedAudioOutput refreshKey={snapshot.checkedAt} />
+          </View>
+        )}
         {snapshot && !stale ? <Text style={styles.note}>{strings.preDrive.readiness.snapshotLimit}</Text> : null}
       </View>
       <TouchableOpacity
@@ -171,6 +186,17 @@ export function ParkedReadinessCard() {
       </TouchableOpacity>
       {expanded && (
         <>
+          {Platform.OS === 'ios' && snapshot && !stale && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.rowTitle}>{strings.preDrive.readiness.multitaskingTitle}</Text>
+              <Text style={styles.status}>
+                {snapshot.multitasking === true ? strings.preDrive.readiness.multitaskingReported
+                  : snapshot.multitasking === false ? strings.preDrive.devices.status.unavailable
+                    : strings.preDrive.devices.status.unconfirmed}
+              </Text>
+              <Text style={styles.detail}>{strings.preDrive.readiness.multitaskingDetail}</Text>
+            </View>
+          )}
           {Platform.OS === 'ios' && <CameraDirectionDiagnostics map={direction} probe={stale ? undefined : snapshot?.camera?.multiCamProbe} />}
           {stabilityEligible || stabilityBusy ? (
             <View style={styles.row} accessibilityLiveRegion="polite">

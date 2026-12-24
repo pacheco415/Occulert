@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
@@ -195,6 +198,158 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+
+async function mountParkedOutput(t, audio) {
+  const renderer = createRoot(), changes = new Set();
+  const app = {
+    currentState: 'active',
+    addEventListener(_event, cb) { changes.add(cb); return { remove: () => changes.delete(cb) }; },
+  };
+  const deps = {
+    react: React,
+    'react-native': { AppState: app, Platform: { OS: 'ios' }, StyleSheet: { create: value => value }, Text: 'Text', View: 'View' },
+    'expo-router': { useFocusEffect: cb => React.useEffect(cb, [cb]) },
+    'expo-modules-core': { requireOptionalNativeModule(name) { assert.equal(name, 'OcculertDeviceCondition'); return audio; } },
+    '../constants/theme': { colors: {} },
+    '../lib/deviceReadiness': await import('../lib/deviceReadiness.ts'),
+    '../lib/strings.ts': { strings },
+  };
+  const code = ts.transpileModule(read('../components/ParkedAudioOutput.tsx'), {
+    fileName: 'ParkedAudioOutput.tsx', compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React, esModuleInterop: true },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, { exports, Date, setTimeout, clearTimeout, require: name => {
+    assert.ok(Object.hasOwn(deps, name), name); return deps[name];
+  } });
+  const render = (refreshKey, testing) => act(async () => {
+    renderer.render(React.createElement(exports.ParkedAudioOutput, { refreshKey, testing }));
+  });
+  t.after(() => act(async () => renderer.unmount()));
+  await render(false, false);
+  return {
+    render,
+    state: state => act(async () => { app.currentState = state; for (const change of changes) change(state); }),
+    text: () => renderer.container.queryAll(node => node.type === 'Text').map(node => node.children.join('')),
+  };
+}
+
+test('parked output discards a late Bluetooth result after disconnect or backgrounding', async t => {
+  const reads = [], listeners = new Set(), copy = strings.settings.audioRoute;
+  const f = await mountParkedOutput(t, {
+    getAudioOutput() { const next = deferred(); reads.push(next); return next.promise; },
+    addListener(name, cb) {
+      assert.equal(name, 'audioRouteChanged'); listeners.add(cb); return { remove: () => listeners.delete(cb) };
+    },
+  });
+  const changed = () => act(async () => { for (const listener of listeners) void listener(); });
+  await changed();
+  await act(async () => reads[1].resolve('speaker'));
+  await act(async () => reads[0].resolve('bluetooth'));
+  assert.ok(f.text().includes(copy.speaker));
+  assert.ok(!f.text().includes(copy.bluetooth));
+  await changed();
+  assert.ok(!f.text().includes(copy.speaker));
+  await f.state('background');
+  assert.equal(listeners.size, 0);
+  await f.state('active');
+  assert.equal(listeners.size, 1);
+  await act(async () => reads[3].resolve('car'));
+  await act(async () => reads[2].resolve('bluetooth'));
+  assert.ok(f.text().includes(copy.car));
+  assert.ok(!f.text().includes(copy.bluetooth));
+});
+
+test('parked output expires, times out and refreshes on an audio test during a device refresh', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const pending = deferred(), copy = strings.settings.audioRoute;
+  let value = 'wired';
+  const f = await mountParkedOutput(t, { getAudioOutput: async () => value });
+  assert.ok(f.text().includes(copy.wired));
+  await act(async () => t.mock.timers.tick(30_000));
+  assert.ok(f.text().includes(strings.preDrive.devices.stale.status));
+  value = pending.promise;
+  await f.render(true, false);
+  await act(async () => t.mock.timers.tick(3_000));
+  await act(async () => pending.resolve('bluetooth'));
+  assert.ok(f.text().includes(strings.preDrive.devices.status.unconfirmed));
+  value = 'airPlay';
+  await f.render(true, true);
+  assert.ok(f.text().includes(copy.airPlay));
+  value = 'speaker';
+  await f.render(true, false);
+  assert.ok(f.text().includes(copy.speaker));
+});
+
+test('unknown route, native errors and private accessory strings never become output labels', async t => {
+  let value = 'unknown';
+  const f = await mountParkedOutput(t, {
+    getAudioOutput() { if (value instanceof Error) throw value; return value; },
+  });
+  for (const [key, input] of ['unknown', 'My private headphones', '__proto__', 'detail', null, { port: 'car' }, Error('private')].entries()) {
+    value = input;
+    await f.render(key, false);
+    assert.ok(f.text().includes(strings.preDrive.devices.status.unconfirmed));
+    assert.doesNotMatch(f.text().join(' '), /private/);
+  }
+});
+
+test('a build without the output probe still offers parked test guidance', async t => {
+  const f = await mountParkedOutput(t, null);
+  assert.ok(f.text().includes(strings.preDrive.devices.status.unconfirmed));
+  assert.ok(f.text().includes(strings.settings.audioRoute.detail));
+});
+
+test('Swift output probe only reads port types and scopes route notifications to the observer',
+  { skip: process.platform !== 'darwin' }, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'occulert-output-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const source = read('../modules/occulert-device-condition/ios/OcculertAudioRoute.swift');
+    const main = join(dir, 'main.swift'), executable = join(dir, 'output-test');
+    // The stand-in has no names, identifiers, inputs, volume or session mutators.
+    // Exercise the actual mapping and Foundation observer lifecycle on the host.
+    writeFileSync(main, source.replace('import AVFoundation', '') + `
+struct AVAudioSession {
+  enum Port {
+    case builtInSpeaker, builtInReceiver, bluetoothA2DP, bluetoothHFP, bluetoothLE, carAudio
+    case headphones, lineOut, usbAudio, HDMI, airPlay, future
+  }
+  struct Output { let portType: Port }
+  var outputs: [Output] { Self.ports.map { Output(portType: $0) } }
+  var currentRoute: Self { self }
+  static var ports: [Port] = []
+  static func sharedInstance() -> Self { Self() }
+  static let routeChangeNotification = Notification.Name("testRouteChanged")
+}
+let cases: [([AVAudioSession.Port], String)] = [
+  ([], "unknown"), ([.bluetoothA2DP, .builtInSpeaker], "multiple"),
+  ([.builtInSpeaker], "speaker"), ([.builtInReceiver], "receiver"),
+  ([.bluetoothA2DP], "bluetooth"), ([.bluetoothLE], "bluetooth"), ([.bluetoothHFP], "bluetooth"),
+  ([.carAudio], "car"), ([.headphones], "wired"), ([.lineOut], "wired"),
+  ([.usbAudio], "wired"), ([.HDMI], "wired"), ([.airPlay], "airPlay"), ([.future], "other")
+]
+for (ports, expected) in cases {
+  AVAudioSession.ports = ports
+  precondition(OcculertAudioRoute.current() == expected)
+}
+let observer = OcculertAudioRoute()
+var changes = 0
+func emit() { NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil) }
+observer.start { changes += 1 }
+observer.start { changes += 100 }
+emit()
+precondition(changes == 1)
+observer.stop()
+emit()
+precondition(changes == 1)
+observer.start { changes += 1 }
+emit()
+precondition(changes == 2)
+observer.stop()
+`);
+    execFileSync('swiftc', ['-swift-version', '5', '-module-cache-path', join(dir, 'cache'), main, '-o', executable], { timeout: 60_000 });
+    execFileSync(executable, [], { timeout: 5_000 });
+  });
 
 // Mount the actual AlertSystem TSX with its real policy, delivery, sound and
 // installed Expo player hooks. Only native bridges and the clock are fixtures.
