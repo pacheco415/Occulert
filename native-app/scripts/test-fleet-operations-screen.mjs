@@ -338,6 +338,7 @@ async function mount({ mode = 'manager', expectedFleetId, mock, read = async m =
     has: label => controls(label).length > 0,
     props: label => control(label).props,
     press: label => act(async () => { control(label).props.onPress(); }),
+    pressAt: (label, index) => act(async () => { controls(label)[index].props.onPress(); }),
     input: (label, value) => act(async () => { control(label).props.onChangeText(value); }),
     invoke: callback => act(async () => { callback(); }),
     confirm: label => act(async () => {
@@ -438,6 +439,7 @@ test('dispatch checks preserve manager drafts and never refresh or retry an unre
   assert.equal(f.reads.length, 2);
   assert.equal(f.props(copy.unitNumber).value, 'Truck 19');
   await f.press(copy.cancel);
+  await f.confirm(copy.discardDraft);
   await f.advance(29999);
   assert.equal(f.reads.length, 2);
   await f.advance(1);
@@ -728,6 +730,133 @@ test('Activity never substitutes zero for missing amounts or costs and resets th
   await f.changeAccount();
   assert.equal(f.props(copy.rangeAll).accessibilityState.selected, true);
   assert.ok(f.text().includes('Company fuel card'));
+});
+
+test('draft survives a repeated tab, fuel action or arrival action, including validation feedback', async t => {
+  const data = snapshot('driver', { checkins: [shift({ availability: 'on_trip' })], active_trips: [trip({ driver_id: DRIVER })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press('Van 3'); await f.press(copy.liters);
+  await f.input(copy.quantity, '10001'); await f.input(copy.notes, 'Keep this note');
+  await f.press(copy.save);
+  await f.press(copy.overview); await f.press(copy.addFuel);
+  assert.equal(f.props(copy.notes).value, 'Keep this note');
+  assert.equal(f.props(copy.quantity).value, '10001');
+  assert.equal(f.props(copy.liters).accessibilityState.selected, true);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  assert.ok(f.text().includes(copy.quantity + ' ≤ ' + (10000).toLocaleString()));
+  assert.deepEqual(f.alerts, []);
+  await f.press(copy.endTrip); await f.confirm(copy.keepEditing);
+  assert.equal(f.props(copy.notes).value, 'Keep this note');
+  await f.press(copy.endTrip); await f.confirm(copy.discardDraft);
+  assert.ok(!f.has(copy.quantity));
+  await f.input(copy.odometerEnd, '15022'); await f.press(copy.endTrip);
+  assert.equal(f.props(copy.odometerEnd).value, '15022');
+  assert.equal(f.reads.length, 1); assert.deepEqual(f.writes, []);
+});
+
+test('draft navigation requires a decision and a dismissed prompt cannot discard a later edit', async t => {
+  const f = await mount(); t.after(f.close);
+  await f.press(copy.trucks); await f.press(copy.addTruck);
+  await f.input(copy.unitNumber, 'Unit 9'); await f.press(copy.addTruck); await f.press(copy.trucks);
+  assert.equal(f.props(copy.unitNumber).value, 'Unit 9');
+  await f.press(copy.people); await f.press(copy.people);
+  assert.equal(f.alerts.length, 1); assert.equal(f.alerts[0][0], copy.discardDraftTitle);
+  const stale = f.alerts[0][2].find(option => option.text === copy.discardDraft).onPress;
+  await f.invoke(f.alerts[0][3].onDismiss);
+  await f.input(copy.description, 'New truck'); await f.invoke(stale);
+  assert.equal(f.props(copy.description).value, 'New truck');
+  await f.press(copy.refresh); await f.confirm(copy.keepEditing);
+  assert.equal(f.reads.length, 1); assert.equal(f.props(copy.unitNumber).value, 'Unit 9');
+  await f.press(copy.people); await f.confirm(copy.discardDraft);
+  assert.equal(f.props(copy.people).accessibilityState.selected, true);
+  await f.press(copy.trucks); await f.press(copy.addTruck);
+  assert.equal(f.props(copy.unitNumber).value, '');
+  await f.input(copy.unitNumber, 'Unit 30'); await f.press(copy.refresh); await f.confirm(copy.discardDraft);
+  assert.equal(f.reads.length, 2); assert.ok(!f.has(copy.unitNumber)); assert.deepEqual(f.writes, []);
+});
+
+test('draft changes reject callbacks from an earlier form on the same board', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press('Truck 12'); await f.input(copy.quantity, '7.25');
+  const staleSave = f.props(copy.save).onPress;
+  const staleUnit = f.props(copy.liters).onPress;
+  const staleNote = f.props(copy.notes).onChangeText;
+  const staleCancel = f.props(copy.cancel).onPress;
+  await f.press(copy.startTrip); await f.confirm(copy.discardDraft);
+  await f.press('Van 3'); await f.input(copy.notes, 'New note');
+  await f.invoke(() => { staleNote('Old note'); staleUnit(); staleCancel(); staleSave(); });
+  assert.equal(f.props(copy.notes).value, 'New note');
+  assert.equal(f.alerts.length, 1); assert.deepEqual(f.writes, []);
+  await f.input(copy.origin, 'South'); await f.input(copy.destination, 'North'); await f.press(copy.save);
+  assert.equal(f.writes.length, 1); assert.equal(f.writes[0].command.action, 'start_trip');
+  assert.equal(f.writes[0].command.truck_id, SECOND_TRUCK);
+  assert.equal(f.writes[0].command.notes, 'New note');
+});
+
+test('draft exits invalidate old decisions after a context change and never persist work in another shift', async () => {
+  for (const change of ['account', 'background', 'mode']) {
+    const f = await mount({ mode: 'driver', read: async m => ready(snapshot(m, { checkins: [shift()] })) });
+    try {
+      await f.press(copy.addFuel); await f.press('Truck 12'); await f.input(copy.notes, 'Previous note');
+      await f.press(copy.activity);
+      if (change === 'account') await f.changeAccount();
+      if (change === 'mode') await f.changeMode('manager');
+      if (change === 'background') { await f.state('background'); await f.state('active'); }
+      await f.confirm(copy.discardDraft);
+      assert.equal(f.props(copy.overview).accessibilityState.selected, true);
+      assert.ok(!f.has(copy.notes));
+      if (change !== 'mode') { await f.press(copy.addFuel); assert.equal(f.props(copy.notes).value, ''); }
+      assert.deepEqual(f.writes, []);
+    } finally { await f.close(); }
+  }
+});
+
+test('drafts distinguish a second truck from another tap on the selected truck', async t => {
+  const data = snapshot('driver', { checkins: [shift()] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.trucks); await f.pressAt(copy.startTrip, 0);
+  await f.input(copy.origin, 'North'); await f.pressAt(copy.startTrip, 0);
+  assert.deepEqual(f.alerts, []);
+  assert.equal(f.props(copy.origin).value, 'North');
+  await f.pressAt(copy.startTrip, 1); await f.confirm(copy.keepEditing);
+  assert.equal(f.props('Truck 12').accessibilityState.selected, true);
+  assert.equal(f.props(copy.origin).value, 'North');
+  await f.pressAt(copy.startTrip, 1); await f.confirm(copy.discardDraft);
+  assert.equal(f.props('Van 3').accessibilityState.selected, true);
+  assert.equal(f.props(copy.origin).value, '');
+  await f.press(copy.overview); assert.equal(f.alerts.length, 2, 'the untouched form needs no extra prompt');
+  assert.deepEqual(f.writes, []);
+});
+
+test('keeping a draft prevents the pending shift, Maps or location action and any later replay', async t => {
+  const data = snapshot('driver', { checkins: [snapshot().checkins[0]] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.press(copy.liters);
+  for (const action of [copy.takeBreak, copy.openMap, copy.updateLocation]) {
+    await f.press(action);
+    const confirm = f.alerts.at(-1)[2].find(item => item.text === action);
+    assert.ok(confirm);
+    await f.confirm(copy.keepEditing);
+    await f.invoke(confirm.onPress);
+  }
+  assert.equal(f.props(copy.liters).accessibilityState.selected, true);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+  await f.press(copy.takeBreak); await f.confirm(copy.takeBreak);
+  assert.deepEqual(f.writes.map(entry => entry.command.action), ['set_availability']);
+  assert.ok(!f.has(copy.quantity));
+});
+
+test('draft guards never delay removal of a shared location or checkout', async t => {
+  const data = snapshot('driver', { checkins: [shift({ location_sharing: true })] });
+  const f = await mount({ mode: 'driver', read: async () => ready(data) }); t.after(f.close);
+  await f.press(copy.addFuel); await f.input(copy.notes, 'Unfinished');
+  await f.press(copy.stopLocation); assert.deepEqual(f.alerts, []);
+  await f.press(copy.startTrip); await f.input(copy.origin, 'South');
+  await f.press(copy.checkOut); await f.confirm(copy.checkOut);
+  assert.equal(f.alerts.length, 1);
+  assert.deepEqual(f.writes.map(row => row.command.action), ['set_location_sharing', 'check_out']);
 });
 
 test('parked trip form reuses distinct recent stops, keeps fields editable and never auto-submits', async t => {
