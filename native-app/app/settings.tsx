@@ -511,8 +511,10 @@ export default function SettingsScreen() {
     );
   };
 
-  const openSupportPage = async () => {
-    const url = 'https://www.occulert.com/support.html';
+  const openSettingsPage = async (page: 'privacy' | 'support') => {
+    const url = page === 'privacy'
+      ? 'https://www.occulert.com/privacy.html'
+      : 'https://www.occulert.com/support.html';
     try {
       if (await Linking.canOpenURL(url)) {
         if (!settingsMountedRef.current) return;
@@ -522,7 +524,11 @@ export default function SettingsScreen() {
     } catch {
       // Offer the same manual recovery if the browser cannot open the link.
     }
-    if (settingsMountedRef.current) {
+    if (!settingsMountedRef.current) return;
+    if (page === 'privacy') {
+      const policy = strings.settings.localData.policy;
+      Alert.alert(policy.title, formatString(policy.unavailable, { address: url }));
+    } else {
       Alert.alert(strings.settings.support.unavailableTitle, strings.settings.support.unavailableDetail);
     }
   };
@@ -752,6 +758,21 @@ export default function SettingsScreen() {
         <CloudSyncCard />
         <View style={s.card}>
           <Text style={s.cardTitle}>{strings.settings.localData.title}</Text>
+          <TouchableOpacity
+            accessibilityRole="link"
+            accessibilityLabel={strings.settings.localData.policy.title}
+            accessibilityHint={strings.settings.localData.policy.hint}
+            style={s.row}
+            onPress={() => { void openSettingsPage('privacy'); }}
+          >
+            <View style={s.rowL}>
+              <Ionicons name="shield-checkmark-outline" size={18} color="#60a5fa" />
+              <View style={s.rowCopy}>
+                <Text style={s.label}>{strings.settings.localData.policy.title}</Text>
+              </View>
+            </View>
+            <Ionicons name="open-outline" size={18} color="#4a7a8a" />
+          </TouchableOpacity>
           <View style={s.privacySummary}>
             <View style={s.privacySummaryIcon}>
               <Ionicons name="phone-portrait-outline" size={19} color={colors.green} />
@@ -868,7 +889,7 @@ export default function SettingsScreen() {
             accessibilityLabel={strings.settings.support.helpTitle}
             accessibilityHint={strings.settings.support.helpHint}
             style={s.row}
-            onPress={() => { void openSupportPage(); }}
+            onPress={() => { void openSettingsPage('support'); }}
           >
             <View style={s.rowL}><Ionicons name="help-circle-outline" size={18} color="#60a5fa" /><View style={s.rowCopy}><Text style={s.label}>{strings.settings.support.helpTitle}</Text><Text style={s.sub}>{strings.settings.support.helpDetail}</Text></View></View>
             <Ionicons name="open-outline" size={18} color="#4a7a8a" />

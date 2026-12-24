@@ -141,6 +141,11 @@ export const settingsStrings = {
       actionDetail: "Keeps existing session history and removes only the temporary checkpoint."
     },
     title: "PRIVACY & LOCAL DATA",
+    policy: {
+      title: "Privacy policy",
+      hint: "Opens the Occulert privacy policy in your browser",
+      unavailable: "Open {address} in your browser."
+    },
     storedTitle: "Stored on this iPhone",
     storedDetail: "Session summaries, your reviews and test conditions, bounded performance diagnostics, preferences, and a temporary interrupted-drive checkpoint.",
     privacyDetail: "Occulert does not save camera video, photos, microphone audio, or a location route. Optional Apple Health context is a small local summary managed from the pre-drive screen.",
@@ -248,7 +253,7 @@ export const settingsStrings = {
     retrySignInDetail: "Sign in again or check your connection, then try once more.",
     consent: {
       title: "Share session summaries?",
-      detail: "Occulert will send timestamps, fatigue scores, and alert counts to your protected account. Camera images, video, audio, location, and alert ratings stay off the server.",
+      detail: "Occulert sends timestamps, fatigue scores and alert counts to your protected account. Session sync excludes camera images, video, audio, location and alert ratings. Sharing a location with your fleet is a separate choice for each check-in.",
       cancel: "Cancel",
       enable: "Enable"
     },
@@ -320,7 +325,7 @@ export const settingsStrings = {
       limits: "This local snapshot does not confirm cloud synchronization. Monitoring and local alerts continue independently.",
       counts: "{pending} pending; {capacityRejected} rejected at capacity; {expired} expired; {permanentRejected} rejected; {exhausted} exhausted; {stopped} discarded at Stop."
     },
-    privacyDetail: "Sign-in tokens use protected device storage. No camera images, video, audio, GPS location, or alert ratings are uploaded.",
+    privacyDetail: "Sign-in tokens use protected device storage. Session sync never sends your location. After you check in, your fleet manager can see a position only if you allow sharing and tap “Update shared location”.",
     accountPageUnavailableDetail: "Open {address} in your browser. Browser sign-in is separate from this iPhone.",
     auth: {
       invalidCredentials: "Email or password is incorrect.",
