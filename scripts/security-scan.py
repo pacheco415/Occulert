@@ -64,6 +64,7 @@ def opengrep(binary, files):
 # Synthetic JWT, public key sample and storage name from the native auth tests.
 # The Stripe test strings exercise the shape of a key, never a live account.
 FIXTURES = {
+    ("generic-api-key", "scripts/test-native-cloud-sync.mjs", "97049cd4f50bfc1d59c4e29b923603157f9b49c9230aa83a01d15f90f8b777f6"),
     ("jwt", "scripts/test-native-cloud-sync.mjs", "97049cd4f50bfc1d59c4e29b923603157f9b49c9230aa83a01d15f90f8b777f6"),
     ("generic-api-key", "scripts/test-native-cloud-sync.mjs", "800b3c130f6ad545f8c9571144e496499259cfa8754b3e6575e4f9fb866913c0"),
     ("generic-api-key", "scripts/test-native-cloud-sync.mjs", "b51ba969b7baf287886ad66b089b9771ea3348ed6a4a16ca0c717c3b7f34e17d"),
@@ -99,7 +100,8 @@ def check_credentials(binary):
         flags = json.loads(report.read_text())
     if not isinstance(flags, list) or bool(flags) != (result.returncode == 23):
         raise SystemExit("Gitleaks results disagree with the exit code.")
-    remaining = FIXTURES.copy()
+    reviewed_lines = {}
+    checksums = 0
     unknown = 0
     for item in flags:
         rule, path, number = item["RuleID"], item["File"], item["StartLine"]
@@ -108,13 +110,16 @@ def check_credentials(binary):
         if (manifest or fixture) and item["EndLine"] == number and number >= 1:
             line = Path(path).read_text().splitlines()[number - 1]
             if rule == "generic-api-key" and verified_checksum(path, line):
+                checksums += 1
                 continue
             key = (rule, path, hashlib.sha256(line.encode()).hexdigest())
-            if key in remaining:
-                remaining.remove(key)
+            # A single assertion can contain the same literal as input and expected output.
+            # Match that exact statement once, even if the tool reports both columns.
+            if key in FIXTURES and reviewed_lines.setdefault(key, number) == number:
                 continue
         unknown += 1
-    print(f"Gitleaks completed. Verified matches: {len(flags)-unknown}. Unreviewed: {unknown}.")
+    print(f"Gitleaks verified {checksums} checksums and {len(flags)-unknown-checksums} fixture matches. "
+          f"Unreviewed: {unknown}.")
     if unknown:
         raise SystemExit("Inspect the Gitleaks report locally before proceeding.")
 

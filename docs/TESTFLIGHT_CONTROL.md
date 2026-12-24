@@ -76,7 +76,7 @@ findings privately using the pinned tool versions and `python3 scripts/security-
 The directory must contain the `opengrep` and `gitleaks` executables.
 
 The scanner recognizes reviewed syntax probes and synthetic test data by
-rule, path and exact source digest, once per match. The tenant test digest
+rule, path and exact source digest, once per statement. The tenant test digest
 includes its column allowlist. For asset manifests, the scanner recomputes each
 flagged checksum from the referenced file. If a fixture changes, inspect the
 actual change before updating a digest. Never paste credential findings into

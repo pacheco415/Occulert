@@ -44,7 +44,23 @@ class ScanTests(unittest.TestCase):
                 scanner.check_credentials("gitleaks")
 
         run(0, [])
-        flag = {"RuleID": "generic-api-key", "File": "scripts/test-native-cloud-sync.mjs",
+        native = "scripts/test-native-cloud-sync.mjs"
+        lines = Path(native).read_text().splitlines()
+        number = next(i for i, line in enumerate(lines, 1) if line.startswith("const anonKey = "))
+        reviewed = {"RuleID": "jwt", "File": native, "StartLine": number, "EndLine": number}
+        run(23, [reviewed])
+        sample = next(i for i, line in enumerate(lines, 1)
+                      if line.startswith("assert.equal(pinnedSupabaseConfig") and "sb_publishable_" in line)
+        match = {"RuleID": "generic-api-key", "File": native, "StartLine": sample, "EndLine": sample}
+        run(23, [{**match, "StartColumn": 1}, {**match, "StartColumn": 2}])
+        with patch.object(Path, "read_text", side_effect=[
+                json.dumps([match, {**match, "StartLine": sample+1, "EndLine": sample+1}]),
+                "\n".join(lines), "\n".join(lines[:sample] + lines[sample-1:])]):
+            with self.assertRaises(SystemExit):
+                run(23, [match])
+        with self.assertRaises(SystemExit):
+            run(23, [reviewed, {**reviewed, "EndLine": number + 1}])
+        flag = {"RuleID": "generic-api-key", "File": native,
                 "StartLine": 1, "EndLine": 1}
         for code, flags in [(23, [flag]), (0, [flag]), (23, []), (2, [])]:
             with self.assertRaises(SystemExit):
