@@ -349,6 +349,12 @@ function scoreValidated(input, split) {
   choice(split, ['all', 'train', 'test'], 'split');
   const clips = input.clips.filter(clip => split === 'all' || clip.split === split);
   if (!clips.length) fail('No clips selected for split ' + split);
+  // Independent totals for night and rain can hide an untested combination.
+  // Form cells from the selected labels, including clips with no predictions.
+  const conditions = input.kind === AUTHORIZED ? LIGHTING.flatMap(lighting => WEATHER.map(weather => {
+    const members = clips.filter(clip => clip.lighting === lighting && clip.weather === weather);
+    return { lighting, weather, members, sourceGroups: new Set(members.map(clip => clip.sourceGroup)).size };
+  })) : null;
   return input.models.map(model => {
     const predictions = new Map(input.predictions.filter(row => row.modelId === model.id).map(row => [frameKey(row.clipId, row.frameId), row]));
     return { id: model.id, task: model.task, metadata: modelMetadata(model),
@@ -356,6 +362,10 @@ function scoreValidated(input, split) {
       slices: {
         lighting: LIGHTING.map(value => ({ value, ...scoreFrames(clips.filter(clip => clip.lighting === value), model, predictions, input.evaluation) })),
         weather: WEATHER.map(value => ({ value, ...scoreFrames(clips.filter(clip => clip.weather === value), model, predictions, input.evaluation) })),
+        ...(conditions && { lightingWeather: conditions.map(({ lighting, weather, members, sourceGroups }) => ({
+          lighting, weather, clips: members.length, sourceGroups,
+          ...scoreFrames(members, model, predictions, input.evaluation),
+        })) }),
       } };
   });
 }

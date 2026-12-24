@@ -290,3 +290,35 @@ test('actual whole-monitor negative guards reject forbidden code in every fixed 
     assert.throws(() => vm.runInNewContext(code, context), 'A moved exclusion must reject its original forbidden code in ' + target.path);
   }
 });
+
+test('local eye tracking counts only short intervals between usable readings and survives checkpointing', async () => {
+  const f = createMonitorHookFixture({ running: true });
+  const tracker = f.owner.performanceTrackerRef.current;
+  tracker.recordSessionStart(1_000);
+  f.owner.processEyeOpenness = value => eye(value === -1 ? 'noFace' : value === 0 ? 'closed' : 'open', 0);
+  await f.mount();
+  try {
+    const frame = (at, value, face = true) => f.at(at, () =>
+      f.api.analysis.onEyeState(value, value, face, 0, 0, 0, 1, 0, 0, 10, 10, 100, 100));
+    await frame(1_100, 1);
+    await frame(1_200, 0); // closed is still a usable reading
+    await frame(1_300, -1); // face, no eyes
+    await frame(1_400, 1);
+    await frame(1_500, 1, false);
+    await frame(1_600, 1);
+    await frame(2_800, 1); // gap
+    await frame(3_000, 1);
+    tracker.recordCameraStall();
+    await frame(3_100, 1);
+    tracker.recordCameraRestart();
+    await frame(3_200, 1);
+    await f.api.checkpoint(3_300);
+    assert.equal(f.events.checkpoints.at(-1).monitorPerformance.eyeTrackingMs, 300);
+    assert.equal(tracker.snapshot(4_000).eyeTrackingMs, 300, 'no extrapolation after the final reading');
+    await frame(3_100, 1); // reversed wall clock invalidates this estimate
+    assert.equal(tracker.snapshot(4_000).eyeTrackingMs, undefined);
+    tracker.reset();
+    tracker.recordSessionStart(5_000);
+    assert.equal(tracker.snapshot(6_000).eyeTrackingMs, 0);
+  } finally { await f.unmount(); }
+});

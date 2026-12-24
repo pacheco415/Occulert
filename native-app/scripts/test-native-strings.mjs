@@ -262,3 +262,15 @@ test('moved Home safety and recovery copy keeps its released wording', () => {
   assert.equal(en.home.recoveryError.retryAccessibilityLabel, 'Retry previous drive recovery');
   assert.equal(en.home.start.blockedAccessibilityLabel, 'Pre-drive safety check unavailable while previous drive recovery is unresolved');
 });
+
+test('Start Drive explains its safety check and the foreground limit before monitoring', () => {
+  assert.equal(en.home.start.readyLabel, 'Start Drive');
+  assert.match(en.home.start.readyAccessibilityLabel, /^Start Drive.*pre-drive safety check/);
+  assert.match(en.home.subtitle, /Eye monitoring stops.*lock the screen.*Maps/);
+  assert.match(en.preDrive.readiness.snapshotLimit, /does not test Bluetooth audio/);
+  for (const text of [en.monitor.faults.foregroundEnded, en.monitor.faults.foregroundSaveFailed,
+    en.monitor.faults.multitasking, en.monitor.dialogs.incompleteSaveCamera]) {
+    assert.match(text, /stopped/);
+    assert.doesNotMatch(text, /paused/i);
+  }
+});

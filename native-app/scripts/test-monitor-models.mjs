@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { strings } from '../lib/strings.ts';
 import { deriveMonitorPresentation } from '../lib/monitorPresentationModel.ts';
 import { buildMonitorCheckpoint } from '../lib/monitorCheckpointModel.ts';
 import { isActiveSessionCheckpoint, parseActiveSessionCheckpoint, prependRecoveredSession, recoveredSessionFromCheckpoint } from '../lib/sessionRecoveryModel.ts';
 
-test('monitor status keeps lifecycle guidance ahead of detector state and preserves every existing color', () => {
+test('monitor status keeps lifecycle guidance and colors ahead of stale detector state', () => {
   const base = { metrics: { state: 'open' }, sensorFault: null, isStopping: false, isStarting: false, cameraRecovering: false,
     isRunning: false, setupPreviewActive: false, cameraSetup: { ready: false } };
   for (const [changes, label, color, recoveryRequired = false] of [
     [{}, 'NOT MONITORING', '#64d2ff'],
+    [{ cameraSetup: { ready: true } }, 'NOT MONITORING', '#64d2ff'],
+    [{ isStarting: true, setupPreviewActive: true, cameraSetup: { ready: true } }, 'STARTING', '#64d2ff'],
+    [{ isStopping: true, isRunning: true }, 'SAVING DRIVE', '#64d2ff'],
+    [{ isStopping: true, cameraRecovering: true }, 'SAVING DRIVE', '#64d2ff'],
+    [{ isRunning: true, sensorFault: strings.monitor.faults.foregroundEnded }, 'NOT MONITORING', '#ef4444'],
+    [{ sensorFault: strings.monitor.faults.foregroundSaveFailed }, 'NOT MONITORING', '#ef4444'],
+    [{ sensorFault: strings.monitor.faults.multitasking }, 'NOT MONITORING', '#ef4444'],
     [{ setupPreviewActive: true }, 'CHECKING SETUP', '#64d2ff'],
     [{ setupPreviewActive: true, cameraSetup: { ready: true } }, 'SETUP READY', '#30d158'],
     [{ isStarting: true }, 'STARTING', '#64d2ff'],
@@ -36,6 +44,35 @@ test('checkpoint model preserves local recovery identity, averaging and its boun
   assert.equal(isActiveSessionCheckpoint(snapshot), true);
   assert.equal(buildMonitorCheckpoint({ ...input, fatigueSum: 0, fatigueSamples: 0 }).avgFatigue, 0);
   assert.equal(buildMonitorCheckpoint({ ...input, fatigueSum: 0, fatigueSamples: 1 }).avgFatigue, 0);
+});
+
+test('interrupted drives preserve missing fatigue separately from a measured zero', () => {
+  const input = { sessionId: 'partial', startedAt: 1_000, checkpointedAt: 31_000, alertCount: 0,
+    fatigueSum: 0, fatigueSamples: 0, maxFatigue: 0, headNodObservations: 0, headphoneHeadNodObservations: 0,
+    headphoneMotionSamples: 0, headphoneMotionStatus: 'unavailable', monitorPerformance: { samples: 24 },
+    sensitivity: 'medium', buildInfo: {} };
+  function recover(checkpoint) {
+    const parsed = parseActiveSessionCheckpoint(JSON.stringify(checkpoint));
+    const recovered = recoveredSessionFromCheckpoint(parsed, 32_000);
+    const saved = prependRecoveredSession([], recovered).sessions[0];
+    assert.equal(saved.recoveredFromInterruption, true);
+    assert.equal(Object.hasOwn(saved, 'fatigueUnscored'), false);
+    assert.equal(Object.hasOwn(saved, 'fatigueSamples'), false);
+    return [saved.avgFatigue, saved.maxFatigue];
+  }
+  const unscored = buildMonitorCheckpoint(input);
+  assert.deepEqual(recover(unscored), [null, null]);
+  assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, fatigueSamples: 1 })), [0, 0]);
+  assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, fatigueSamples: 2, fatigueSum: 63, maxFatigue: 40 })), [32, 40]);
+  const { fatigueUnscored: _marker, ...legacy } = unscored;
+  assert.deepEqual(recover(legacy), [0, 0], 'old zeros have no reliable sample evidence');
+  for (const patch of [{ fatigueSamples: -1 }, { fatigueSamples: 1, fatigueSum: Infinity },
+    { fatigueSamples: 1, maxFatigue: 101 }]) {
+    assert.deepEqual(recover(buildMonitorCheckpoint({ ...input, ...patch })), [null, null]);
+  }
+  for (const patch of [{ fatigueUnscored: 'true' }, { avgFatigue: 12 }, { maxFatigue: 12 }]) {
+    assert.throws(() => parseActiveSessionCheckpoint(JSON.stringify({ ...unscored, ...patch })), /checkpoint could not be read/);
+  }
 });
 
 test('optional observation counts are copied into checkpoints and recovered History without a resumable window', () => {

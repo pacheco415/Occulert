@@ -99,3 +99,31 @@ where n.nspname = 'public' and pg_get_userbyid(defaclrole) = 'postgres';
 ```
 
 Expected result: three rows that name `service_role` and neither browser role.
+
+## Read policy consolidation
+
+`supabase/migrations/20261213212500_tidy_read_policies.sql` replaces the six
+baseline read policies with one per table for `authenticated`. It changes no
+table privileges and adds no write access. The API continues using
+`service_role`. Owners read sessions by the fleet recorded on the session,
+while driver profiles use current membership. Only the driver can read their
+own events through these policies. Each identity lookup uses a scalar
+subquery so PostgreSQL can evaluate it once per statement.
+
+Review the target's existing policies and migration history before applying
+this migration by itself. It takes short table locks in one transaction and
+fails if an expected policy is missing. Verify the browser grants above
+remain empty, then run the following read-only check and refresh the advisors.
+
+```sql
+select tablename, cmd, roles, qual
+from pg_policies
+where schemaname = 'public'
+  and tablename in ('fleets', 'drivers', 'sessions', 'events')
+order by tablename;
+```
+
+Expect four SELECT rows, one per table, all scoped to `authenticated`.
+Reverting application code does not revert these policies. If a rollback is
+needed, replace the four policies with the six original policy definitions
+in a reviewed transaction. Keep the direct table revokes in place.

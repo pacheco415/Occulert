@@ -170,6 +170,9 @@ export const historyStrings = {
     "shareAccessibilityLabel": "Share {count} visible session summaries"
   },
   "card": {
+    "eyeTracking": "Estimated eye tracking {tracked} · Gaps {gaps}",
+    "leftForeground": "Monitoring ended when Occulert left the foreground.",
+    "coverageDetail": "Estimated from consecutive eye readings. Gaps include setup time, lost tracking and camera interruptions. Zero alerts alone cannot tell you how alert you were.",
     "alerts": "Alerts",
     "fatigue": "Avg Fatigue",
     "sensitivity": "Sensitivity",

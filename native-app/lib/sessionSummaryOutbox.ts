@@ -47,7 +47,7 @@ export function createSessionSummaryOutbox(
   onSynced: (scope: SummaryScope, entry: PendingSessionSummary) => Promise<void> = async () => {},
 ) {
   const queue = createAsyncMutationQueue();
-  const flights = new Map<string, Promise<Set<string>>>();
+  const flights = new Map<string, { pending: Promise<Set<string>>; requestRefresh: () => void }>();
   const read = async () => parse(await storage.getItem(SESSION_SUMMARY_OUTBOX_KEY));
   const enqueue = (scope: SummaryScope, entry: PendingSessionSummary) => queue.run(async () => {
     if (!isCurrent(scope)) return false;
@@ -71,31 +71,46 @@ export function createSessionSummaryOutbox(
     await storage.setItem(SESSION_SUMMARY_OUTBOX_KEY, JSON.stringify(owners));
   });
   const flush = (scope: SummaryScope, send: Send): Promise<Set<string>> => {
-    const key = JSON.stringify(scope);
-    if (flights.has(key)) return flights.get(key)!;
+    if (!isCurrent(scope)) return Promise.resolve(new Set<string>());
+    const key = JSON.stringify([scope.ownerId, scope.consentVersion]);
+    const active = flights.get(key);
+    if (active) {
+      // A finish can be queued while an earlier retry awaits the network.
+      // Join that sender, but ask it to read the latest queue before it exits.
+      active.requestRefresh();
+      return active.pending;
+    }
+    let refresh = false;
     const pending = (async () => {
       const synced = new Set<string>();
-      if (!isCurrent(scope)) return synced;
-      const owners = await queue.run(read);
-      for (const entry of owners[scope.ownerId] || []) {
-        if (!isCurrent(scope)) break;
-        let result;
-        try { result = await send(entry); } catch { break; }
-        if (!isCurrent(scope)) break;
-        const permanent = result.status >= 400 && result.status < 500 && ![401, 408, 429].includes(result.status);
-        if (result.ok || permanent) {
-          if (result.ok) {
-            try { await onSynced(scope, entry); } catch { break; }
-            if (!isCurrent(scope)) break;
+      try {
+        do {
+          refresh = false;
+          const owners = await queue.run(read);
+          for (const entry of owners[scope.ownerId] || []) {
+            if (!isCurrent(scope)) return synced;
+            let result;
+            try { result = await send(entry); } catch { return synced; }
+            if (!isCurrent(scope)) return synced;
+            const permanent = result.status >= 400 && result.status < 500 && ![401, 408, 429].includes(result.status);
+            // A joined flush never turns a transient failure into a tight retry.
+            if (!result.ok && !permanent) return synced;
+            if (result.ok) {
+              try { await onSynced(scope, entry); } catch { return synced; }
+              if (!isCurrent(scope)) return synced;
+            }
+            await remove(scope, entry.session_id);
+            if (!isCurrent(scope)) return synced;
+            if (result.ok) synced.add(entry.session_id);
           }
-          await remove(scope, entry.session_id);
-          if (result.ok) synced.add(entry.session_id);
-        } else break;
+        } while (refresh && isCurrent(scope));
+        return synced;
+      } finally {
+        // Retire the sender in the same turn as its last refresh check.
+        flights.delete(key);
       }
-      return synced;
     })();
-    flights.set(key, pending);
-    void pending.then(() => flights.delete(key), () => flights.delete(key));
+    flights.set(key, { pending, requestRefresh: () => { refresh = true; } });
     return pending;
   };
   const clear = () => queue.run(() => storage.removeItem(SESSION_SUMMARY_OUTBOX_KEY));

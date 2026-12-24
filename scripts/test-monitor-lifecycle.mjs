@@ -4,11 +4,21 @@ import { readNativeMonitorSourceOwners } from '../native-app/scripts/lib/monitor
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
+import { sourceLocationPolicy } from './lib/testflight-policy.mjs';
 import {
   shouldAbortMonitoringStart,
   shouldStopMonitoringForAppState,
   stopBeforeNavigation,
 } from '../native-app/lib/monitorLifecycle.ts';
+
+// Exercise the actual site-audit predicate without executing unrelated page audits.
+const siteAuditSource = ts.createSourceFile('audit-site.mjs',
+  readFileSync(new URL('./audit-site.mjs', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+const permissionPredicate = siteAuditSource.statements.find(node => ts.isFunctionDeclaration(node)
+  && node.name?.text === 'nativeFleetPermissionsMatchPolicy');
+assert.ok(permissionPredicate, 'the site audit must expose its foreground fleet permission predicate');
+const nativeFleetPermissionsMatchPolicy = vm.runInNewContext(`(${permissionPredicate.getText(siteAuditSource)})`, { sourceLocationPolicy });
 
 // Bind the real source to its catalog entry and pin the released English contract.
 function assertCatalogCopy(source, key, expected) {
@@ -119,19 +129,20 @@ test('the monitor wires app-state and Settings navigation through the lifecycle 
   assert.match(owners.camera, /handleStopRef\.current\(\)/);
   assert.match(monitor, /isRunningRef\.current = true;\s*setIsRunning\(true\)/);
   assert.match(monitor, /isRunningRef\.current = false;\s*setIsRunning\(false\)/);
-  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Face monitoring paused. Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
+  assert.match(monitor, /foregroundEnded,[\s\S]*?handleStopRef\.current\(\{ deferCloudFinalization: true, endedWhenInactive: true \}\)/);
+  assert.match(monitor, /if \(options\.endedWhenInactive\) monitorPerformance\.endedWhenInactive = true;/);
   assert.match(monitor, /MONITORING_PAUSED_SOUND/);
   assert.match(monitor, /deliverMonitoringPausedCue\(\)/);
-  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Face monitoring paused. Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
+  assertCatalogCopy(monitor, "monitor.faults.foregroundEnded", "Monitoring stopped when Occulert left the foreground. Restart only after you are safely parked.");
   assert.match(monitor, /currentAlertPreferences\(\)/);
   assert.match(monitor, /stopBeforeNavigation/);
   assert.equal(
     [...monitor.slice(monitor.indexOf('  const leaveMonitor'), monitor.indexOf('  const analysis = useMonitorAnalysis'))
-      .matchAll(/handleStopRef\.current\(\{ deferCloudFinalization: true \}\)/g)].length,
+      .matchAll(/handleStopRef\.current\(\{ deferCloudFinalization: true(?:, endedWhenInactive: true)? \}\)/g)].length,
     2,
     'navigation and AppState shutdown must not wait for optional cloud finalization',
   );
-  assertCatalogCopy(monitor, "monitor.faults.foregroundSaveFailed", "Face monitoring paused. Monitoring stopped when Occulert left the foreground, but this drive could not be saved.");
+  assertCatalogCopy(monitor, "monitor.faults.foregroundSaveFailed", "Monitoring stopped when Occulert left the foreground. This drive could not be saved. Restart only after you are safely parked.");
   assert.match(monitor, /leaveMonitor\(\(\) => router\.push\('\/settings'\)\)/);
   assert.match(monitor, /BackHandler\.addEventListener\('hardwareBackPress'/);
   assert.match(monitor, /if \(stoppingRef\.current\) return Promise\.resolve\(\)/);
@@ -153,10 +164,10 @@ test('foreground loss has a packaged spoken warning and explicit visible limitat
   for (const owner of owners.runtimeOwners) assert.doesNotMatch(owner.source, /setIsAudioActiveAsync|keepAudioSessionActive: true/);
 });
 
-test('permission text covers camera paths and required read-only Health disclosures without location access', () => {
+test('permission text covers camera paths, read-only Health and the reviewed foreground fleet location feature', () => {
   const config = JSON.parse(readFileSync(new URL('../native-app/app.json', import.meta.url), 'utf8')).expo;
   assert.match(config.ios.infoPlist.NSCameraUsageDescription, /front camera.*both cameras/i);
-  assert.equal(config.ios.infoPlist.NSLocationWhenInUseUsageDescription, undefined);
+  assert.equal(nativeFleetPermissionsMatchPolicy(config), true);
   const health = config.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === '@kingstinct/react-native-healthkit');
   assert.match(health[1].NSHealthUpdateUsageDescription, /does not write or modify Apple Health data/i);
   const hook = readFileSync(new URL('../native-app/hooks/useAlertAudioPlayer.ts', import.meta.url), 'utf8');
@@ -165,6 +176,43 @@ test('permission text covers camera paths and required read-only Health disclosu
   const alertSystem = readFileSync(new URL('../native-app/components/AlertSystem.tsx', import.meta.url), 'utf8');
   assert.match(alertSystem, /useLayoutEffect\(\(\) => cancelPendingCues/);
   assert.doesNotMatch(alertSystem, /setIsAudioActiveAsync|keepAudioSessionActive: true/);
+});
+
+test('the site permission guard rejects unreviewed collection, missing purposes and weakened privacy disclosures', () => {
+  const config = JSON.parse(readFileSync(new URL('../native-app/app.json', import.meta.url), 'utf8')).expo;
+  const plugin = (app, name) => app.plugins.find(item => Array.isArray(item) && item[0] === name)[1];
+  const changes = [
+    app => { delete app.ios.infoPlist.NSLocationWhenInUseUsageDescription; },
+    app => { app.ios.infoPlist.NSLocationWhenInUseUsageDescription = 'Continuous tracking'; },
+    app => { app.ios.infoPlist.NSLocationAlwaysUsageDescription = 'Always'; },
+    app => { app.ios.infoPlist.NSLocationTemporaryUsageDescriptionDictionary = {}; },
+    app => { app.ios.infoPlist.NSMicrophoneUsageDescription = 'Record audio'; },
+    app => { app.ios.infoPlist.UIBackgroundModes.push('location'); },
+    app => { plugin(app, 'expo-location').isIosBackgroundLocationEnabled = true; },
+    app => { plugin(app, 'expo-location').isAndroidBackgroundLocationEnabled = true; },
+    app => { plugin(app, 'expo-location').isAndroidForegroundServiceEnabled = true; },
+    app => { plugin(app, 'expo-location').motionUsagePermission = false; },
+    app => { plugin(app, 'react-native-vision-camera').enableLocation = true; },
+    app => { plugin(app, 'react-native-vision-camera').enableMicrophonePermission = true; },
+    app => { plugin(app, 'expo-audio').microphonePermission = 'Record audio'; },
+    app => { plugin(app, 'expo-audio').recordAudioAndroid = true; },
+    app => { plugin(app, 'expo-audio').enableBackgroundPlayback = true; },
+    app => { app.android.permissions.push('android.permission.ACCESS_BACKGROUND_LOCATION'); },
+    app => { app.android.permissions.push('FOREGROUND_SERVICE_LOCATION'); },
+    app => { app.android.permissions.push('RECORD_AUDIO'); },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes = []; },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes[0].NSPrivacyCollectedDataTypeLinked = false; },
+    app => { app.ios.privacyManifests.NSPrivacyCollectedDataTypes[0].NSPrivacyCollectedDataTypePurposes = ['NSPrivacyCollectedDataTypePurposeAnalytics']; },
+    app => { app.ios.privacyManifests.NSPrivacyTracking = true; },
+    app => {
+      app.plugins = app.plugins.filter(item => !Array.isArray(item) || item[0] !== 'expo-location');
+      delete app.ios.infoPlist.NSLocationWhenInUseUsageDescription; app.ios.privacyManifests = {};
+    },
+  ];
+  for (const change of changes) {
+    const app = structuredClone(config); change(app);
+    assert.equal(nativeFleetPermissionsMatchPolicy(app), false, change.toString());
+  }
 });
 
 test('an immediate background stop uses the running ref before React state commits', () => {

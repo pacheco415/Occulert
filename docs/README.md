@@ -1,6 +1,8 @@
 # Occulert documentation
 
-Start with [Status](STATUS.md) for dated source, deployment, TestFlight and
+New here, or just want to ship a change? Read [Start here](START_HERE.md) first.
+
+For details, start with [Status](STATUS.md) for dated source, deployment, TestFlight and
 migration facts, then the [development roadmap](APP_ROADMAP.md) for product
 scope and evidence requirements. Specialist documents below explain contracts
 and procedures; [archived roadmap records](archive/APP_ROADMAP_2026-09-28.md)

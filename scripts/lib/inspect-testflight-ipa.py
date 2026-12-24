@@ -22,6 +22,14 @@ import zipfile
 MAX_IPA = 1024 * 1024 * 1024
 MAX_EXPANDED = 4 * MAX_IPA
 MAX_PLIST = 2 * 1024 * 1024
+FOREGROUND_LOCATION_PERMISSION = "NSLocationWhenInUseUsageDescription"
+FOREGROUND_LOCATION_PROMPT = "Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift."
+PRECISE_LOCATION_DISCLOSURE = {
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
+    "NSPrivacyCollectedDataTypeLinked": True,
+    "NSPrivacyCollectedDataTypeTracking": False,
+    "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+}
 PROMPTS = (
     "NSCameraUsageDescription", "NSMotionUsageDescription",
     "NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription",
@@ -33,7 +41,7 @@ TARGET_CHECKS = (
     "storeProfileShapeMatched", "profileCurrentAtInspection",
     "signerCertificateAllowedByProfile", "entitlementsAllowedByProfile",
     "sourceEntitlementsMatched", "debuggingDisabled",
-    "locationAndMicrophoneAbsent", "healthBackgroundDisabled",
+    "healthBackgroundDisabled",
     "multitaskingCameraDisabled",
 )
 API_CATEGORIES = {
@@ -144,10 +152,16 @@ def profile_checks(profile, entitlements, signer, bundle, team, now):
             "entitlement-not-permitted")
 
 
-def privacy_manifests(phone, watch):
+def privacy_manifests(phone, watch, foreground_location=False):
     paths = sorted(phone.rglob("PrivacyInfo.xcprivacy"))
     require(1 <= len(paths) <= 2000 and (phone / "PrivacyInfo.xcprivacy") in paths, "phone-privacy-manifest")
     require((watch / "PrivacyInfo.xcprivacy") in paths, "watch-privacy-manifest")
+    if foreground_location:
+        data = read_plist(phone / "PrivacyInfo.xcprivacy").get("NSPrivacyCollectedDataTypes", [])
+        require(isinstance(data, list), "phone-location-disclosure")
+        locations = [entry for entry in data if isinstance(entry, dict)
+                     and str(entry.get("NSPrivacyCollectedDataType", "")).endswith("Location")]
+        require(locations == [PRECISE_LOCATION_DISCLOSURE], "phone-location-disclosure")
     watch_apis = read_plist(watch / "PrivacyInfo.xcprivacy").get("NSPrivacyAccessedAPITypes", [])
     # AlertReceiver's known process-uptime use measures local notification
     # freshness. Each executable needs its own required-reason declaration.
@@ -174,6 +188,8 @@ def privacy_manifests(phone, watch):
                     "NSPrivacyCollectedDataTypePurposes"}, "privacy-data-entry")
             require(isinstance(entry["NSPrivacyCollectedDataType"], str)
                     and re.fullmatch(r"NSPrivacyCollectedDataType[A-Za-z]{1,80}", entry["NSPrivacyCollectedDataType"]), "privacy-data-type")
+            if foreground_location and path.is_relative_to(watch):
+                require(not entry["NSPrivacyCollectedDataType"].endswith("Location"), "watch-location-disclosure")
             require(type(entry["NSPrivacyCollectedDataTypeLinked"]) is bool
                     and entry["NSPrivacyCollectedDataTypeTracking"] is False, "privacy-data-tracking")
             purposes = entry["NSPrivacyCollectedDataTypePurposes"]
@@ -193,7 +209,8 @@ def privacy_manifests(phone, watch):
             counts["requiredReasonEntries"] += 1
         counts["watchManifests" if path.is_relative_to(watch) else "phoneManifests"] += 1
         digest.update(str(path.relative_to(phone)).encode() + b"\0" + path.read_bytes() + b"\0")
-    return {**counts, "phoneRootManifestPresent": True,
+    return {**counts, **({"phonePreciseLocationDeclared": True, "watchLocationAbsent": True} if foreground_location else {}),
+            "phoneRootManifestPresent": True,
             "watchRootManifestPresent": (watch / "PrivacyInfo.xcprivacy").is_file(),
             "watchTimerReasonDeclared": True,
             "schemasChecked": True, "trackingDeclared": False, "manifestSetSha256": digest.hexdigest(),
@@ -214,10 +231,17 @@ def inspect_target(path, role, contract, temporary, run, now):
         require(info.get("WKCompanionAppBundleIdentifier") == contract["phone"]["bundleIdentifier"], "watch-companion")
     else:
         require(info.get("UIBackgroundModes") == ["audio"], "phone-background-modes")
-    require(not any(key.startswith("NSLocation") or key == "NSMicrophoneUsageDescription" for key in info), "forbidden-permission")
+    foreground_location = contract["schema"] == 2 and role == "phone"
+    permitted_location = {FOREGROUND_LOCATION_PERMISSION} if foreground_location else set()
+    require(not any(key.startswith("NSLocation") and key not in permitted_location
+                    or key == "NSMicrophoneUsageDescription" for key in info), "forbidden-permission")
+    require("location" not in info.get("UIBackgroundModes", []), "background-location")
+    if foreground_location:
+        require(expected["permissions"].get(FOREGROUND_LOCATION_PERMISSION) == FOREGROUND_LOCATION_PROMPT
+                and FOREGROUND_LOCATION_PERMISSION in expected["requiredPermissions"], "source-location-contract")
     permissions = {key: value for key, value in info.items() if key.startswith("NS") and "UsageDescription" in key}
     require(set(permissions) <= set(expected["permissions"]), "unexpected-permission")
-    require(set(permissions) <= set(PROMPTS), "unsupported-permission-report")
+    require(set(permissions) <= set(PROMPTS) | permitted_location, "unsupported-permission-report")
     for key, value in permissions.items():
         require(isinstance(value, str) and value == expected["permissions"][key], "permission-prompt")
     require(set(expected["requiredPermissions"]) <= set(permissions), "missing-permission")
@@ -242,12 +266,21 @@ def inspect_target(path, role, contract, temporary, run, now):
         require("keychain-access-groups" not in entitlements
                 or entitlements["keychain-access-groups"] == [entitlements["application-identifier"]],
                 "unexpected-keychain-group")
-    return {**{key: True for key in TARGET_CHECKS}, "permissionPrompts": permissions}
+    return {**{key: True for key in TARGET_CHECKS},
+            "locationAndMicrophoneAbsent": not foreground_location,
+            **({"locationPermissionsMatchSource": True, "microphoneAbsent": True, "backgroundLocationAbsent": True}
+               if contract["schema"] == 2 else {}), "permissionPrompts": permissions}
 
 
 def inspect(ipa, contract, run=native_command, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    require(contract.get("schema") == 1, "contract-schema")
+    require(type(contract.get("schema")) is int and contract.get("schema") in (1, 2), "contract-schema")
+    foreground_location = contract["schema"] == 2
+    if foreground_location:
+        require(contract.get("foregroundLocation") == {"mode": "foreground", "purpose": FOREGROUND_LOCATION_PROMPT},
+                "source-location-contract")
+    else:
+        require("foregroundLocation" not in contract, "legacy-location-contract")
     for key in ("sourceSha", "nativeTree"):
         require(re.fullmatch(r"[a-f0-9]{40}", contract.get(key, "")), "contract-source")
     for key in ("buildIdSha256", "artifactSha256"):
@@ -273,8 +306,8 @@ def inspect(ipa, contract, run=native_command, now=None):
         require(set(payload.rglob("*.app")) == {phone, watch} and not list(payload.rglob("*.appex")), "unexpected-target")
         targets = {role: inspect_target(path, role, contract, temporary, run, now)
                    for role, path in (("phone", phone), ("watch", watch))}
-        manifests = privacy_manifests(phone, watch)
-    return {"schema": 1, "reviewable": True,
+        manifests = privacy_manifests(phone, watch, foreground_location)
+    return {"schema": contract["schema"], **({"foregroundLocation": contract["foregroundLocation"]} if foreground_location else {}), "reviewable": True,
             **{key: contract[key] for key in ("sourceSha", "nativeTree", "buildIdSha256", "artifactSha256", "appVersion", "appBuildVersion")},
             "inspectedAt": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "archiveEntries": entries,
             "phone": targets["phone"], "watch": targets["watch"],

@@ -27,6 +27,7 @@ import * as simulatorTraceModel from '../native-app/lib/simulatorTraceModel.ts';
 import { createUnansweredAlertObservation } from '../native-app/lib/unansweredAlertObservation.ts';
 import { createMotionActivityObservation } from '../native-app/lib/motionActivityObservation.ts';
 import { strings, formatString } from '../native-app/lib/strings.ts';
+import { isReadinessStale, READINESS_MAX_AGE_MS } from '../native-app/lib/deviceReadiness.ts';
 
 // Execute the production TS logic with native bridges replaced. Removing imports
 // and JSX presentation avoids requiring a device, Expo, or a TS compiler in CI.
@@ -1014,19 +1015,21 @@ test('unmounted Health screen ignores delayed refresh failure and busy completio
 });
 
 function parkedFixture() {
+  let now = 10_000;
   const h = hookFixture(), queries = [], subscriptions = [];
   let focusCallback, focusCleanup, directionChanged;
   const source = read('native-app/components/ParkedReadinessCard.tsx');
-  const component = source.slice(0, source.indexOf('  return (\n    <View')) + '\nreturn {runStabilityTest,controlsBusy,stabilityBusy,stabilityResult};\n}';
+  const component = source.slice(0, source.indexOf('  return (\n    <View')) + '\nreturn {runStabilityTest,controlsBusy,stabilityBusy,stabilityResult,stabilityEligible};\n}';
   const appState = { currentState: 'active', addEventListener: (_name, callback) => {
     subscriptions.push(callback);
     return { remove() { subscriptions.splice(subscriptions.indexOf(callback), 1); } };
   } };
   const api = load(component, ['ParkedReadinessCard'], {
     ...h.React, React: h.React, AppState: appState, useRouter: () => ({}),
+    isReadinessStale, Date: { now: () => now },
     useFocusEffect: callback => { focusCallback = callback; },
     createReadinessSession: (_read, publish) => ({
-      refresh: () => publish({ snapshot: { camera: { multiCamProbe: { state: 'withinBudget' } } }, busy: false, now: Date.now() }),
+      refresh: () => publish({ snapshot: { checkedAt: now, camera: { multiCamProbe: { state: 'withinBudget' } } }, busy: false, now }),
       invalidate: () => publish({ snapshot: null, busy: false, now: Date.now() }), dispose() {},
     }),
     observeParkedCameraDirection: callback => {
@@ -1040,7 +1043,7 @@ function parkedFixture() {
   render();
   const focus = () => { focusCleanup = focusCallback(); return render(); };
   const blur = () => { focusCleanup(); };
-  return { ...h, queries, render, focus, blur, changeDirection() {
+  return { ...h, queries, render, focus, blur, advance(ms) { now += ms; }, changeDirection() {
     directionChanged?.(null);
   }, observing() { return !!directionChanged; }, background() {
     appState.currentState = 'background'; subscriptions.forEach(callback => callback('background'));
@@ -1049,6 +1052,20 @@ function parkedFixture() {
   } };
 }
 const stabilityResult = { state: 'passed', elapsedMs: 5000, frontFrames: 20, roadFrames: 20 };
+
+test('an expired parked device check refreshes instead of starting the cameras from a queued tap', async () => {
+  const f = parkedFixture();
+  const initial = f.focus();
+  assert.equal(initial.stabilityEligible, true);
+  f.advance(READINESS_MAX_AGE_MS);
+  await initial.runStabilityTest();
+  assert.equal(f.queries.length, 0);
+  const retry = f.render().runStabilityTest();
+  assert.equal(f.queries.length, 1);
+  f.queries[0].resolve(stabilityResult);
+  await retry;
+  f.blur();
+});
 
 test('a camera direction change clears old pair evidence and invalidates an unfinished parked test', async () => {
   const f = parkedFixture();

@@ -203,7 +203,10 @@ try {
   assert.equal(deniedCursor.status, 400);assert.equal(deniedCursor.body.error, 'invalid_cursor');
   assert.equal(calls.length, databaseCalls, 'malformed cursor cannot reach a fleet/storage query');
   injectMalformedRows = true;
-  assert.equal((await invoke(summary, request('GET'))).status, 200);
+  const filtered = await invoke(summary, request('GET'));
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(filtered.body.sessions, notice.body.sessions, 'malformed rows never reach the dashboard');
+  assert.deepEqual(filtered.body.events, notice.body.events, 'valid events still reach the same summary');
   assert.equal((await invoke(followups, request('GET'))).status, 502, 'an oversized provider snapshot fails closed before related followup/name queries');
   assert.ok(calls.filter(call => ['events', 'fleet_session_followups'].includes(call.table)).every(call => !call.options.params.session_id.includes('\n')));
   console.log('Session UUID interoperability passed: SQL-backed creation/recovery/finalization, bounded history, events, real followup ownership, malformed IDs and zero metrics.');

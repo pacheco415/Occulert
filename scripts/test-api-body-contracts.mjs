@@ -40,6 +40,10 @@ function harness(entry, options = {}) {
     pgFetch: async (table, opts = {}) => {
       calls.push({ table, ...opts });
       if (options.pgFetch) return options.pgFetch(table, opts, mutations);
+      if (entry.route === 'account' && !opts.method) {
+        if (table === 'fleets') return [{ id: uuid, owner_user_id: verifiedUser.id }];
+        if (table === 'fleet_billing_test') return [];
+      }
       if (table === 'rpc/reserve_account_write') {
         assert.equal(opts.method, 'POST');
         assert.deepEqual(JSON.parse(JSON.stringify(opts.body)), {
@@ -54,7 +58,7 @@ function harness(entry, options = {}) {
       if (table === 'drivers' && !opts.method) return [{ id: uuid, fleet_id: uuid, name: 'Existing', vehicle_id: 'TRK-7' }];
       if (table === 'sessions' && !opts.method) return [{ id: uuid, started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null }];
       if (table === 'rpc/start_rate_limited_session') return { session: { id: uuid, driver_id: uuid }, replayed: false };
-      if (table === 'rpc/record_idempotent_event') return { event: { id: uuid, session_id: uuid }, client_event_id: null, replayed: false };
+      if (table === 'rpc/record_idempotent_event') return { event: { id: uuid, session_id: uuid, type: 'drowsy' }, client_event_id: null, replayed: false };
       if (table === 'rpc/create_fleet_invitation') return { id: uuid, email: 'driver@example.com', expires_at: '2026-11-01T00:00:00Z' };
       if (table === 'rpc/accept_fleet_invitation') return [{ fleet_id: uuid }];
       if (table === 'rpc/save_fleet_session_followup') return [{ session_id: uuid, status: 'reviewed', version: 1, updated_at: '2026-10-01T00:00:00Z' }];

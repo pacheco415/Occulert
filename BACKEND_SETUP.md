@@ -142,11 +142,96 @@ Redeploy after adding these. Until they are set, `api/sessions.js`,
 `501 backend_not_configured` instead of touching a database.
 
 The Vercel Hobby deployment has a 12-function limit. This source keeps 12
-top-level `api/*.js` entry points: `api/[endpoint].js` dispatches seven named
+top-level `api/*.js` entry points: `api/[endpoint].js` dispatches the allowlisted named
 URLs to handlers in `api/_lib/routes/`. Keep those URLs and the route allowlist
 in sync when editing the API, and run `npm run test:vercel-function-budget`
 before deployment. The Stripe webhook must continue receiving its original
 request stream for signature verification.
+
+### Fleet work board (prepared, disabled by default)
+
+`GET /api/fleet-operations?mode=manager|driver` and
+`POST /api/fleet-operations` use the existing dynamic endpoint. They return
+`501 operations_disabled` unless the server-only
+`OCCULERT_FLEET_OPERATIONS_ENABLED` variable is exactly `1`. The flag must stay
+off until the project owner approves the rollout and the canonical migration
+`20261211050208_fleet_operations.sql` is applied and independently verified.
+Do not put this flag or service-role credentials in the native app.
+
+The migration adds trucks, check-ins, truck movements, fuel entries and a
+request ledger. All new tables have RLS and explicit service-role grants;
+browser roles have no direct table access or RPC execution. Verified identity
+and active membership are resolved again inside the database. The requested
+mode chooses a context, never grants a role. A manager sees their owned fleet;
+a driver sees their current joined fleet. An account can have different fleets
+in those two contexts. `expected_fleet_id`, `checkin_id` and location consent
+revision fields are stale-view preconditions, never identity claims.
+
+The base fleet operations migration includes pickup requests. Set
+`needs_pickup: true` on a driver's `end_trip` to retain a waiting status on
+their open check-in. The owner can `acknowledge_pickup`. Only the requesting
+driver can `confirm_pickup` or `cancel_pickup`. Each requires both the displayed
+`checkin_id` and `trip_id` in addition to the usual fleet and request IDs.
+Acknowledgment alone does not release the driver. Use the normal fleet channel
+to coordinate a ride. No pickup fields appear in shared movement history.
+
+For parked driver relief, apply the separately reviewed forward migration
+`20261218050500_fleet_driver_relief.sql` after the base operations migration
+and before deploying dependent code. Verify the updated mutation, snapshot
+and membership cleanup functions and their service-only grants. Keep the
+operations flag off pending owner approval and compatible builds on both ends.
+
+The driver uses `request_relief` with `parked_confirmed: true` on an active
+trip. The owner can `acknowledge_relief` and only the driver can `close_relief`.
+All three require the displayed `checkin_id`, `trip_id` and `relief_revision`
+alongside the usual request and fleet identifiers. Open and close advance
+the revision. Acknowledgment preserves it. The server holds the truck and
+blocks arrival until the request is closed. Checkout remains available.
+See [driver relief](docs/FLEET_OPERATIONS.md#driver-relief-during-a-trip)
+for visibility, retention, manual coordination and device checks.
+
+Before deploying [replacement assignments](docs/FLEET_OPERATIONS.md#replacement-drivers-and-key-exchange),
+review and verify `20261218062000_fleet_relief_handoffs.sql` after the relief
+migration. Keep the operations flag off. Verify the new handoff table's RLS,
+the shift cleanup trigger, the restricted grants on both renamed base functions
+and their wrappers, and full receipt replay. No new API credentials are used.
+Test with a manager and two drivers on compatible builds before activation.
+
+GET returns at most 200 trucks, roster members, check-ins and active trips,
+plus the latest 100 completed/closed trips and 100 fuel entries. Oversized
+current fleet data fails explicitly. Drivers can see the fleet's truck
+movements, their own check-in and their own fuel entries. Managers can see
+their fleet's check-ins and fuel entries. Location is a separate, explicit
+opt-in per check-in and manual point update: only the driver and their manager
+receive the last shared point. No route history is kept by these operations
+tables. Expired points leave responses after 15 minutes and are physically
+cleared on the next operations read or write; checkout, opt-out and membership
+changes clear the current point immediately. Already open screens refresh to
+observe another device's revocation.
+
+Writes use a UUID plus a hash of the normalized payload for idempotent
+receipts. The ledger stores no raw coordinates. The client never silently
+retries a write. An uncertain result blocks further writes until a refresh;
+the user can then explicitly retry the same command with its original UUID.
+Leaving the screen clears that in-memory pending command. Review the current
+activity before entering a replacement. Database locks prevent two active
+trips for one truck or driver, and revisions reject delayed GPS updates after
+consent changes. Existing safety summaries, AI inputs and fatigue-session
+sharing remain separate and exclude these coordinates.
+
+See [Fleet operations](docs/FLEET_OPERATIONS.md) for exact role boundaries,
+rollout order, quotas, recovery and device acceptance. Disabling the flag
+stops operations requests; it does not erase retained work records. Do not
+drop these tables as a routine rollback.
+
+**Optional iPhone dispatch reminders**
+
+Before merging the dependent API, obtain database and privacy approval and
+apply and verify `20261218054000_fleet_dispatch_push.sql` after the work board
+migration. Keep `OCCULERT_FLEET_DISPATCH_PUSH_ENABLED` unset. The owner can
+still check or withdraw an enrollment after sends stop. See the
+[dispatch rollout and acceptance guide](docs/DISPATCH_PUSH.md) for the
+separate server, signing, staging and device checks.
 
 `api/pilot-leads.js` will also store validated pilot requests in the
 `pilot_leads` table when the two server-side Supabase variables are present.

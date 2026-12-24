@@ -642,6 +642,54 @@ test('import and score both tasks using frozen labels, timestamps and measured t
   assert.deepEqual(readFileSync(join(directory, 'bundle.json')), previous);
 }));
 
+test('joint lighting and weather expose missed night rain coverage without mixing in training clips', () => withTemporaryDirectory(directory => {
+  const sample = exampleExport();
+  const clips = sample.manifest.clips;
+  // Day/dry has model outputs. Night/rain has training outputs but only
+  // missing predictions in the held-out split. Repeated frame IDs are local.
+  for (const [id, lighting, weather, sourceGroup] of [
+    ['wet-a', 'night', 'rain', 'one-recording'],
+    ['wet-b', 'night', 'rain', 'one-recording'],
+    ['wet-c', 'night', 'rain', 'second-recording'],
+    ['wet-day', 'day', 'rain', 'other-recording'],
+    ['dry-night', 'night', 'dry', 'last-recording'],
+  ]) {
+    const clip = { ...clone(clips[0]), id, lighting, weather, sourceGroup };
+    clip.frames = clip.frames.slice(0, 1);
+    clips.push(clip);
+  }
+  sample.data.manifestSha256 = sha256(JSON.stringify(sample.manifest));
+  const input = importedExample(directory, sample);
+  const report = createRoadReport(input, { split: 'test' });
+  for (const model of report.modelResults) {
+    const cells = model.slices.lightingWeather;
+    assert.equal(cells.length, 20);
+    assert.equal(new Set(cells.map(c => c.lighting + '/' + c.weather)).size, 20);
+    for (const key of countKeys) {
+      assert.equal(cells.reduce((sum, c) => sum + c[key], 0), model.overall[key], key);
+    }
+    const rain = cells.find(c => c.lighting === 'night' && c.weather === 'rain');
+    assert.equal(rain.clips, 3);
+    assert.equal(rain.sourceGroups, 2);
+    assert.equal(rain.falseNegatives, 3);
+    assert.equal(rain.missingPredictions, 3);
+    assert.equal(rain.coverage, 0);
+    assert.equal(rain.measuredLatencyMs.p95, null);
+    const empty = cells.find(c => c.lighting === 'dawn-dusk' && c.weather === 'fog');
+    assert.equal(empty.clips, 0);
+    assert.equal(empty.sourceGroups, 0);
+    assert.equal(empty.coverage, null);
+    assert.equal(empty.recall, null);
+    assert.equal(empty.measuredLatencyMs.samples, 0);
+  }
+  const [training] = scoreRoadModels(input, { split: 'train' });
+  const night = training.slices.lightingWeather.find(c => c.lighting === 'night' && c.weather === 'rain');
+  assert.equal(night.measuredLatencyMs.samples, 4);
+  assert.equal(night.clips, 1);
+  assert.doesNotMatch(JSON.stringify(report), /one-recording|second-recording|wet-a|wet-b|wet-c/);
+  assert.equal(Object.hasOwn(createRoadReport(bundle()).modelResults[0].slices, 'lightingWeather'), false);
+}));
+
 test('device report describes supplied evidence without asserting verification or integration', () => withTemporaryDirectory(directory => {
   const sample = exampleExport();
   sample.manifest.purpose = sample.data.run.purpose = 'device-evaluation';

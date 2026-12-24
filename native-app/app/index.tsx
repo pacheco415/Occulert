@@ -218,7 +218,7 @@ export default function HomeScreen() {
             style={styles.startButton}
           >
             <View style={styles.startIcon}>
-              <Ionicons name="shield-checkmark" size={22} color={colors.text} />
+              <Ionicons name="play" size={22} color={colors.text} />
             </View>
             <View style={styles.startCopy}>
               <Text style={styles.startLabel}>{recoveryState === 'checking' ? copy.start.checkingLabel : recoveryState === 'error' ? copy.start.errorLabel : copy.start.readyLabel}</Text>
@@ -230,10 +230,12 @@ export default function HomeScreen() {
 
         <Text style={styles.sectionLabel}>{copy.sectionLabel}</Text>
         <View style={styles.quickLinks}>
-          <QuickLink icon="time-outline" label={copy.historyLink.label} detail={copy.historyLink.detail} href="/history" />
-          <QuickLink icon="options-outline" label={copy.settingsLink.label} detail={copy.settingsLink.detail} href="/settings" />
+          <QuickLink icon="briefcase-outline" label={strings.operations.driverTitle}
+            detail={strings.operations.homeDetail} hint={strings.operations.openHint} href="/fleet-work" />
           {fleet?.status === 'owner' && <QuickLink icon="people-outline" label={strings.fleet.title}
             detail={fleet.data.company_name} hint={strings.fleet.openHint} href="/fleet" />}
+          <QuickLink icon="time-outline" label={copy.historyLink.label} detail={copy.historyLink.detail} href="/history" />
+          <QuickLink icon="options-outline" label={copy.settingsLink.label} detail={copy.settingsLink.detail} href="/settings" />
         </View>
 
         <Text style={styles.footer}>{copy.footer}</Text>
@@ -268,17 +270,17 @@ const styles = StyleSheet.create({
   },
   privacyDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.green },
   privacyPillText: { flexShrink: 1, color: '#8ff0c5', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
-  hero: { paddingTop: 40, paddingBottom: 28 },
+  hero: { paddingTop: 20, paddingBottom: 16 },
   eyebrow: { color: colors.cyan, fontSize: 11, fontWeight: '800', letterSpacing: 1.6 },
   title: {
     color: colors.text,
-    fontSize: 44,
-    lineHeight: 47,
+    fontSize: 34,
+    lineHeight: 40,
     fontWeight: '800',
-    letterSpacing: -1.7,
-    marginTop: 10,
+    letterSpacing: -0.9,
+    marginTop: 5,
   },
-  subtitle: { color: colors.textSecondary, fontSize: 16, lineHeight: 24, marginTop: 16, maxWidth: 350 },
+  subtitle: { color: colors.textSecondary, fontSize: 15, lineHeight: 21, marginTop: 6, maxWidth: 385 },
   safetyBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -348,7 +350,7 @@ const styles = StyleSheet.create({
   startSurface: {
     borderRadius: radii.large,
     overflow: 'hidden',
-    marginBottom: 30,
+    marginBottom: 20,
     shadowColor: '#3175f5',
     shadowOpacity: 0.25,
     shadowRadius: 24,
@@ -374,7 +376,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   startCopy: { flex: 1 },
-  startLabel: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  startLabel: { color: colors.text, fontSize: 21, fontWeight: '800' },
   startDetail: { color: 'rgba(237, 246, 255, 0.72)', fontSize: 12, marginTop: 3 },
   sectionLabel: { color: colors.textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 1.4, marginBottom: 10 },
   quickLinks: { gap: 10, marginBottom: 30 },

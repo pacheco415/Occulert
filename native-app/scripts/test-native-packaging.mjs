@@ -21,6 +21,13 @@ const withAudio = require('expo-audio/app.plugin.js').default;
 const cameraOptions = expoConfig.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'react-native-vision-camera')?.[1];
 const withCamera = require('react-native-vision-camera/app.plugin.js').default;
 const withHealthKit = require('@kingstinct/react-native-healthkit/app.plugin.js');
+const locationOptions = expoConfig.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-location')?.[1];
+const withLocation = require('expo-location/app.plugin.js').default;
+const locationPrompt = 'Occulert shares your current location with your fleet manager only when you choose Update shared location during a checked-in shift.';
+const expectedLocationDisclosure = {
+  NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypePreciseLocation', NSPrivacyCollectedDataTypeLinked: true,
+  NSPrivacyCollectedDataTypeTracking: false, NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+};
 const playbackService = 'expo.modules.audio.service.AudioControlsService';
 const recordingService = 'expo.modules.audio.service.AudioRecordingService';
 const unrelatedService = { $: { 'android:name': 'fixture.UnrelatedService', 'android:exported': 'false' } };
@@ -54,11 +61,16 @@ test('actual Expo config and repeated clean prebuild give phone and Watch exactl
     assert.equal(existsSync(join(fixture.directory, 'ios')), false, 'preflight introspection must not generate native files');
     assert.equal(config.extra.eas.build.experimental.ios.appExtensions[0].targetName, 'OcculertWatch');
     assert.deepEqual(config._internal.modResults.ios.entitlements, { 'com.apple.developer.healthkit': true });
+    assert.equal(config._internal.modResults.ios.infoPlist.NSLocationWhenInUseUsageDescription, locationPrompt);
+    assert.deepEqual(Object.keys(config._internal.modResults.ios.infoPlist).filter(key => key.startsWith('NSLocation')),
+      ['NSLocationWhenInUseUsageDescription']);
     assert.deepEqual(readFileSync(fixture.watchManifest), fixture.originalWatch, 'config-only reads cannot mutate tracked Watch declarations');
     fixture.prebuild();
     const before = privacyMembership(fixture);
     assert.equal(before.phone.length, 1);
     assert.equal(before.phone[0].path, join(fixture.directory, 'ios/Occulert/PrivacyInfo.xcprivacy'));
+    assert.deepEqual(parsePlist(readFileSync(before.phone[0].path, 'utf8')).NSPrivacyCollectedDataTypes,
+      [expectedLocationDisclosure], 'the generated phone resource must disclose linked fleet location');
     assert.equal(before.watch.length, 1);
     assert.equal(before.watch[0].path, fixture.watchManifest);
     assert.equal(before.implicitWatchManifest, false, 'the same resource cannot also be copied by folder synchronization');
@@ -78,11 +90,12 @@ test('actual Expo config and repeated clean prebuild give phone and Watch exactl
   } finally { fixture.cleanup(); }
 });
 
-function permissionPlugins(includeCamera) {
+function permissionPlugins(includeCamera, includeLocation = true) {
   const installed = {
     'expo-audio': withAudio,
     '@kingstinct/react-native-healthkit': withHealthKit,
     'react-native-vision-camera': includeCamera ? withCamera : undefined,
+    'expo-location': includeLocation ? withLocation : undefined,
   };
   let configuration = { ...structuredClone(expoConfig), _internal: { projectRoot: app } };
   // Preserve the selected plugins' actual app-config order as Expo does.
@@ -131,20 +144,44 @@ test('the installed camera plugin preserves generated iOS camera, audio and read
   assert.deepEqual(after.UIBackgroundModes, ['audio']);
   assert.match(after.NSHealthShareUsageDescription, /reads.*sleep.*heart rate variability/i);
   assert.match(after.NSHealthUpdateUsageDescription, /does not write or modify Apple Health data/i);
-  assert.equal(Object.keys(after).some(key => key.startsWith('NSLocation')), false,
-    'disabling unused SDK APIs must not add a location purpose string');
+  assert.deepEqual(Object.keys(after).filter(key => key.startsWith('NSLocation')), ['NSLocationWhenInUseUsageDescription']);
+  assert.equal(after.NSLocationWhenInUseUsageDescription, locationPrompt);
+  assert.equal(after.NSMotionUsageDescription, expoConfig.ios.infoPlist.NSMotionUsageDescription,
+    'the foreground location plugin must preserve the existing motion purpose');
   assert.equal('NSMicrophoneUsageDescription' in after, false);
   const entitlements = await permissionMod(permissionPlugins(true), 'ios', 'entitlements', {});
   assert.equal(entitlements['com.apple.developer.healthkit'], true);
   assert.notEqual(entitlements['com.apple.developer.healthkit.background-delivery'], true);
 });
 
-test('the installed camera and audio plugin chain adds no Android location or microphone access', async () => {
+test('the installed camera, audio and location chain adds only foreground Android location access', async () => {
   const manifest = androidManifest([unrelatedService]);
   manifest.manifest['uses-permission'] = [{ $: { 'android:name': 'android.permission.INTERNET' } }];
   const result = await permissionMod(permissionPlugins(true), 'android', 'manifest', manifest);
-  assert.deepEqual(androidPermissions(result), [...expectedAudioPermissions, 'android.permission.INTERNET'].sort());
+  assert.deepEqual(androidPermissions(result), [...expectedAudioPermissions, 'android.permission.INTERNET',
+    'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION'].sort());
   assert.deepEqual(result.manifest.application[0].service, [unrelatedService]);
+  const cameraOnly = await permissionMod(permissionPlugins(true, false), 'android', 'manifest', manifest);
+  assert.deepEqual(androidPermissions(cameraOnly), [...expectedAudioPermissions, 'android.permission.INTERNET'].sort(),
+    'the camera/audio chain itself still contributes no location or microphone permission');
+});
+
+test('foreground location options suppress Always, temporary precision, Android background/services and new motion prompts', async () => {
+  assert.deepEqual(locationOptions, {
+    locationAlwaysAndWhenInUsePermission: false, locationAlwaysPermission: false, locationWhenInUsePermission: locationPrompt,
+    motionUsagePermission: expoConfig.ios.infoPlist.NSMotionUsageDescription, locationFullAccuracyPermission: false,
+    isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false,
+    isAndroidForegroundServiceEnabled: false, isAndroidMotionActivityEnabled: false,
+  });
+  const unsafe = { ...locationOptions }; delete unsafe.locationAlwaysPermission; delete unsafe.locationAlwaysAndWhenInUsePermission;
+  const unsafeConfig = withLocation(structuredClone(expoConfig), unsafe);
+  const plist = await permissionMod(unsafeConfig, 'ios', 'infoPlist', expoConfig.ios.infoPlist);
+  assert.ok(plist.NSLocationAlwaysUsageDescription && plist.NSLocationAlwaysAndWhenInUseUsageDescription,
+    'the installed SDK defaults would widen access without the explicit opt-outs');
+  const disabledMotion = withLocation(structuredClone(expoConfig), { ...locationOptions, motionUsagePermission: false });
+  const withoutMotion = await permissionMod(disabledMotion, 'ios', 'infoPlist', expoConfig.ios.infoPlist);
+  assert.equal(Object.hasOwn(withoutMotion, 'NSMotionUsageDescription'), false,
+    'disabling the new SDK motion option would erase the existing app declaration');
 });
 
 test('Android app permissions remain camera, vibration and the existing wake-lock declaration', () => {

@@ -137,6 +137,17 @@ remain null. Consent and clearance record IDs stay out of the report. Retain
 the original files separately to check the hashes. The bundle alone cannot
 authenticate approvals or prove that a run occurred.
 
+For each imported model, `slices.lightingWeather` shows all 20 combinations
+in the selected split. Check night rain separately even if overall night
+and overall rain results look good. Each cell shows the number of clips,
+distinct source groups, labeled frames, misses, coverage and timing.
+Multiple clips may come from the same recording. The report omits group IDs.
+
+An empty combination has zero clips and null rates. If labels exist but a
+model returned no predictions, coverage is zero and every positive label
+counts as a miss. Latency stays unknown. Training clips never fill gaps in
+a test report. These cells describe the supplied inputs only.
+
 ## Run the synthetic fixture
 
 Use Node 24 from the repository root:

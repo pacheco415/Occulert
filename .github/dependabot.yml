@@ -1,14 +1,36 @@
 version: 2
+# One bundled pull request per folder each Monday morning, so the weekly
+# maintenance run can review it. Security fixes still arrive on their own.
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: America/Los_Angeles
     open-pull-requests-limit: 5
+    # Playwright must match the digest-pinned browser image in
+    # browser-smoke.yml, and esbuild compiles the committed driver bundle.
+    # Update them in a planned PR together with those pins and a release.
+    ignore:
+      - dependency-name: '@playwright/test'
+      - dependency-name: playwright
+      - dependency-name: playwright-core
+      - dependency-name: esbuild
+    groups:
+      website-tooling:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns:
+          - '*'
   - package-ecosystem: npm
     directory: /native-app
     schedule:
       interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: America/Los_Angeles
     open-pull-requests-limit: 5
     # Native major versions and Expo's shared runtime move in a planned SDK PR.
     ignore:
@@ -28,10 +50,18 @@ updates:
           - expo
           - expo-*
           - '@expo/*'
+      native-other:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns:
+          - '*'
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: America/Los_Angeles
     open-pull-requests-limit: 1
     groups:
       weekly-actions:
