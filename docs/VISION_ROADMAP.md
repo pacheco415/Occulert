@@ -224,7 +224,7 @@ Goal: on iPhones that support simultaneous front and rear capture, the rear came
 
 ### Task 3.3 — Road model evaluation harness
 
-- **State:** merged as [#374](https://github.com/pacheco415/Occulert/pull/374), the synthetic-only milestone. The harness scores supplied predictions on authored fixtures; no model, licensed clip or device latency has been evaluated, so the owner step below remains open.
+- **State:** merged as [#374](https://github.com/pacheco415/Occulert/pull/374), the synthetic-only milestone. The [offline importer](ROAD_MODEL_BENCHMARK.md) also accepts authorized scalar exports with clip and model records. Only software fixtures have run. Candidate evaluation and the owner step remain open.
 - **Branch:** `codex/road-model-benchmark`
 - **Change:** under `benchmark/`, a harness that scores candidate on-device lane and lead-vehicle models on authorized, labeled road clips. It records license, model size, latency, and misses by lighting and weather. Follow `benchmark/provenance.mjs`.
 - **Owner:** choose clips whose license permits commercial evaluation. Record consent for any clips you record yourself.
