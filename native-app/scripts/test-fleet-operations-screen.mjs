@@ -9,7 +9,7 @@ import { createRoot } from 'test-renderer';
 import { byProps, withProps } from './lib/render-queries.mjs';
 import ts from 'typescript';
 import { formatString, strings } from '../lib/strings.ts';
-import { managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops.ts';
+import { compareFleetTimes, managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops.ts';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const copy = strings.operations;
@@ -319,7 +319,7 @@ async function mount({ mode = 'manager', expectedFleetId, mock, read = async m =
       useFocusEffect: fn => React.useEffect(fn, [fn]) },
     'expo-location': gps,
     '../constants/theme': { colors: {} },
-    '../lib/fleetPickupStops': { managerPickupStops, pickupWaitMinutes },
+    '../lib/fleetPickupStops': { compareFleetTimes, managerPickupStops, pickupWaitMinutes },
     '../lib/cloudSync': cloud, '../lib/strings': { strings, formatString },
     './simulatorTrace': { SIMULATOR_TRACE: false },
   };
@@ -667,6 +667,23 @@ test('Activity searches the displayed truck number across movements, fuel and co
   assert.deepEqual(f.text(), all);
   assert.equal(f.reads.length, 1);
   assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+});
+
+test('Activity includes both exact limits and excludes records one microsecond outside', () => {
+  const data = snapshot('manager', { as_of: '2026-12-11T10:00:00.1234Z' });
+  const before = '2026-12-10T10:00:00.123399Z';
+  const start = '2026-12-10T02:00:00.123400-08:00';
+  const after = '2026-12-11T10:00:00.123401Z';
+  data.fuel_entries = [before, start, data.as_of, after].map(recorded_at =>
+    ({ ...data.fuel_entries[0], id: randomUUID(), recorded_at, quantity: 1 }));
+  data.recent_trips[0].ended_at = before;
+  data.handoffs = [{ completed_at: after, truck_id: TRUCK }];
+  const day = activity.fleetActivity(data, '', 'rangeDay');
+  assert.deepEqual(day.fuel.map(row => row.recorded_at), [start, data.as_of]);
+  assert.equal(day.totals.gallons, 2);
+  assert.deepEqual(day.trips, data.active_trips);
+  assert.deepEqual(day.history, []);
+  assert.equal(activity.fleetActivity(data, '', 'rangeAll').fuel.length, 4);
 });
 
 test('Activity filters by board time and truck, counting only confirmed arrivals and recorded fuel', async t => {
@@ -1641,6 +1658,23 @@ test('multiple matching trucks retain their own routes without using positions o
   ]);
 });
 
+test('pickup waits count only whole minutes at microsecond boundaries', () => {
+  const asOf = '2026-12-11T10:00:00.0001Z';
+  assert.equal(pickupWaitMinutes(asOf, '2026-12-11T09:59:00.000101Z'), 0);
+  assert.equal(pickupWaitMinutes(asOf, '2026-12-11T01:59:00.000100-08:00'), 1);
+  assert.equal(pickupWaitMinutes(asOf, '2026-12-11T10:00:00.000101Z'), null);
+  assert.equal(pickupWaitMinutes(asOf, 'invalid'), null);
+});
+
+test('pickup requests within the same millisecond use the oldest server timestamp first', () => {
+  const data = snapshot();
+  data.checkins[0] = waitingShift();
+  data.checkins[0].pickup.requested_at = '2026-12-11T09:55:00.12346Z';
+  data.checkins[2].pickup = { ...waitingShift().pickup, trip_id: randomUUID(), requested_at: '2026-12-11T09:55:00.123459Z' };
+  const [stop] = managerPickupStops(data);
+  assert.deepEqual(stop.requests.map(row => row.checkinId), [data.checkins[2].id, SHIFT]);
+});
+
 test('pickup groups use oldest requests first and disappear on role change or failed refresh', async t => {
   const data = snapshot();
   data.checkins[0] = waitingShift(stamp(1));
@@ -1732,6 +1766,18 @@ test('a parked driver can request and close relief without releasing the truck, 
   assert.ok(f.has(copy.requestRelief)); assert.ok(!f.has(copy.closeRelief));
   assert.equal(f.props(copy.markAvailable).disabled, true); assert.equal(f.props(copy.endTrip).disabled, false);
   assert.deepEqual([f.locationCalls, f.urls], [[], []]);
+});
+
+test('manager relief queue orders requests one microsecond apart', async t => {
+  const data = snapshot();
+  const other = randomUUID();
+  const relief = (id, requested_at) => ({ availability: 'break', relief_revision: 1,
+    relief: { ...openRelief(id), requested_at } });
+  Object.assign(data.checkins[0], relief(other, '2026-12-11T09:56:00.000001Z'));
+  Object.assign(data.checkins[1], relief(TRIP, '2026-12-11T09:56:00Z'));
+  data.active_trips.push(trip({ id: other, driver_id: DRIVER, driver_name: 'Avery Example', truck_id: SECOND_TRUCK }));
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  assert.deepEqual(f.text().filter(v => ['Blair Example', 'Avery Example'].includes(v)).slice(0, 2), ['Blair Example', 'Avery Example']);
 });
 
 test('the manager sees oldest relief first, acknowledges only the correct driver and cannot close the request', async t => {
