@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 import { colors } from '../constants/theme';
 import { formatString, strings } from '../lib/strings';
 import { requestFleetLocation } from '../lib/fleetLocation';
-import { managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops';
+import { compareFleetTimes, managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops';
 import type { FleetCheckIn, FleetOperationTrip, FleetOperationsMode, FleetOperationsSnapshot, FleetOperationsTruck } from '../lib/fleetOperationsModel';
 import { fleetOperationMessage, useFleetOperations, type FleetOperationDraft } from '../hooks/useFleetOperations';
 
@@ -395,7 +395,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   };
 
   const reliefQueue = (data?.checkins ?? []).filter(row => row.relief).sort((a, b) =>
-    Date.parse(a.relief!.requested_at) - Date.parse(b.relief!.requested_at));
+    compareFleetTimes(a.relief!.requested_at, b.relief!.requested_at));
   const reliefPanel = (checkin: FleetCheckIn) => {
     if (!data || data.viewer.role !== mode || checkin.relief_revision === undefined) return null;
     if (mode === 'driver' && checkin.driver_id !== data.viewer.driver_id) return null;
