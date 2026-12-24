@@ -213,12 +213,18 @@ print("PASS")
   try {
     const input = path.join(dir, 'main.swift'), output = path.join(dir, 'test');
     fs.writeFileSync(input, fixture);
+    // A cold Swift module cache can take more than 30 s on hosted Linux.
+    // Match the motion activity fixture's preparation budget there. Keep
+    // the executable's deadline and the one-second teardown check separate.
+    const compileLimitMs = process.platform === 'linux' ? 90_000 : 30_000;
     const compile = spawnSync('swiftc', ['-swift-version', '5', '-module-cache-path', path.join(dir, 'cache'),
-      input, '-o', output], { encoding: 'utf8', timeout: 30000 });
+      input, '-o', output], { encoding: 'utf8', timeout: compileLimitMs });
     if (compile.error?.code === 'ENOENT' && process.platform !== 'darwin') return t.skip('Swift compiler unavailable');
-    assert.equal(compile.status, 0, compile.error?.message ?? compile.stderr);
-    const run = spawnSync(output, [], { encoding: 'utf8', timeout: 5000 });
-    assert.equal(run.status, 0, run.error?.message ?? run.stdout + run.stderr);
+    assert.equal(compile.status, 0,
+      `Headphone Swift compilation (limit ${compileLimitMs} ms): ${compile.error?.message ?? compile.signal ?? ''}\n${compile.stderr ?? ''}`);
+    const run = spawnSync(output, [], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(run.status, 0,
+      `Headphone fixture execution (limit 5000 ms): ${run.error?.message ?? run.signal ?? ''}\n${run.stdout ?? ''}${run.stderr ?? ''}`);
     assert.equal(run.stdout.trim(), 'PASS');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
