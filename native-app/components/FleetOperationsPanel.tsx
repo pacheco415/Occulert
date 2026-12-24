@@ -6,13 +6,16 @@ import { colors } from '../constants/theme';
 import { formatString, strings } from '../lib/strings';
 import { requestFleetLocation } from '../lib/fleetLocation';
 import { compareFleetTimes, managerPickupStops, pickupWaitMinutes } from '../lib/fleetPickupStops';
-import type { FleetCheckIn, FleetOperationTrip, FleetOperationsMode, FleetOperationsSnapshot, FleetOperationsTruck } from '../lib/fleetOperationsModel';
+import type { FleetCheckIn, FleetPickup, FleetPickupRide, FleetOperationTrip, FleetOperationsMode, FleetOperationsSnapshot, FleetOperationsTruck } from '../lib/fleetOperationsModel';
 import { fleetOperationMessage, useFleetOperations, type FleetOperationDraft } from '../hooks/useFleetOperations';
 
 const copy = strings.operations;
 type Tab = 'overview' | 'people' | 'trucks' | 'activity';
 type Form = { kind: 'truck' | 'trip' | 'arrival' | 'fuel'; proof: FleetOperationsSnapshot;
+  draft: { initialTruck: string };
   truckId: string; tripId: string; unit: 'gallons' | 'liters'; fields: Record<string, string> };
+
+type RideDraft = { proof: FleetOperationsSnapshot; id: string; minutes: string; seats: string; invalid: boolean };
 
 function Button({ label, accessibilityLabel = label, onPress, disabled = false, primary = false, selected = false }: {
   label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean;
@@ -46,14 +49,33 @@ const availability = (checkin?: FleetCheckIn) => !checkin ? copy.offShift
   : checkin.availability === 'on_trip' ? copy.onTrip : checkin.availability === 'break' ? copy.onBreak : copy.available;
 const tripStatus = (trip: FleetOperationTrip) => ({ active: copy.onTrip, completed: copy.completed,
   checked_out: copy.checkedOutTrip, membership_changed: copy.membershipChangedTrip })[trip.status];
-function confirmParked(onPress: () => void) {
-  Alert.alert(copy.requestRelief, copy.reliefConsent + '\n\n' + copy.reliefHint, [
+function confirmParked(onPress: () => void, notice = '') {
+  Alert.alert(copy.requestRelief, copy.reliefConsent + '\n\n' + copy.reliefHint + notice, [
     { text: copy.cancel, style: 'cancel' }, { text: copy.parkedRelief, onPress },
   ]);
 }
 
 function confirmHandoff(label: string, detail: string, onPress: () => void) {
   Alert.alert(label, detail, [{ text: copy.cancel, style: 'cancel' }, { text: label, onPress }]);
+}
+
+// An estimate is relative to the acceptance timestamp, never to the phone clock or refresh time.
+function RideSummary({ data, ride }: { data: FleetOperationsSnapshot; ride: FleetPickupRide }) {
+  const trip = data.active_trips.find(row => row.id === ride.ride_trip_id && row.driver_id === ride.driver_id);
+  if (!trip) return null;
+  const unit = data.trucks.find(row => row.id === trip.truck_id)?.unit_number || copy.unknownTruck;
+  const eta = ride.accepted_at && ride.eta_minutes !== null
+    ? Date.parse(ride.accepted_at) + ride.eta_minutes * 60_000 : null;
+  return <View style={styles.match} accessibilityLiveRegion="polite">
+    <Text style={styles.route}>{formatString(copy.pickupMatchUnit, { unit, driver: trip.driver_name || copy.unknownDriver })}</Text>
+    {ride.accepted_at && eta !== null && ride.seats !== null ? <>
+      <Text style={styles.detail}>{formatString(copy.rideAccepted, { time: time(ride.accepted_at), seats: ride.seats })}</Text>
+      <Text style={styles.route}>{formatString(copy.rideEta, { time: new Date(eta).toLocaleString() })}</Text>
+      <Text style={styles.small}>{formatString(copy.updated, { time: time(data.as_of) })}</Text>
+      {eta <= Date.parse(data.as_of) && <Text style={styles.notice}>{copy.rideOverdue}</Text>}
+    </> : <Text style={styles.detail}>{formatString(copy.ridePending, { time: time(ride.offered_at) })}</Text>}
+    <Text style={styles.small}>{copy.rideContact}</Text>
+  </View>;
 }
 
 function ReplacementPicker({ data, disabled, assign, cancel }: {
@@ -206,19 +228,26 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   const overviewTop = React.useRef(0);
   const [tab, setTab] = useState<Tab>('overview');
   const [form, setForm] = useState<Form | null>(null);
+  const [rideDraft, setRideDraft] = useState<RideDraft | null>(null);
   const [pickerTrip, setPickerTrip] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const prompt = React.useRef<object | null>(null);
-  const editing = !!form || !!pickerTrip || confirming;
+  const editing = !!form || !!rideDraft || !!pickerTrip || confirming;
   const work = useFleetOperations(mode, expectedFleetId, editing, tab === 'overview');
   const data = work.snapshot;
   const [formError, setFormError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const currentForm = React.useRef(form);
+  const discardPrompt = React.useRef<object | null>(null);
+  React.useLayoutEffect(() => {
+    currentForm.current = form;
+    return () => { currentForm.current = null; discardPrompt.current = null; };
+  }, [form]);
   const disabled = work.busy || work.blocked;
   const privacyDisabled = work.busy || work.privacyExitBlocked;
   useEffect(() => {
     setForm(null); setFormError(null);
-    setPickerTrip(null); setConfirming(false); prompt.current = null;
+    setRideDraft(null); setPickerTrip(null); setConfirming(false); prompt.current = null;
   }, [data, tab]);
   useEffect(() => {
     if (!data) return;
@@ -227,15 +256,41 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
     return () => clearInterval(timer);
   }, [data]);
 
+  // Drafts belong to one foreground board. Never revive a draft on a fresh
+  // read or block the refresh needed to resolve an uncertain submission.
+  const dirty = form && !work.blocked && (form.unit !== 'gallons' || form.truckId !== form.draft.initialTruck
+    || Object.values(form.fields).some(Boolean));
+  const draftNotice = dirty ? '\n\n' + copy.discardDraftDetail : '';
+  const beforeDiscard = (proceed: () => void, action?: string) => {
+    if (currentForm.current !== form || discardPrompt.current || (data && !work.isCurrent(data))) return;
+    if (!form || !dirty) { proceed(); return; }
+    if (work.busy) return;
+    const token = {};
+    discardPrompt.current = token;
+    const finish = (discard: boolean) => {
+      if (discardPrompt.current !== token) return;
+      discardPrompt.current = null;
+      if (discard && currentForm.current === form && work.isCurrent(form.proof)) proceed();
+    };
+    // A decision that can change availability, open Maps or request GPS
+    // must identify that action explicitly on the confirmation button.
+    Alert.alert(copy.discardDraftTitle, copy.discardDraftDetail, [
+      { text: copy.keepEditing, style: 'cancel', onPress: () => finish(false) },
+      { text: action ?? copy.discardDraft, style: 'destructive', onPress: () => finish(true) },
+    ], { onDismiss: () => finish(false) });
+  };
   const send = (proof: FleetOperationsSnapshot, command: FleetOperationDraft) => {
-    const privacyExit = command.mode === 'driver'
+    const privacyExit = command.action === 'cancel_pickup' ? !!proof.rides : command.mode === 'driver'
       && (command.action === 'check_out' || command.action === 'set_location_sharing' && !command.enabled);
+    // A dismissed form must not block checkout or stopping location sharing.
+    if (!privacyExit && currentForm.current !== form) return;
     void work.perform(proof, () => ({ command }), { privacyExit });
   };
   // The dialog confirms the exact board the user reviewed. Pause automatic
   // reads until it closes, but never carry a decision over to a new board.
   const confirmBoardAction = (label: string, detail: string, command: FleetOperationDraft, title = label) => {
-    if (!data || (command.action === 'check_out' ? privacyDisabled : disabled) || prompt.current || !work.isCurrent(data)) return;
+    const exit = command.action === 'check_out' || command.action === 'cancel_pickup' && !!data?.rides;
+    if (!data || (exit ? privacyDisabled : disabled) || prompt.current || !work.isCurrent(data)) return;
     const token = {};
     prompt.current = token; setConfirming(true);
     const finish = (confirmed: boolean) => {
@@ -243,7 +298,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       prompt.current = null; setConfirming(false);
       if (confirmed) { setPickerTrip(null); send(data, command); }
     };
-    Alert.alert(title, detail, [
+    Alert.alert(title, detail + draftNotice, [
       { text: copy.cancel, style: 'cancel', onPress: () => finish(false) },
       { text: label, onPress: () => finish(true) },
     ], { onDismiss: () => finish(false) });
@@ -255,15 +310,23 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   const tripTrucks = fuelTrucks.filter(truck => !tripsByTruck.has(truck.id));
   const canStartTrip = myCheckin?.availability === 'available' && tripTrucks.length > 0;
   const beginForm = (kind: Form['kind'], truckId = '', tripId = '') => {
-    if (!data || disabled || !work.isCurrent(data)) return;
+    if (!data || disabled || rideDraft || !work.isCurrent(data)) return;
     if (kind === 'trip' && !canStartTrip) return;
     if (kind === 'fuel' && !fuelTrucks.length) return;
-    setFormError(null); setForm({ kind, proof: data, truckId, tripId, unit: 'gallons', fields: {} });
+    // Reopening from Overview must preserve a subsequently selected unit.
+    if (form?.kind === kind && form.tripId === tripId && (tab !== 'trucks' || form.truckId === truckId)) return;
+    beforeDiscard(() => {
+      setFormError(null);
+      setForm({ kind, proof: data, draft: { initialTruck: truckId }, truckId, tripId, unit: 'gallons', fields: {} });
+    });
   };
-  const updateField = (key: string, value: string) => setForm(previous => previous ? { ...previous, fields: { ...previous.fields, [key]: value } } : null);
+  // Multiple keystrokes may share a render. Match the draft's identity,
+  // not the previous field values or just the board that opened it.
+  const updateField = (key: string, value: string) => setForm(previous => previous && previous.draft === form?.draft
+    ? { ...previous, fields: { ...previous.fields, [key]: value } } : previous);
   const odometerLabel = form?.kind === 'trip' ? copy.odometerStart : form?.kind === 'arrival' ? copy.odometerEnd : copy.odometer;
   const saveForm = (needsPickup = false) => {
-    if (!form || form.proof !== data || disabled) return;
+    if (!form || currentForm.current !== form || form.proof !== data || !work.isCurrent(data) || disabled) return;
     const fields = form.fields, checkin = data.checkins.find(row => row.driver_id === data.viewer.driver_id);
     try {
       let command: FleetOperationDraft;
@@ -309,6 +372,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   const driverPickupCard = (checkin: FleetCheckIn) => {
     const pickup = checkin.pickup;
     if (!data || !pickup) return null;
+    const ride = data.rides?.find(row => row.trip_id === pickup.trip_id && row.rider_driver_id === checkin.driver_id);
     const minutes = pickupWaitMinutes(data.as_of, pickup.requested_at);
     const target = { checkin_id: checkin.id, trip_id: pickup.trip_id };
     const close = (action: 'confirm_pickup' | 'cancel_pickup', label: string) =>
@@ -320,12 +384,100 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       </View>
       <Text style={styles.small}>{formatString(copy.pickupTime, { time: time(pickup.requested_at) })}</Text>
       <Text accessibilityLiveRegion="polite" style={styles.detail}>{pickupStatus(pickup.acknowledged_at)}</Text>
-      <Text style={styles.small}>{copy.pickupHint}</Text>
+      {data.rides && pickup.offers_allowed === false && <>
+        <Text style={styles.small}>{copy.pickupPrivate}</Text>
+        <Button label={copy.allowPickupOffer} disabled={disabled} onPress={() =>
+          confirmBoardAction(copy.allowPickupOffer, copy.pickupSharingDetail,
+            { ...target, mode: 'driver', action: 'allow_pickup_offer', sharing_confirmed: true })} />
+      </>}
+      {data.rides && pickup.offers_allowed === true && <Text style={styles.small}>{copy.pickupSharingOn}</Text>}
+      {ride && pickup.offers_allowed === true ? <RideSummary data={data} ride={ride} /> : <Text style={styles.small}>{copy.pickupHint}</Text>}
       {work.pickupUpdating && <Text style={styles.small}>{copy.pickupUpdating}</Text>}
       <View style={styles.actions}>
         <Button label={copy.confirmPickup} primary disabled={disabled} onPress={() => close('confirm_pickup', copy.confirmPickup)} />
-        <Button label={copy.cancelPickup} disabled={disabled} onPress={() => close('cancel_pickup', copy.cancelPickup)} />
+        <Button label={copy.cancelPickup} disabled={data.rides ? privacyDisabled : disabled} onPress={() => close('cancel_pickup', copy.cancelPickup)} />
       </View>
+    </View>;
+  };
+
+  const reservedTrips = new Set(data?.rides?.map(ride => ride.ride_trip_id));
+  // A truck can return to the same operator on the same shift after two key exchanges.
+  const drivingShifts = new Map(data?.checkins.filter(row => row.availability === 'on_trip' && !row.relief && !row.pickup)
+    .map(row => [row.driver_id, row]));
+  const rideShifts = new Map(data?.active_trips.map(row => [row.id, drivingShifts.get(row.driver_id)]));
+  const managerRide = (request: { checkinId: string; name: string | null; pickup: FleetPickup },
+    candidates: typeof stops[number]['trips']) => {
+    if (!data?.rides || mode !== 'manager' || data.viewer.role !== 'manager') return null;
+    const { checkinId, name, pickup } = request;
+    if (pickup.offers_allowed !== true) return <Text style={styles.small}>{copy.pickupPrivate}</Text>;
+    const rider = name || copy.unknownDriver;
+    const details = { rider, destination: pickup.destination };
+    const target = { mode: 'manager' as const, checkin_id: checkinId, trip_id: pickup.trip_id };
+    const ride = data.rides.find(row => row.trip_id === pickup.trip_id);
+    if (ride) return <View style={styles.handoffBox}>
+      <RideSummary data={data} ride={ride} />
+      <Button label={copy.withdrawPickup} disabled={disabled} accessibilityLabel={formatString(copy.withdrawPickupLabel, details)}
+        onPress={() => confirmBoardAction(copy.withdrawPickup, copy.rideEndsDetail,
+          { ...target, action: 'withdraw_pickup', ride_id: ride.id })} />
+    </View>;
+    const available = candidates.flatMap(trip => {
+      const shift = rideShifts.get(trip.id);
+      return shift && shift.relief_revision !== undefined && shift.id !== checkinId && !reservedTrips.has(trip.id)
+        ? [{ trip, checkin: shift.id, revision: shift.relief_revision }] : [];
+    });
+    if (!available.length) return null;
+    if (pickerTrip !== pickup.trip_id) return <Button label={copy.offerPickup} disabled={disabled}
+      accessibilityLabel={formatString(copy.offerLabel, details)}
+      onPress={() => { if (work.isCurrent(data)) setPickerTrip(pickup.trip_id); }} />;
+    return <View style={styles.picker}>
+      {available.map(({ trip, checkin, revision }) => {
+        const unit = trip.unit, driver = trip.driver || copy.unknownDriver;
+        return <Button key={trip.id} label={formatString(copy.pickupMatchUnit, { unit, driver })} disabled={disabled}
+          onPress={() => confirmBoardAction(copy.offerPickup, formatString(copy.offerDetail, { ...details, driver, unit }),
+            { ...target, action: 'offer_pickup', ride_trip_id: trip.id, ride_checkin_id: checkin, ride_relief_revision: revision })} />;
+      })}
+      <Button label={copy.cancel} onPress={() => setPickerTrip(null)} />
+    </View>;
+  };
+  const driverRide = (checkin: FleetCheckIn, trip: FleetOperationTrip) => {
+    if (!data?.rides || mode !== 'driver' || data.viewer.driver_id !== checkin.driver_id
+      || trip.driver_id !== checkin.driver_id || checkin.availability !== 'on_trip') return null;
+    const ride = data.rides.find(row => row.ride_trip_id === trip.id && row.driver_id === checkin.driver_id);
+    if (!ride) return <Text style={styles.small}>{copy.rideRefresh}</Text>;
+    const target = { mode: 'driver' as const, checkin_id: checkin.id, trip_id: ride.trip_id, ride_id: ride.id };
+    const rider = data.recent_trips.find(row => row.id === ride.trip_id && row.driver_id === ride.rider_driver_id
+      && row.status === 'completed')?.driver_name;
+    const draft = rideDraft?.proof === data && rideDraft.id === ride.id ? rideDraft : null;
+    const change = (key: 'minutes' | 'seats', value: string) => setRideDraft(previous =>
+      previous?.proof === data && previous.id === ride.id ? { ...previous, [key]: value, invalid: false } : previous);
+    const accept = () => {
+      if (!draft || disabled || !work.isCurrent(data)) return;
+      const minutes = Number(draft.minutes), seats = Number(draft.seats);
+      if (!/^[0-9]+$/.test(draft.minutes) || !/^[0-9]+$/.test(draft.seats)
+        || minutes < 1 || minutes > 180 || seats < 1 || seats > 12) {
+        setRideDraft({ ...draft, invalid: true }); return;
+      }
+      confirmBoardAction(copy.parkedAccept, formatString(copy.rideConsent, { minutes, seats }),
+        { ...target, action: 'accept_pickup_ride', parked_confirmed: true, eta_minutes: minutes, seats });
+    };
+    const decline = ride.accepted_at ? copy.cancelRide : copy.declineRide;
+    return <View style={styles.handoffBox}>
+      <Text style={styles.cardTitle}>{formatString(copy.pickupPlace, { destination: trip.destination })}</Text>
+      <Text style={styles.route}>{rider?.trim() || copy.riderUnavailable}</Text>
+      <RideSummary data={data} ride={ride} />
+      <Text style={styles.small}>{copy.rideEndHint}</Text>
+      {work.pickupUpdating && <Text style={styles.small}>{copy.pickupUpdating}</Text>}
+      {!ride.accepted_at && (draft ? <>
+        <Field label={copy.rideEtaLabel} value={draft.minutes} onChange={value => change('minutes', value)} numeric disabled={disabled} />
+        <Field label={copy.rideSeats} value={draft.seats} onChange={value => change('seats', value)} numeric disabled={disabled} />
+        {draft.invalid && <Text accessibilityRole="alert" style={styles.notice}>{copy.rideInvalid}</Text>}
+        <Button label={copy.parkedAccept} primary disabled={disabled} onPress={accept} />
+        <Button label={copy.cancel} onPress={() => setRideDraft(null)} />
+      </> : <Button label={copy.acceptRide} primary disabled={disabled || !!form} onPress={() => {
+        if (work.isCurrent(data)) setRideDraft({ proof: data, id: ride.id, minutes: '', seats: '', invalid: false });
+      }} />)}
+      {!draft && <Button label={decline} disabled={disabled || !!form} onPress={() => confirmBoardAction(decline, copy.rideEndsDetail,
+        { ...target, action: 'decline_pickup_ride' })} />}
     </View>;
   };
 
@@ -345,11 +497,11 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       })}</Text>
       {offer.accepted_at ? <Text style={styles.detail}>{copy.handoffNext}</Text>
         : <Button label={copy.acceptHandoff} primary disabled={disabled} onPress={() =>
-          confirmHandoff(copy.acceptHandoff, copy.acceptDetail, () => send(data, {
+          confirmHandoff(copy.acceptHandoff, copy.acceptDetail + draftNotice, () => send(data, {
             ...target, action: 'accept_handoff', parked_confirmed: true,
           }))} />}
       <Button label={copy.declineHandoff} disabled={disabled} onPress={() =>
-        confirmHandoff(copy.declineHandoff, copy.declineDetail, () => send(data, { ...target, action: 'decline_handoff' }))} />
+        confirmHandoff(copy.declineHandoff, copy.declineDetail + draftNotice, () => send(data, { ...target, action: 'decline_handoff' }))} />
       <Text style={styles.small}>{copy.assignmentEnds}</Text>
     </View>;
   };
@@ -367,7 +519,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       if (mode !== 'driver' || checkin.availability !== 'on_trip') return null;
       return <View style={styles.reliefBox}>
         <Button label={copy.requestRelief} disabled={disabled}
-          onPress={() => confirmParked(() => send(data, { mode: 'driver', action: 'request_relief', ...target, parked_confirmed: true }))} />
+          onPress={() => confirmParked(() => send(data, { mode: 'driver', action: 'request_relief', ...target, parked_confirmed: true }), draftNotice)} />
         <Text style={styles.small}>{copy.reliefHint}</Text>
       </View>;
     }
@@ -390,7 +542,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
             mode: 'manager', action: 'withdraw_handoff', checkin_id: checkin.id, trip_id: trip.id, handoff_id: offer.id,
           })} />
           : offer.accepted_at && <Button label={copy.completeHandoff} primary disabled={disabled}
-            onPress={() => confirmHandoff(copy.completeHandoff, copy.completeDetail, () => send(data, {
+            onPress={() => confirmHandoff(copy.completeHandoff, copy.completeDetail + draftNotice, () => send(data, {
               mode: 'driver', action: 'complete_handoff', checkin_id: checkin.id, trip_id: trip.id,
               handoff_id: offer.id, parked_confirmed: true,
             }))} />}
@@ -412,7 +564,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         : <>
           <Text style={styles.small}>{copy.reliefHint}</Text>
           <Button label={copy.closeRelief} disabled={disabled}
-            onPress={() => Alert.alert(copy.closeRelief, copy.reliefCloseDetail, [
+            onPress={() => Alert.alert(copy.closeRelief, copy.reliefCloseDetail + draftNotice, [
               { text: copy.cancel, style: 'cancel' },
               { text: copy.closeRelief, onPress: () => send(data, { mode: 'driver', action: 'close_relief', ...target }) },
             ])} />
@@ -429,7 +581,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       {!recent ? <Text style={styles.detail}>{checkin.location_sharing ? copy.noLocation : copy.locationOff}</Text> : <>
         <Text style={styles.detail}>{formatString(copy.locationTime, { time: time(position.observed_at) })}</Text>
         <Text style={styles.detail}>{formatString(copy.locationAccuracy, { meters: Math.round(position.accuracy_m) })}</Text>
-        <Button label={copy.openMap} disabled={disabled} onPress={() => { void (async () => {
+        <Button label={copy.openMap} disabled={disabled} onPress={() => beforeDiscard(async () => {
           const tappedAge = Date.now() - Date.parse(position.observed_at);
           if (!data || !work.isCurrent(data) || tappedAge < 0 || tappedAge > 15 * 60 * 1000) return;
           const updated = await work.revalidate(data);
@@ -442,7 +594,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           // A last-shared point is sent to Maps only after this explicit action.
           const url = 'https://maps.apple.com/?ll=' + encodeURIComponent(currentPosition.latitude + ',' + currentPosition.longitude);
           void Linking.openURL(url).catch(() => Alert.alert(copy.location, copy.locationUnavailable));
-        })(); }} />
+        }, copy.openMap)} />
       </>}
     </View>;
   };
@@ -515,7 +667,9 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
       </View>}
       <View style={styles.tabs} onLayout={({ nativeEvent: { layout } }) => { overviewTop.current = layout.y + layout.height; }}>
         {(['overview', ...(mode === 'manager' ? ['people'] : []), 'trucks', 'activity'] as Tab[]).map(key =>
-          <Button key={key} label={copy[key]} selected={tab === key} onPress={() => { setTab(key); setForm(null); setFormError(null); }} />)}
+          <Button key={key} label={copy[key]} selected={tab === key} onPress={() => {
+            if (key !== tab) beforeDiscard(() => setTab(key));
+          }} />)}
       </View>
       {tab === 'overview' && mode === 'manager' && <>
         {reliefQueue.length > 0 && <>
@@ -548,6 +702,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
             {!pickup.acknowledged_at && <Button label={copy.acknowledgePickup} primary disabled={disabled}
               accessibilityLabel={formatString(copy.pickupAckLabel, { driver: name || copy.unknownDriver, destination: stop.destination })}
               onPress={() => send(data, { mode: 'manager', action: 'acknowledge_pickup', checkin_id: checkinId, trip_id: pickup.trip_id })} />}
+            {managerRide({ checkinId, name, pickup }, stop.trips)}
           </View>)}
           {stop.trips.length ? <View style={styles.matches}>
             <Text style={styles.label}>{copy.pickupMatches}</Text>
@@ -571,22 +726,23 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           <View style={styles.shiftCard}><Badge label={shiftStatus(checkin)} highlighted={!!checkin} />
             <Text style={styles.small}>{copy.statusNote}</Text>
             {!checkin ? <Button label={copy.checkIn} primary disabled={disabled} onPress={() => send(data, { mode: 'driver', action: 'check_in', location_sharing: false })} /> : <>
+              {trip && driverRide(checkin, trip)}
               {incomingPanel(checkin)}
               {reliefPanel(checkin)}
               <View style={styles.actions}>
                 <Button label={copy.markAvailable} disabled={disabled || !!checkin.pickup || !!checkin.relief || checkin.availability !== 'break'}
-                  onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'available' })} />
+                  onPress={() => beforeDiscard(() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'available' }), copy.markAvailable)} />
                 <Button label={copy.takeBreak} disabled={disabled || checkin.availability !== 'available'}
-                  onPress={() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'break' })} />
+                  onPress={() => beforeDiscard(() => send(data, { mode: 'driver', action: 'set_availability', checkin_id: checkin.id, availability: 'break' }), copy.takeBreak)} />
                 <Button label={copy.checkOut} disabled={privacyDisabled} onPress={() => confirmBoardAction(copy.checkOut,
                   checkin.relief ? copy.checkoutRelief : checkin.pickup ? copy.checkoutPickup : copy.checkOutDetail,
                   { mode: 'driver', action: 'check_out', checkin_id: checkin.id }, copy.checkOutTitle)} />
               </View>
               {driverPickupCard(checkin)}
               <View style={styles.actions}>
-                {trip ? <Button label={copy.endTrip} primary disabled={disabled || !!checkin.relief} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
+                {trip ? <Button label={copy.endTrip} primary disabled={disabled || !!rideDraft || !!checkin.relief} onPress={() => beginForm('arrival', trip.truck_id, trip.id)} />
                   : <Button label={copy.startTrip} primary disabled={disabled || !canStartTrip} onPress={() => beginForm('trip')} />}
-                <Button label={copy.addFuel} disabled={disabled || !fuelTrucks.length} onPress={() => beginForm('fuel', fuelTruck?.id)} />
+                <Button label={copy.addFuel} disabled={disabled || !!rideDraft || !fuelTrucks.length} onPress={() => beginForm('fuel', fuelTruck?.id)} />
               </View>
               {!data.trucks.length ? <Text style={styles.detail}>{copy.noTrucks}</Text>
                 : !fuelTrucks.length ? <View style={styles.stats}><Stat label={copy.truckInactive} value={data.trucks.length} /></View>
@@ -597,13 +753,13 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
               {!checkin.location_sharing ? <Button label={copy.allowLocation} disabled={disabled} onPress={() => confirmBoardAction(copy.allow, copy.locationConsentDetail,
                 { mode: 'driver', action: 'set_location_sharing', checkin_id: checkin.id,
                   location_revision: checkin.location_revision, enabled: true }, copy.locationConsentTitle)} /> : <View style={styles.actions}>
-                <Button label={copy.updateLocation} disabled={disabled} onPress={() => { void work.perform(data, async isCurrent => {
+                <Button label={copy.updateLocation} disabled={disabled} onPress={() => beforeDiscard(() => { void work.perform(data, async isCurrent => {
                   const position = await requestFleetLocation(isCurrent);
                   if (position.status === 'cancelled') return null;
                   if (position.status !== 'ready') return { notice: position.status === 'denied' ? copy.locationDenied : copy.locationUnavailable };
                   return { command: { mode: 'driver', action: 'update_location', checkin_id: checkin.id,
                     location_revision: checkin.location_revision, ...position.location } };
-                }, { allowPermissionPause: true }); }} />
+                }, { allowPermissionPause: true }); }, copy.updateLocation)} />
                 <Button label={copy.stopLocation} disabled={privacyDisabled} onPress={() => send(data, { mode: 'driver', action: 'set_location_sharing', checkin_id: checkin.id,
                   location_revision: checkin.location_revision, enabled: false })} />
               </View>}
@@ -652,7 +808,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           {form.kind === 'fuel' && <>
             <Field label={copy.quantity} value={form.fields.quantity || ''} onChange={value => updateField('quantity', value)} numeric disabled={disabled} />
             <View style={styles.actions}>{(['gallons', 'liters'] as const).map(unit => <Button key={unit} label={copy[unit]} selected={form.unit === unit}
-              disabled={disabled} onPress={() => setForm(previous => previous ? { ...previous, unit } : null)} />)}</View>
+              disabled={disabled} onPress={() => setForm(previous => previous === form ? { ...previous, unit } : previous)} />)}</View>
             <Field label={copy.totalCost} value={form.fields.cost || ''} onChange={value => updateField('cost', value)} numeric disabled={disabled} />
           </>}
           <Field label={odometerLabel}
@@ -665,15 +821,18 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           <Button label={copy.requestPickup} disabled={disabled} onPress={() => saveForm(true)} />
         </>}
         <View style={styles.actions}><Button label={copy.save} primary disabled={disabled} onPress={() => saveForm()} />
-          <Button label={copy.cancel} disabled={work.busy} onPress={() => { setForm(null); setFormError(null); }} /></View>
+          <Button label={copy.cancel} disabled={work.busy} onPress={() => beforeDiscard(() => { setForm(null); setFormError(null); })} /></View>
       </View>}
     </>}
-    {!waitingCount && <Button label={copy.refresh} disabled={work.busy} onPress={work.refresh} />}
+    {!waitingCount && <Button label={copy.refresh} disabled={work.busy} onPress={() => beforeDiscard(work.refresh)} />}
     {work.pendingRetries.length > 0 && <><Text style={styles.small}>{copy.retryDetail}</Text>
       {work.pendingRetries.map(pending => <Button key={pending.requestId} label={pending.label} disabled={work.busy || pending.disabled}
         onPress={() => {
           const retry = () => { if (data && work.isCurrent(data)) void work.retryUncertain(pending.requestId); };
-          if (pending.action === 'request_relief') confirmParked(retry);
+          if (pending.action === 'allow_pickup_offer') confirmHandoff(copy.allowPickupOffer, copy.pickupSharingDetail, retry);
+          else if (pending.action === 'accept_pickup_ride') {
+            if (pending.rideConsent) confirmHandoff(copy.parkedAccept, pending.rideConsent, retry);
+          } else if (pending.action === 'request_relief') confirmParked(retry);
           else if (pending.action === 'accept_handoff') confirmHandoff(copy.acceptHandoff, copy.acceptDetail, retry);
           else if (pending.action === 'complete_handoff') confirmHandoff(copy.completeHandoff, copy.completeDetail, retry);
           else retry();
