@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url)), require = createReq
 const { BUNDLE_ID, simulatorTraceProfile } = require('./lib/simulator-trace-profile.cjs');
 const base = JSON.parse(readFileSync(join(root, 'app.json'))).expo;
 const production = { ...process.env };
-const gateKeys = ['EAS_BUILD_PROFILE', 'EAS_BUILD_PLATFORM', 'OCCULERT_SIMULATOR_TRACE', 'OCCULERT_SIMULATOR_PROFILE', 'OCCULERT_SIMULATOR_PLATFORM'];
+const gateKeys = ['OCCULERT_ROAD_PROFILE', 'EAS_BUILD_PROFILE', 'EAS_BUILD_PLATFORM', 'OCCULERT_SIMULATOR_TRACE', 'OCCULERT_SIMULATOR_PROFILE', 'OCCULERT_SIMULATOR_PLATFORM'];
 for (const key of gateKeys) delete production[key];
 const simulator = { ...production, EAS_BUILD_PROFILE: 'simulator-trace', EAS_BUILD_PLATFORM: 'ios', OCCULERT_SIMULATOR_TRACE: '1', OCCULERT_SIMULATOR_PROFILE: 'simulator-trace', OCCULERT_SIMULATOR_PLATFORM: 'ios' };
 function environment(env, work) {
@@ -227,4 +227,21 @@ test('actual production prebuild preserves phone Info.plist bytes; simulator exc
       assert.ok(readdirSync(join(directory, 'ios')).length > 0);
     } finally { rmSync(dirname(directory), { recursive: true, force: true }); }
   }
+});
+
+test('parked camera profile generates a distinct iOS app without Watch or simulator substitutions', () => {
+  const directory = stagedProject();
+  const profile = 'road-multicam-prototype';
+  const env = { ...production, EAS_BUILD_PROFILE: profile, EAS_BUILD_PLATFORM: 'ios',
+    ...JSON.parse(readFileSync(join(directory, 'eas.json'))).build[profile].env };
+  try {
+    run(directory, env, join(directory, 'node_modules/expo/bin/cli'), 'prebuild', '--platform', 'ios', '--no-install');
+    const ios = join(directory, 'ios');
+    const project = readFileSync(join(ios, 'OcculertCameraLab.xcodeproj/project.pbxproj'), 'utf8');
+    assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER = "?com\.occulert\.app\.cameralab"?;/);
+    const plist = readFileSync(join(ios, 'OcculertCameraLab', 'Info.plist'), 'utf8');
+    assert.match(plist, /<key>OcculertCameraLab<\/key>\s*<true\/>/);
+    assert.doesNotMatch(plist, /OcculertSimulatorTrace/);
+    assert.ok(!existsSync(join(ios, 'OcculertWatch')));
+  } finally { rmSync(dirname(directory), { recursive: true, force: true }); }
 });
