@@ -479,6 +479,48 @@ ${receiver}
       await TestClock.advance(to:5_000); assertTimes([])
     }
     pass("critical sent before authoritative reopen or stop cannot play a late one-shot")
+    for level in ["alert", "watch", "tracking", "critical"] {
+      for offset in [-1.0, 0.0] {
+        let s = fixture(active:true); status(s, running:false)
+        await TestClock.advance(to:100)
+        alert(s, at:100_000 + offset, level:level)
+        await TestClock.advance(to:1_000)
+        precondition(WKInterfaceDevice.current().pulses.isEmpty, "late feedback after stop: \(level)")
+        precondition(s.lastLevel == level, "the latest alert should remain visible")
+      }
+    }
+    pass("a stop silences every incoming alert at or before its timestamp")
+    do {
+      let s = fixture(active:true); alert(s, level:"alert")
+      await TestClock.advance(to:200); status(s, running:false)
+      await TestClock.advance(to:500); assertTimes([0], kind:.notification)
+      status(s); alert(s, level:"alert")
+      await TestClock.advance(to:1_000); assertTimes([0,500,950], kind:.notification)
+      pass("stop cancels the second standard tap and a new session can alert")
+    }
+    do {
+      let s = fixture(active:true); alert(s, level:"alert")
+      await TestClock.advance(to:200); status(s, at:99_999, running:false)
+      await TestClock.advance(to:500); assertTimes([0,450], kind:.notification)
+      pass("an older stop does not silence a newer standard alert")
+    }
+    do {
+      let s = fixture(active:true); alert(s, level:"alert")
+      await TestClock.advance(to:200); status(s, at:160_000, running:false)
+      await TestClock.advance(to:500); assertTimes([0], kind:.notification)
+      precondition(s.lastStatusAt == 0 && s.monitoringState == "stale")
+      alert(s, level:"alert")
+      await TestClock.advance(to:1_000); assertTimes([0,500,950], kind:.notification)
+      pass("a future stop silences a pending tap without blocking a fresh alert")
+    }
+    do {
+      let s = fixture(); status(s, running:false); alert(s, level:"tracking")
+      precondition(center.callbacks.isEmpty && center.requests.isEmpty)
+      await TestClock.advance(to:100); alert(s, level:"tracking")
+      center.release(); await TestClock.flush()
+      precondition(center.requests.count == 1 && center.requests[0].identifier == "occulert-alert-100100")
+      pass("background notification lookup starts only for alerts newer than the stop")
+    }
     for stopped in [false, true] {
       let s = fixture(active:true); status(s); alert(s)
       await TestClock.advance(to:200)
@@ -534,7 +576,7 @@ for (const version of ['5', '6']) {
       const result = spawnSync(executable, [], { encoding: 'utf8', timeout: 10000 });
       assert.equal(result.error, undefined, result.error?.message);
       assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-      const scenarios = version === '6' ? 35 : 37;
+      const scenarios = version === '6' ? 40 : 42;
       assert.equal(result.stdout.match(/^PASS /gm)?.length, scenarios, result.stdout);
       assert.match(result.stdout, new RegExp(`SCENARIOS ${scenarios}`));
     } finally {

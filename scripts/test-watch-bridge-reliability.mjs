@@ -106,6 +106,98 @@ function result(observation) {
 const alertPayload = { level: 'alert', perclos: 0.4567, at: 1_800_000_000_000 };
 const monitoringPayload = { running: true, state: 'open', fatigueScore: 10, perclos: 0.1, sessionTime: 5, at: alertPayload.at };
 
+for (const running of [false, true]) {
+  test(`a delayed connection check cannot replace a newer ${running ? 'restart' : 'stop'} on either Watch channel`, async () => {
+    const f = watchFixture(), delayed = deferred();
+    f.answers.getReachability = () => delayed.promise;
+    const older = observe(f.api.sendMonitoringStatusToWatch({ ...monitoringPayload, running: !running }));
+    await f.clock.advance(500);
+    f.answers.getReachability = () => Promise.resolve(true);
+    const latest = { ...monitoringPayload, running, at: f.clock.Date.now() };
+    const sent = await f.api.sendMonitoringStatusToWatch(latest);
+    assert.equal(sent.accepted, true);
+    delayed.resolve(true);
+    await flush();
+    const expected = [createWatchMonitoringMessage(latest)];
+    assert.deepEqual(plain(f.contexts), expected);
+    assert.deepEqual(plain(f.messages), expected);
+    assert.deepEqual(result(older), noDelivery);
+    assert.equal(f.clock.timers.size, 0);
+  });
+}
+
+test('a failed stop lookup cannot release a pending running update', async () => {
+  const f = watchFixture(), delayed = deferred();
+  f.answers.getReachability = () => delayed.promise;
+  const running = observe(f.api.sendMonitoringStatusToWatch(monitoringPayload));
+  await f.clock.advance(500);
+  f.answers.getReachability = () => Promise.reject(new Error('disconnected'));
+  const stop = await f.api.sendMonitoringStatusToWatch({ ...monitoringPayload, running: false, at: f.clock.Date.now() });
+  assert.deepEqual(plain(stop), noDelivery);
+  delayed.resolve(true);
+  await flush();
+  assert.deepEqual(result(running), noDelivery);
+  assert.equal(f.contexts.length, 0);
+  assert.equal(f.messages.length, 0);
+});
+
+test('a readiness check cannot suppress a pending stop for a paired, unreachable Watch', async () => {
+  const f = watchFixture(), delayed = deferred();
+  f.answers.getIsPaired = () => Promise.resolve(true);
+  f.answers.getIsWatchAppInstalled = () => Promise.resolve(true);
+  f.answers.getReachability = () => delayed.promise;
+  const stop = observe(f.api.sendMonitoringStatusToWatch({ ...monitoringPayload, running: false }));
+  await f.clock.advance(500);
+  f.answers.getReachability = () => Promise.resolve(true);
+  await f.api.getWatchStatus();
+  delayed.resolve(false);
+  await flush();
+  assert.deepEqual(result(stop), { ...noDelivery, accepted: true });
+  assert.deepEqual(f.contexts.map(message => message.state), ['stopped']);
+  assert.equal(f.messages.length, 0);
+});
+
+for (const reachable of [false, true]) {
+  test(`a slow status preserves a newer saved alert and uses only the live channel when reachable=${reachable}`, async () => {
+    const f = watchFixture(), delayed = deferred();
+    f.answers.getIsPaired = () => Promise.resolve(true);
+    f.answers.getIsWatchAppInstalled = () => Promise.resolve(true);
+    f.answers.getReachability = () => delayed.promise;
+    const status = observe(f.api.sendMonitoringStatusToWatch(monitoringPayload));
+    await f.clock.advance(500);
+    f.answers.getReachability = () => Promise.resolve(reachable);
+    f.liveReply = 'error';
+    const alert = await f.api.sendAlertToWatch({ ...alertPayload, at: f.clock.Date.now() });
+    assert.equal(alert.acknowledged, false);
+    assert.equal(alert.accepted, true);
+    delayed.resolve(reachable);
+    await flush();
+    assert.deepEqual(result(status), { ...noDelivery, accepted: reachable, reachable });
+    assert.deepEqual(f.contexts.map(message => message.type), ['occulert-alert']);
+    assert.deepEqual(f.messages.map(message => message.type),
+      reachable ? ['occulert-alert', 'occulert-status'] : ['occulert-alert']);
+
+    await f.clock.advance(100);
+    await f.api.sendMonitoringStatusToWatch({ ...monitoringPayload, running: false, at: f.clock.Date.now() });
+    assert.equal(f.contexts.at(-1).state, 'stopped', 'a subsequent stop can replace the alert');
+  });
+}
+
+test('a failed alert context write leaves the pending status fallback available', async () => {
+  const f = watchFixture(), delayed = deferred();
+  f.answers.getReachability = () => delayed.promise;
+  const status = observe(f.api.sendMonitoringStatusToWatch(monitoringPayload));
+  await f.clock.advance(500);
+  f.answers.getReachability = () => Promise.resolve(true);
+  f.contextFails = true;
+  await f.api.sendAlertToWatch({ ...alertPayload, at: f.clock.Date.now() });
+  f.contextFails = false;
+  delayed.resolve(true);
+  await flush();
+  assert.equal(result(status).accepted, true);
+  assert.equal(f.contexts.at(-1).type, 'occulert-status');
+});
+
 for (const contextFails of [false, true]) {
   test(`a positive live reply is accepted despite false status flags and context failure=${contextFails}`, async () => {
     const f = watchFixture();
