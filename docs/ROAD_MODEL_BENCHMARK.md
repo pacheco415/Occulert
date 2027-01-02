@@ -1,18 +1,154 @@
-# Road model benchmark: synthetic fixtures only
+# Road model benchmark
 
-This harness checks scoring and provenance contracts using hand-authored scalar
-fixtures and synthetic predictions. **All results are synthetic-only.** No road
-clip or candidate model is loaded, downloaded or executed. There is no measured
-road accuracy, on-device latency, model size, speed, distance, time to collision
-or safety result.
+Use this offline tool to score lane and lead-vehicle predictions against
+independent frame labels. The original synthetic example exercises the scoring
+rules. A separate importer accepts scalar outputs from an authorized device run.
+Both paths run on Node 24 without a camera, model, media file or network request.
 
-Task 3.3 in the [vision roadmap](VISION_ROADMAP.md#task-33--road-model-evaluation-harness)
-proposes later evaluation of authorized, independently labeled road clips. This
-fixture implementation prepares part of that work; it does not complete the
-data, model or physical-device evidence gates. It adds no app integration,
-capture, permissions, alerts or native build.
+**Evidence status** — Only fictional examples have been exercised here. A real
+candidate, authorized clips, independent labels, device timings and physical
+testing remain open in [vision roadmap task 3.3](VISION_ROADMAP.md#task-33--road-model-evaluation-harness).
+The tool has no app integration and cannot authorize changes to alerts.
 
-## Run the fixture
+## Import an authorized run
+
+Keep data, signed records, exports, bundles and reports in a restricted directory
+outside the repository. Use opaque record IDs. Leave out names, precise locations,
+device serial numbers, file paths, images, weights and raw motion. Check consent,
+retention terms and the model and clip agreements before every run. Stop using
+data if authorization changes. The validator checks declarations and references.
+A reviewer must verify the underlying documents and artifact bytes separately.
+
+Use a new output name for each command. The importer writes a private file,
+rejects overwrites and sends no prediction rows to the console.
+
+```bash
+node benchmark/import-road-predictions.mjs \
+  --manifest "$ROAD_DIR/labels.json" --export "$ROAD_DIR/device.json" \
+  --json "$ROAD_DIR/bundle.json"
+node benchmark/import-road-predictions.mjs \
+  --manifest "$ROAD_DIR/labels.json" --export "$ROAD_DIR/device.json" \
+  --check "$ROAD_DIR/bundle.json"
+node benchmark/run-road-model-benchmark.mjs \
+  --input "$ROAD_DIR/bundle.json" --split test --json "$ROAD_DIR/report.json"
+```
+
+### Freeze the labels and reviews
+
+Start with the [scalar fields below](#synthetic-input-contract). Use
+`schemaVersion: 1`, `kind: "road-label-manifest"`, `purpose`, `dataset`,
+`evaluation`, `models` and `clips` only. Set `purpose` to `contract-test` for
+software checks or `device-evaluation` for measurements. The export must use
+the same purpose. Freeze source groups, split, labels, conditions and
+alignment before exporting predictions. Set the dataset origin to
+`independent-road-labels` and its license to the reviewed agreement ID.
+Record IDs and license IDs use 1–64 ASCII letters, digits, dots, underscores
+or hyphens. Start each with a letter, digit or underscore.
+
+Every clip must have both fields below. Keep the matching records separately.
+These fragments illustrate the format with fictional IDs.
+
+```json
+{
+  "consent": { "status": "granted", "recordId": "example-consent-01" },
+  "license": {
+    "id": "example-data-license",
+    "recordId": "example-rights-01",
+    "commercialEvaluation": true
+  }
+}
+```
+
+For each model use `origin: "device-export"`, the original license identifier,
+positive `declaredSizeBytes`, the lowercase SHA-256 of the actual weights as
+`artifactSha256` and a `clearance` object. Both clearance paths require
+`recordId`, `commercialEvaluation: true` and the same `artifactSha256` as the model.
+
+- `basis: "standard"` accepts exactly `MIT`, `Apache-2.0`, `BSD-2-Clause` and
+  `BSD-3-Clause` with explicit review of the weights. This narrow project
+  allowlist makes no determination of rights.
+- All other terms require `basis: "owner-agreement"` and a separate named
+  `commercialLicense` in the form `LicenseRef-Commercial-VendorAgreement`.
+  The record must identify the owner-approved agreement covering those weights.
+  A boolean alone cannot override an unlisted license.
+
+### Export device predictions
+
+Write a version 1 `road-device-export` with `manifestSha256` computed from the
+exact UTF-8 label file bytes, a `run` object and a `frames` array. Each digest
+is 64 lowercase hexadecimal characters. Use the same model artifact hashes on
+the device. A device integration supplies these scalars separately.
+
+Example `run` for a software check. For actual measurements use
+`purpose: "device-evaluation"` and record the device class, OS version, build and
+runtime as bounded identifiers.
+
+```json
+{
+  "purpose": "contract-test",
+  "deviceClass": "lab",
+  "osVersion": "1",
+  "build": "test-build",
+  "runtime": "test-runtime",
+  "timingScope": "monotonic-inference-us"
+}
+```
+
+Each exported row contains exactly `modelId`, `artifactSha256`, `clipId`,
+`frameId`, clip-relative `atMs`, `result`, `startedUs` and `finishedUs`. Use
+nonnegative safe integers from one monotonic clock immediately before inference
+and at output availability. Duration must be positive and at most 60 seconds.
+The importer converts the difference to `measuredLatencyMs`, copies lighting and
+weather from the matching clip and drops both clock readings. It rejects
+misaligned timestamps, duplicate keys, stale artifacts, unknown fields and
+invalid geometry. Missing rows stay missing. Use `unavailable` for a timed
+attempt without usable output.
+
+The converted `authorized-road-clips` bundle retains the dataset, evaluation,
+models and clips. It adds `predictions` and a `run` with the supplied metadata
+plus `manifestSha256`, `exportSha256` and `importerSha256`. The scorer rechecks
+the entire bundle before selecting a split. Each file, including the combined
+bundle, must fit within 2 MiB. Use smaller batches when necessary, retaining
+the same source-group split across every batch.
+
+### Verify a saved import
+
+The importer adds `importSha256` to the bundle and the scorer records it in
+provenance. It covers every other field, including the run purpose, original
+hashes, consent references, labels and timing values. The scorer recomputes
+it before selecting a split. Whitespace and JSON object key order may change.
+Changes to values or array order require a fresh import. Reimport any draft
+bundles created before this field was added.
+
+Anyone can recompute a checksum. For an independent comparison, retain the
+original files separately and use `--check` with the same importer revision.
+It rebuilds the expected bundle in memory, compares the two validated
+checksums and exits with a failure on mismatch. It writes no files.
+
+### Read the results
+
+A `road-import-contract-report` marks test timings and declarations as fictional.
+An `authorized-road-clips-report` summarizes supplied device timing by model,
+lighting and weather. Keep frame counts, omissions and latency sample counts
+beside every rate. The runner itself performs no inference or timing, so
+`realModelsExecuted` and `onDeviceLatencyMeasured` remain false. It reports
+declared artifact digests and sizes separately from verified fields, which
+remain null. Consent and clearance record IDs stay out of the report. Retain
+the original files separately to check the hashes. The bundle alone cannot
+authenticate approvals or prove that a run occurred.
+
+For each imported model, `slices.lightingWeather` shows all 20 combinations
+in the selected split. Check night rain separately even if overall night
+and overall rain results look good. Each cell shows the number of clips,
+distinct source groups, labeled frames, misses, coverage and timing.
+Multiple clips may come from the same recording. The report omits group IDs.
+
+An empty combination has zero clips and null rates. If labels exist but a
+model returned no predictions, coverage is zero and every positive label
+counts as a miss. Latency stays unknown. Training clips never fill gaps in
+a test report. These cells describe the supplied inputs only.
+
+## Run the synthetic fixture
 
 Use Node 24 from the repository root:
 
@@ -37,7 +173,7 @@ The only evaluation input is the supplied JSON. Provenance reads the scorer
 sources and uses fixed Git metadata commands; it does not fetch a URL, execute
 a model, open media or resolve paths declared inside the fixture.
 
-## Input contract
+## Synthetic input contract
 
 The JSON bundle has `schemaVersion: 1` and `kind: "synthetic-road-fixture"`.
 Validation covers the entire bundle before split selection, so selecting one
@@ -129,8 +265,7 @@ statistics. Keep support counts beside rates. A rate with no denominator is
   available present/absent outputs, not unavailable or omitted outputs.
 
 Coverage and missing-output counts remain visible rather than silently dropping
-hard cases. These are per-frame fixture counts; adjacent frames are not
-independent road events, people or drives.
+hard cases. Adjacent frames can belong to the same road event, person or drive.
 
 `simulatedLatencyMs` summarizes only numbers supplied in prediction rows.
 Explicit `null` timing is missing timing; an omitted prediction is counted as
@@ -142,7 +277,7 @@ fictional metadata. Report metadata labels this
 `verifiedArtifactSha256` as `null`. `metadataSha256` hashes the declaration,
 not a model artifact.
 
-## Provenance and rights
+## Synthetic provenance and rights
 
 The report has `kind: "synthetic-road-contract-report"`. Its `evidence` states
 `syntheticFixtureOnly: true`, with `realModelsExecuted`,
@@ -166,7 +301,7 @@ substantive inputs and source should reproduce substantive results; report
 timestamps may differ. A hash identifies bytes. It does not verify a license,
 consent, label quality, model origin or declared size.
 
-The schema accepts bounded license text as an **unverified declaration**; it
+The synthetic schema accepts bounded license text as an **unverified declaration**; it
 does not check rights. The checked-in fixture uses `license: "NOASSERTION"` for
 its dataset, clips and models. These declarations make no assertion of actual
 rights or consent approval. They grant no permission to use a real dataset or
@@ -186,7 +321,9 @@ The coverage target is each documented scoring and input invariant:
 | Input integrity | Rejection checks for schema/types, bounded numbers and collections, references, duplicates and split leakage before filtering. |
 | CLI and provenance | Integration checks for exact byte/config/source hashes, execution from another directory, invalid UTF-8/oversize/flags, bounded diagnostics and preservation of existing output files. |
 
-The example must run and the registered root verification target must pass.
+The import tests create temporary fictional records and exercise both model tasks,
+consent withdrawal, commercial clearance, split leakage, frame alignment and
+clock rejection. Run them with the same root verification target.
 These checks validate software behavior only; the model, data and device gaps
 below remain open.
 
