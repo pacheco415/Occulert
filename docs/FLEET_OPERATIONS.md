@@ -37,6 +37,21 @@ role. An account's owned fleet and joined driver fleet may differ; manager and
 driver contexts are resolved independently by the server. Client-supplied
 mode and IDs cannot grant access. No account or test fleet is combined.
 
+### Find a driver in People
+
+Managers can filter the loaded roster by **All drivers**, **Checked in** or
+**Available**. Search by part of a driver's name or their current truck number.
+Each count reflects the search. Clear the search to keep the selected filter
+and see its full count. A driver assigned to a pending handoff stays checked in
+but leaves Available. The replacement picker uses the same availability rules.
+Drivers waiting for relief are counted separately from ordinary breaks.
+
+Search runs on the current board. It never searches shared locations, old
+trips or notes, and does not open Maps or start a location request. Dispatch
+updates refresh the results without clearing the search. Leaving People or
+changing accounts clears the search and filter. Availability is a work status
+and gives no assurance of fitness to drive.
+
 ### Foreground dispatch updates
 
 On the native manager screen, **Start dispatch updates** checks the board
@@ -416,6 +431,7 @@ unverified until exercised on that binary.
 | Owner and driver accounts | Owner sees work board and invitations; joined driver sees My shift. An unjoined or signed-out account gets clear guidance. |
 | Two accounts/fleets | Switch accounts with open forms, dialogs and delayed responses; former data stays cleared and no prepared write reaches the new fleet. |
 | Check-in and availability | Check in once; manager refresh sees the driver. Available/break changes appear accurately. Check-out removes the open shift. |
+| People search and filters | Compare Checked in and Available with Overview. Search by driver name and current unit. With dispatch updates on, assign a handoff from a second manager session and verify that the replacement leaves Available on refresh. Confirm VoiceOver reads counts and selection. Leave People and verify that it opens again with a blank search and all drivers. |
 | Pickup after arrival | At a parked drop-off request pickup. The truck becomes free. Only the owner and requesting driver see the request. With manager dispatch updates on, acknowledge it and check the separate waiting count. Leave the driver's Overview open for the next check. Verify the acknowledgment appears without manual refresh, confirm boarding and check that the count clears on the next manager check. The driver stays on break. |
 | Shared pickup stop | Request two pickups with the same destination and start a third driver's trip to that stop. Verify a single match on the manager board, two independent acknowledgments and no match on the driver screen. Ending that trip removes the match on refresh. |
 | Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |

@@ -4,6 +4,35 @@ import { compareFleetTimes, stopKey } from './fleetPickupStops.ts';
 const days = { rangeAll: 0, rangeDay: 1, rangeWeek: 7, rangeMonth: 30 } as const;
 export type ActivityPeriod = keyof typeof days;
 
+/** Keep the overview, People and the replacement picker on the same board. */
+export function managerRoster(data: FleetOperationsSnapshot) {
+  if (data.viewer.role !== 'manager') return [];
+  const shifts = new Map(data.checkins.map(row => [row.driver_id, row]));
+  const trips = new Map(data.active_trips.map(row => [row.driver_id, row]));
+  const units = new Map(data.trucks.map(row => [row.id, row.unit_number]));
+  const assigned = new Set((data.handoffs ?? []).filter(row => !row.completed_at).map(row => row.to_driver_id));
+  return data.drivers.map(driver => {
+    const checkin = shifts.get(driver.id);
+    const trip = trips.get(driver.id);
+    const unit = trip && units.get(trip.truck_id);
+    const available = driver.active && checkin?.availability === 'available'
+      && !checkin.pickup && !checkin.relief && !trip && !assigned.has(driver.id);
+    return { driver, checkin, trip, unit, available };
+  });
+}
+
+/** Match only the roster name and current unit. Never search locations or trip history. */
+export function rosterGroups(rows: ReturnType<typeof managerRoster>, search: string) {
+  const query = stopKey(search);
+  const allDrivers = query ? rows.filter(({ driver, unit }) =>
+    stopKey(driver.name ?? '').includes(query) || stopKey(unit ?? '').includes(query)) : rows;
+  return {
+    allDrivers,
+    checkedIn: allDrivers.filter(row => row.checkin),
+    available: allDrivers.filter(row => row.available),
+  };
+}
+
 function fuelTotals(rows: FleetFuelEntry[]) {
   const totals = { gallons: 0, liters: 0, withAmount: 0, cost: 0, withCost: 0 };
   for (const row of rows) {
