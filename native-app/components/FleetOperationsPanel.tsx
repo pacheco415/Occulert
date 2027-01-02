@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { fleetActivity, recentFleetStops, type ActivityPeriod } from '../lib/fleetActivity';
+import { fleetActivity, managerRoster, recentFleetStops, rosterGroups, type ActivityPeriod } from '../lib/fleetActivity';
 import { useRouter } from 'expo-router';
 import { colors } from '../constants/theme';
 import { formatString, strings } from '../lib/strings';
@@ -78,20 +78,17 @@ function RideSummary({ data, ride }: { data: FleetOperationsSnapshot; ride: Flee
   </View>;
 }
 
-function ReplacementPicker({ data, disabled, assign, cancel }: {
-  data: FleetOperationsSnapshot; disabled: boolean; cancel: () => void;
+type Roster = ReturnType<typeof managerRoster>;
+
+function ReplacementPicker({ roster, disabled, assign, cancel }: {
+  roster: Roster; disabled: boolean; cancel: () => void;
   assign: (replacementCheckinId: string, name: string) => void;
 }) {
   const [search, setSearch] = useState('');
-  const unavailable = new Set(data.active_trips.map(trip => trip.driver_id));
-  for (const entry of data.handoffs ?? []) if (!entry.completed_at) unavailable.add(entry.to_driver_id);
-  const shifts = new Map(data.checkins.filter(row => row.availability === 'available' && !row.pickup && !row.relief)
-    .map(row => [row.driver_id, row]));
   const query = search.trim().toLocaleLowerCase();
-  const candidates = data.drivers.flatMap(row => {
-    const shift = shifts.get(row.id);
-    const name = row.name?.trim() || copy.unknownDriver;
-    if (!row.active || !shift || unavailable.has(row.id) || !name.toLocaleLowerCase().includes(query)) return [];
+  const candidates = roster.flatMap(({ driver, checkin: shift, available }) => {
+    const name = driver.name?.trim() || copy.unknownDriver;
+    if (!available || !shift || !name.toLocaleLowerCase().includes(query)) return [];
     return [{ id: shift.id, name, label: formatString(copy.replacementShift, { driver: name, time: time(shift.checked_in_at) }) }];
   });
   return <View style={styles.picker}>
@@ -101,6 +98,41 @@ function ReplacementPicker({ data, disabled, assign, cancel }: {
       onPress={() => assign(item.id, item.name)} />)}
     <Button label={copy.cancel} onPress={cancel} />
   </View>;
+}
+
+// Dispatch refreshes replace rows, never the local search. Leaving People
+// unmounts this component, discarding both the text and the selected filter.
+function ManagerPeople({ roster, shiftStatus, sharedLocation }: {
+  roster: Roster; shiftStatus: (row?: FleetCheckIn) => string;
+  sharedLocation: (row: FleetCheckIn) => React.ReactNode;
+}) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<keyof ReturnType<typeof rosterGroups>>('allDrivers');
+  if (!roster.length) return <Text style={styles.detail}>{copy.noPeople}</Text>;
+  const groups = rosterGroups(roster, search);
+  return <>
+    <View style={styles.field}>
+      <Text style={styles.label}>{copy.searchPeople}</Text>
+      <TextInput accessibilityLabel={copy.searchPeople} value={search} onChangeText={setSearch} autoCorrect={false}
+        autoCapitalize="none" maxLength={160} returnKeyType="search" style={styles.input} />
+      {!!search && <Button label={copy.clearUnit} onPress={() => setSearch('')} />}
+    </View>
+    <View style={styles.tabs}>
+      {(['allDrivers', 'checkedIn', 'available'] as const).map(key =>
+        <Button key={key} label={formatString(copy.rosterCount, { label: copy[key], count: groups[key].length })}
+          selected={filter === key} onPress={() => setFilter(key)} />)}
+    </View>
+    <Text style={styles.small}>{copy.statusNote}</Text>
+    {!groups[filter].length && <Text accessibilityLiveRegion="polite" style={styles.detail}>{copy.noPeopleMatch}</Text>}
+    {groups[filter].map(({ driver, checkin, trip, unit }) => <View key={driver.id} style={styles.card}>
+      <View style={styles.row}><Text style={styles.cardTitle}>{driver.name || copy.unknownDriver}</Text>
+        <Badge label={driver.active ? shiftStatus(checkin) : copy.rosterInactive} highlighted={!!checkin} /></View>
+      {checkin && <Text style={styles.small}>{time(checkin.checked_in_at)}</Text>}
+      {trip && <><Text style={styles.detail}>{unit || copy.unknownTruck}</Text>
+        <Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text></>}
+      {checkin && sharedLocation(checkin)}
+    </View>)}
+  </>;
 }
 
 // Keep the query local to the visible board. Dispatch can replace the data
@@ -482,6 +514,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
   };
 
   const handoffs = data?.handoffs ?? [];
+  const roster = data && mode === 'manager' ? managerRoster(data) : [];
   const offers = handoffs.filter(row => !row.completed_at);
   const incoming = (driverId: string) => offers.find(row => row.to_driver_id === driverId);
   const shiftStatus = (row?: FleetCheckIn) => row && incoming(row.driver_id) ? copy.incomingHandoff : availability(row);
@@ -550,7 +583,7 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
         <Text style={styles.detail}>{relief.acknowledged_at
           ? formatString(copy.reliefSeen, { time: time(relief.acknowledged_at) }) : copy.reliefWaiting}</Text>
         {mode === 'manager' && data.handoffs && relief.acknowledged_at && (pickerTrip === trip.id
-          ? <ReplacementPicker data={data} disabled={disabled} cancel={() => setPickerTrip(null)}
+          ? <ReplacementPicker roster={roster} disabled={disabled} cancel={() => setPickerTrip(null)}
             assign={(replacement_checkin_id, name) => confirmBoardAction(copy.assignRelief,
               formatString(copy.assignDetail, { driver: name, unit }),
               { mode: 'manager', action: 'assign_relief', ...target, replacement_checkin_id })} />
@@ -676,10 +709,10 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           <Text accessibilityRole="header" style={styles.heading}>{copy.reliefTitle}</Text>
           {reliefQueue.map(reliefPanel)}
         </>}
-        <View style={styles.stats}><Stat label={copy.checkedIn} value={data.checkins.length} />
-          <Stat label={copy.available} value={data.checkins.filter(row => row.availability === 'available' && !incoming(row.driver_id)).length} />
+        <View style={styles.stats}><Stat label={copy.checkedIn} value={roster.filter(row => row.checkin).length} />
+          <Stat label={copy.available} value={roster.filter(row => row.available).length} />
           {offers.length > 0 && <Stat label={copy.incomingHandoff} value={offers.length} />}
-          <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break' && !row.pickup).length} />
+          <Stat label={copy.onBreak} value={data.checkins.filter(row => row.availability === 'break' && !row.pickup && !row.relief).length} />
           <Stat label={copy.waitingPickup} value={waitingCount} />
           <Stat label={copy.activeTrucks} value={data.active_trips.length} /></View>
         <Text style={styles.small}>{copy.statusNote}</Text>
@@ -768,21 +801,8 @@ export function FleetOperationsPanel({ mode, expectedFleetId, managerLayout, onR
           {trip && tripCard(trip)}
         </>;
       })()}
-      {tab === 'people' && mode === 'manager' && <>
-        {!data.drivers.length && <Text style={styles.detail}>{copy.noPeople}</Text>}
-        {data.drivers.map(driver => {
-          const checkin = data.checkins.find(row => row.driver_id === driver.id);
-          const trip = data.active_trips.find(row => row.driver_id === driver.id);
-          return <View key={driver.id} style={styles.card}>
-            <View style={styles.row}><Text style={styles.cardTitle}>{driver.name || copy.unknownDriver}</Text>
-              <Badge label={driver.active ? shiftStatus(checkin) : copy.rosterInactive} highlighted={!!checkin} /></View>
-            {checkin && <Text style={styles.small}>{time(checkin.checked_in_at)}</Text>}
-            {trip && <><Text style={styles.detail}>{data.trucks.find(row => row.id === trip.truck_id)?.unit_number || copy.unknownTruck}</Text>
-              <Text style={styles.route}>{formatString(copy.tripRoute, { origin: trip.origin, destination: trip.destination })}</Text></>}
-            {checkin && sharedLocation(checkin)}
-          </View>;
-        })}
-      </>}
+      {tab === 'people' && mode === 'manager' && data.viewer.role === 'manager' &&
+        <ManagerPeople key={data.fleet.id} roster={roster} shiftStatus={shiftStatus} sharedLocation={sharedLocation} />}
       {tab === 'trucks' && <>
         {mode === 'manager' && <Button label={copy.addTruck} primary disabled={disabled} onPress={() => beginForm('truck')} />}
         {!data.trucks.length && <Text style={styles.detail}>{copy.noTrucks}</Text>}
