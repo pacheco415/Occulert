@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { runSessionStartQuotaConcurrency } from './lib/session-start-quota-concurrency.mjs';
 import { runAccountWriteQuotaConcurrency } from './lib/account-write-quota-concurrency.mjs';
+import { runPickupRideConcurrency } from './lib/pickup-ride-concurrency.mjs';
 const runtime=process.env.OCCULERT_PG_TEST_RUNTIME;
 if(!runtime||!isAbsolute(runtime))throw new Error('Set OCCULERT_PG_TEST_RUNTIME to an absolute local directory containing pinned pg (and embedded PostgreSQL unless OCCULERT_PG_BIN is set). No remote database is supported.');
 const require=createRequire(join(runtime,'package.json'));
@@ -123,6 +124,7 @@ try{
  assert.equal(admissions.filter(r => !r.allowed && r.error === 'fleet_question_monthly_limit').length,worker.length-1);
  assert.equal((await admin.query("select write_count from account_write_rate_limits where user_id=$1 and operation='fleet_ask'",[owner])).rows[0].write_count,1);
  pass('Only one simultaneous submission can take the last included fleet question.');
+ await runPickupRideConcurrency({admin,worker,waitFor,pass,read});
  console.log('Local PostgreSQL version:',serverVersion);
 }catch(error){
  try{console.error(readFileSync(join(root,'postgres.log'),'utf8'));}catch{}

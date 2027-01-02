@@ -28,10 +28,14 @@ module.exports = async function handler(request, response) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return json(response, 501, { ok: false, error: 'backend_not_configured' });
   const mode = queryMode(request);
   if (mode === null) return json(response, 400, { ok: false, error: 'invalid_query' });
+  const allowRides = process.env.OCCULERT_FLEET_PICKUP_RIDES_ENABLED === '1';
   let operation;
   if (request.method === 'POST') {
     if (!validJsonBody(request, 4096)) return json(response, 415, { ok: false, error: 'invalid_json_body' });
     operation = parseOperation(request.body);
+    if (operation && !allowRides && ['allow_pickup_offer', 'offer_pickup', 'withdraw_pickup', 'accept_pickup_ride', 'decline_pickup_ride'].includes(operation.action)) {
+      return json(response, 501, { ok: false, error: 'operations_disabled' });
+    }
     if (!operation) return json(response, 400, { ok: false, error: 'invalid_request' });
   }
   try {
@@ -40,7 +44,13 @@ module.exports = async function handler(request, response) {
     if (!user.email || !(user.email_confirmed_at || user.confirmed_at)) return json(response, 403, { ok: false, error: 'email_not_verified' });
     if (request.method === 'GET') {
       const snapshot = await pgFetch('rpc/fleet_operations_snapshot', { method: 'POST', body: { p_actor_id: user.id, p_mode: mode } });
-      return json(response, 200, { ok: true, operations: projectSnapshot(snapshot, mode) });
+      // Rollback also tolerates a newer or unavailable ride projection.
+      if (!allowRides && snapshot) delete snapshot.rides;
+      const operations = projectSnapshot(snapshot, mode);
+      if (!allowRides) {
+        for (const shift of operations.checkins) if (shift.pickup) delete shift.pickup.offers_allowed;
+      }
+      return json(response, 200, { ok: true, operations });
     }
     const result = await pgFetch('rpc/fleet_operations_mutate', { method: 'POST', body: {
       p_actor_id: user.id, p_mode: operation.mode, p_request_id: operation.request_id,

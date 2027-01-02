@@ -100,9 +100,10 @@ channels. [Optional manager reminders](DISPATCH_PUSH.md) require separate
 approval, configuration and opt-in. They are off by default. The board
 never assigns a vehicle automatically.
 
-Only the driver and their fleet owner see the pickup details. They appear on
-the current check-in, independent of the 100 most recent trip records. The
-destination is the existing trip destination. Arrival notes are visible to
+Only the requesting driver and fleet owner see the original request on the
+current check-in, even after the trip leaves the 100 most recent records.
+[Pickup offers](#optional-pickup-offers) have a separate opt-in for sharing
+with a selected driver. The stop is the existing trip destination. Arrival notes are visible to
 other drivers as part of normal truck history, so keep private details out.
 Manager acknowledgment records the first acknowledgment time. Arrange the
 ride and pickup time directly with dispatch.
@@ -137,6 +138,42 @@ changes clear the request. Its acknowledgment timestamp is then removed.
 The completed trip and usual action receipts remain. No reason, alert or
 health data is included. Pickup commands use the same request UUID rules as
 other operations and must match both the open check-in and the delivered trip.
+
+### Optional pickup offers
+
+This feature is disabled by default. Without it, coordinate the ride
+directly. Pickup offers do not transfer truck keys or assign a new trip.
+
+1. While parked, the waiting driver can allow the manager to share this
+   request with a selected driver. Every request starts private. A manager's
+   acknowledgment by itself never grants sharing permission or confirms a ride.
+2. The manager selects a matching active trip and confirms the driver, truck
+   and destination. The offer is tied to both check-ins and the selected
+   operator’s current relief revision. If the truck changes hands and later
+   returns to that same operator, refresh and review the new assignment first.
+   The rider sees a pending offer. Each trip can have one offer at a time.
+3. The selected driver refreshes Overview while parked, then declines or
+   confirms that they are parked and shares a whole number of seats (1–12)
+   and minutes to arrival (1–180). Only the two participants and manager
+   receive the offer. If the rider’s trip is outside the 100 most recent trips
+   or has no name, the selected driver sees a reminder to confirm the rider
+   with dispatch. No phone location, alert, health or contact data is added.
+4. A confirmed ride shows the truck, driver, seats and estimated arrival.
+   The estimate uses the server acceptance time plus the driver's estimate.
+   It is not a live route calculation. Check the refresh time and confirm the
+   meeting directly with dispatch. There is no automatic call or rider message.
+5. Withdrawing or declining removes the offer. The request stays acknowledged
+   and another offer is possible. Confirming boarding or canceling the request
+   removes the offer and clears permission. A new check-in, changed operator,
+   relief request or arrival can also remove a ride. Coordinate before ending
+   the trip. Closed requests cannot be reopened by retrying an earlier action.
+
+After a lost response, refresh the board. An unchanged, unresolved offer can
+be retried with its original request ID. A changed shift, completed acceptance,
+replacement or withdrawn offer clears the corresponding obsolete retry. A
+pending cancellation or checkout blocks retries of the earlier opt-in.
+
+### Trip and fuel records
 
 Checking out closes an open trip as **Arrival unconfirmed**. A membership
 change closes it with a different reason. Neither event invents an arrival.
@@ -311,9 +348,11 @@ entity ID. A repeat with the same actor, context and body returns the original
 receipt; conflicting reuse is rejected. Receipt lookup precedes current-shift
 checks so a successful checkout can be acknowledged after the shift closes.
 The service allows 300 accepted new requests per actor in a rolling hour.
-Returning an existing receipt is free. Actual checkout and an enabled-to-off
-privacy exit remain possible when that budget is exhausted; repeatedly
-requesting an already-off state does not bypass the budget.
+Returning an existing receipt is free. Drivers can still check out, turn off
+active location sharing and cancel their own open pickup after reaching the
+limit. Cancellation closes only the pickup on the specified shift and trip,
+removes its offer and clears permission. Boarding and new opt-ins still count
+toward the limit.
 
 The client keeps work data and pending receipts only in foreground memory.
 It never silently retries a write. An unknown response requires a fresh read
@@ -417,6 +456,7 @@ unverified until exercised on that binary.
 | Two accounts/fleets | Switch accounts with open forms, dialogs and delayed responses; former data stays cleared and no prepared write reaches the new fleet. |
 | Check-in and availability | Check in once; manager refresh sees the driver. Available/break changes appear accurately. Check-out removes the open shift. |
 | Pickup after arrival | At a parked drop-off request pickup. The truck becomes free. Only the owner and requesting driver see the request. With manager dispatch updates on, acknowledge it and check the separate waiting count. Leave the driver's Overview open for the next check. Verify the acknowledgment appears without manual refresh, confirm boarding and check that the count clears on the next manager check. The driver stays on break. |
+| Optional pickup offers | Use two fleets with test accounts. Before opt-in, verify no offer can be made. After opt-in, offer a matching trip and verify the rider sees pending until the selected driver accepts while parked. Test decline, a stale offer after a key exchange, a lost response, expired estimates, boarding, cancellation and checkout. Refresh an unrelated driver and the other fleet at each step and verify no offer or consent appears. |
 | Shared pickup stop | Request two pickups with the same destination and start a third driver's trip to that stop. Verify a single match on the manager board, two independent acknowledgments and no match on the driver screen. Ending that trip removes the match on refresh. |
 | Pickup recovery | Try a lost response, cancellation, checkout and a stale confirmation. A retry cannot open a duplicate request or close a newer one. Check normal arrival without pickup too. |
 | Truck collision | Two drivers attempt the same truck. Only one starts a trip; the other refreshes to an unavailable-truck result. |
