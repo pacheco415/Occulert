@@ -84,13 +84,13 @@
   "private": true,
   "overrides": {
     "@bacons/apple-targets": {
-      "glob": "14.0.6"
+      "glob": "15.0.14"
     },
     "@expo/config": {
-      "glob": "14.0.6"
+      "glob": "15.0.14"
     },
     "@expo/config-plugins": {
-      "glob": "14.0.6"
+      "glob": "15.0.14"
     },
     "@expo/fingerprint": {
       "minimatch": "11.0.31"
@@ -109,7 +109,7 @@
     },
     "@xmldom/xmldom@<0.8.15": "0.8.15",
     "cross-spawn@>=7.0.0 <7.1.1": "7.1.2",
-    "ws@>=7.0.0 <7.5.14": "7.5.15",
+    "ws@>=7.0.0 <7.5.16": "7.5.16",
     "metro-minify-terser": {
       "terser": "5.51.4"
     }

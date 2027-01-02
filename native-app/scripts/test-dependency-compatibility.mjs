@@ -184,6 +184,35 @@ test('Expo fingerprint ignore rules preserve hidden files, re-inclusions and dir
   assert.equal(isIgnoredPathWithMatchObjects('.expo', directories), true);
 });
 
+test('native tooling resolves patched WebSocket clients on the expected major versions', () => {
+  const { satisfies } = createRequire(require.resolve('expo/package.json'))('semver');
+  const clients = ['metro', 'react-native', 'react-devtools-core', '@react-native/dev-middleware', '@expo/cli'];
+  const expoMetro = createRequire(require.resolve('@expo/metro/package.json'));
+  for (const consumer of [...clients, '@expo/metro/metro']) {
+    const entry = consumer === '@expo/metro/metro' ? expoMetro.resolve('metro') : require.resolve(consumer);
+    const fromConsumer = createRequire(entry);
+    const version = fromConsumer('ws/package.json').version;
+    assert.ok(satisfies(version, consumer === '@expo/cli' ? '^8.23.4' : '^7.5.16'), consumer + ' resolved ws ' + version);
+    assert.equal(typeof fromConsumer('ws').Server, 'function');
+  }
+});
+
+test('Apple target discovery finds the Watch config without including nested or ignored targets', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'occulert-targets-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const watch = 'targets/occulert-watch/expo-target.config.js';
+  for (const file of [watch, 'targets/demo/expo-target.config.json', 'targets/nested/extra/expo-target.config.js',
+    'targets/other/notes.js']) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), '{}');
+  }
+  const { glob, globSync } = createRequire(require.resolve('@bacons/apple-targets'))('glob');
+  const pattern = 'targets/*/expo-target.config.@(js|json)';
+  const options = { cwd, nodir: true, ignore: ['targets/demo/**'] };
+  assert.deepEqual(globSync(pattern, options), [watch]);
+  assert.deepEqual(await glob(pattern, options), [watch]);
+});
+
 for (const consumer of ['@bacons/apple-targets', '@expo/config', '@expo/config-plugins']) {
   test(`${consumer} glob stops filesystem traversal when an AbortSignal fires`, { timeout: 5000 }, async () => {
     const consumerRequire = createRequire(require.resolve(consumer));
