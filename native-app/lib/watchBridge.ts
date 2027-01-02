@@ -47,6 +47,9 @@ let watchModuleLoadedAt = 0;
 const WATCH_STATUS_CACHE_MS = 5_000;
 let cachedWatchStatus: { value: WatchStatus; checkedAt: number } | null = null;
 let watchStatusRevision = 0;
+// Reading connection flags (e.g. in Settings) must not supersede a send.
+let monitoringSendRevision = 0;
+let alertContextRevision = 0;
 const WATCH_STATUS_TIMEOUT_MS = 1_500;
 const WATCH_LIVE_ACK_TIMEOUT_MS = 1_500;
 const WATCH_ACTIVATION_SETTLE_MS = 500;
@@ -91,6 +94,7 @@ export async function sendAlertToWatch(payload: WatchAlertPayload): Promise<Watc
   try {
     // Latest-state channel: survives app being backgrounded on the watch.
     mod.updateApplicationContext(message);
+    alertContextRevision += 1;
     accepted = true;
   } catch {
     // ignore
@@ -156,10 +160,12 @@ export async function sendMonitoringStatusToWatch(
     return { accepted: false, reachable: false, acknowledged: false, roundTripMs: null };
   }
   // Live metrics are informational and frequent, so briefly reuse the paired /
-  // installed / reachable snapshot instead of crossing the native bridge three
-  // times for every status update. Alert delivery above always checks fresh.
+  // installed / reachable snapshot. Reserve the send before awaiting it so a
+  // slow heartbeat cannot follow a stop, even when the stop's lookup fails.
+  const sendRevision = ++monitoringSendRevision;
+  const alertRevision = alertContextRevision;
   const status = await getWatchStatus(WATCH_STATUS_CACHE_MS);
-  if (!status.paired || !status.appInstalled) {
+  if (sendRevision !== monitoringSendRevision || !status.paired || !status.appInstalled) {
     return { accepted: false, reachable: false, acknowledged: false, roundTripMs: null };
   }
 
@@ -167,11 +173,15 @@ export async function sendMonitoringStatusToWatch(
     ...createWatchMonitoringMessage(payload),
   };
   let accepted = false;
-  try {
-    mod.updateApplicationContext(message);
-    accepted = true;
-  } catch {
-    // ignore
+  // Alerts and status share one fallback slot. Preserve an alert saved
+  // during the lookup without withholding live status from a reachable Watch.
+  if (alertRevision === alertContextRevision) {
+    try {
+      mod.updateApplicationContext(message);
+      accepted = true;
+    } catch {
+      // The live channel below can still succeed.
+    }
   }
   if (status.reachable) {
     try {
