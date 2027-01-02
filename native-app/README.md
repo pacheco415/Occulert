@@ -396,8 +396,17 @@ status does not restart canceled repetition. A fresh open-eye or stopped status
 at or after the latest alert resets the episode; a later eligible critical alert
 can start a new one. Older open/stop messages cancel feedback without renewing
 the cap, and critical messages from before an accepted reset stay silent.
-Ordinary alerts retain their two taps, 450 ms apart. The two-second incoming-feedback rule
-and authorized background notification path remain unchanged.
+Ordinary alerts use two taps, 450 ms apart. A stop at or after the alert
+decision cancels a pending second tap. A future-dated stop also cancels the
+pending tap but leaves status unconfirmed. After an accepted stop, an alert
+dated at or before that stop can update the latest-alert display without
+starting wrist feedback or a new notification lookup.
+
+The iPhone discards pending status sends when a newer status is requested,
+including a stop or restart. A connection check alone does not cancel a send.
+If an alert replaces the saved Watch context while a status is waiting on
+connectivity, that status can still go to a reachable Watch live, but cannot
+overwrite the saved alert. The two-second feedback window is unchanged.
 
 Software verification compiles the actual receiver in the target's Swift 5 mode,
 plus its policy and lifecycle in Swift 6. The strict lane omits only unchanged

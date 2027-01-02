@@ -294,6 +294,9 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     guard shouldDeliverFeedback else { return }
+    // A delayed live message can still update the latest-alert display,
+    // but a stop at or after the decision silences every feedback channel.
+    guard sentAt > lastStoppedStatusAt else { return }
     guard WKApplication.shared().applicationState == .active else {
       scheduleBackgroundAlert(level: level, message: lastMessage, sentAt: sentAt)
       return
@@ -479,6 +482,11 @@ final class AlertReceiver: NSObject, ObservableObject, WCSessionDelegate {
 
     let running = message["running"] as? Bool ?? false
     let ageMilliseconds = Date().timeIntervalSince1970 * 1_000 - sentAt
+    // The standard alert's second tap is independent of critical repeats.
+    // Like pending notifications, silence it even on a clock-skewed stop.
+    if !running && lastLevel == "alert" && sentAt >= lastAlertAt {
+      cancelHapticTasks()
+    }
     // A future status is neither live nor an authoritative stop. Cancel
     // affected feedback without blocking subsequent, correctly dated data.
     guard ageMilliseconds >= 0 else {

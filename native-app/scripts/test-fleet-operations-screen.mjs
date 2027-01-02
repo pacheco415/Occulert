@@ -646,6 +646,98 @@ test('manager work board renders checked-in states, people, truck routes and fue
     'Keys collected', 'Truck parked; arrival not confirmed']) assert.ok(f.text().includes(text), text);
 });
 
+const rosterLabel = (label, count) => formatString(copy.rosterCount, { label, count });
+
+test('People matches recorded names and current units only, keeping driver snapshots out', () => {
+  const data = snapshot();
+  data.drivers[0].name = 'José   Cruz';
+  data.drivers[2].name = null;
+  const roster = activity.managerRoster(data);
+  const matches = query => activity.rosterGroups(roster, query).allDrivers.map(row => row.driver.id);
+  assert.deepEqual(matches('  JOSE\u0301  cruz '), [DRIVER]);
+  assert.deepEqual(matches(' truck  12 '), [PEER]);
+  assert.deepEqual(matches('  '), [DRIVER, PEER, BREAK, INACTIVE]);
+  for (const value of ['Van 3', 'North depot', 'Company fuel card', '37.7', DRIVER]) assert.deepEqual(matches(value), []);
+  assert.deepEqual(activity.managerRoster(snapshot('driver', { checkins: [shift()] })), []);
+});
+
+test('People excludes inactive, driving, waiting and assigned drivers from availability', () => {
+  const data = handoffBoard('manager');
+  const available = () => activity.rosterGroups(activity.managerRoster(data), '').available.map(row => row.driver.id);
+  assert.deepEqual(available(), []);
+  data.handoffs[0].accepted_at = stamp(2);
+  assert.deepEqual(available(), []);
+  data.handoffs[0].completed_at = stamp(1);
+  assert.deepEqual(available(), [DRIVER]);
+  data.checkins[0].pickup = { destination: 'Dock', requested_at: stamp(1) };
+  data.checkins[1].availability = 'available';
+  data.checkins.push(shift({ id: randomUUID(), driver_id: INACTIVE }));
+  assert.deepEqual(available(), []);
+  delete data.checkins[1].relief;
+  assert.deepEqual(available(), [], 'the active trip still occupies its driver');
+});
+
+test('People filters and counts the same drivers as Overview and keeps Maps behind an explicit tap', async t => {
+  const f = await mount(); t.after(f.close);
+  const checked = rosterLabel(copy.checkedIn, f.stat(copy.checkedIn));
+  const available = rosterLabel(copy.available, f.stat(copy.available));
+  await f.press(copy.people);
+  assert.ok(f.props(rosterLabel(copy.allDrivers, 4)).accessibilityState.selected);
+  await f.press(checked);
+  assert.ok(!f.text().includes('Devon Example'));
+  for (const name of ['Avery Example', 'Blair Example', 'Casey Example']) assert.ok(f.text().includes(name));
+  await f.press(available);
+  assert.ok(f.text().includes('Avery Example') && f.has(copy.openMap));
+  assert.ok(!f.text().includes('Blair Example') && !f.text().includes('Casey Example'));
+  await f.input(copy.searchPeople, '  tRuCk 12  ');
+  assert.ok(f.text().includes(copy.noPeopleMatch) && !f.has(copy.openMap));
+  assert.ok(!f.text().includes(copy.noPeople));
+  await f.press(rosterLabel(copy.checkedIn, 1));
+  assert.ok(f.text().includes('Blair Example') && f.text().includes('North depot → South branch'));
+  await f.press(copy.clearUnit);
+  assert.equal(f.props(copy.searchPeople).value, '');
+  assert.ok(f.props(checked).accessibilityState.selected);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual([f.writes, f.locationCalls, f.urls, f.alerts], [[], [], [], []]);
+});
+
+test('People keeps its filter across dispatch reads and drops a driver as soon as a handoff is offered', async t => {
+  const data = handoffBoard('manager');
+  const [offer] = data.handoffs;
+  data.handoffs = [];
+  const f = await mount({ read: async () => ready(data) }); t.after(f.close);
+  assert.equal(f.stat(copy.onBreak), '1', 'a relief request is distinct from an ordinary break');
+  await f.press(copy.startDispatch);
+  await f.press(copy.people);
+  await f.input(copy.searchPeople, 'Avery');
+  await f.press(rosterLabel(copy.available, 1));
+  assert.ok(f.has(copy.openMap));
+  data.handoffs.push(offer);
+  await f.advance(30000);
+  assert.equal(f.reads.length, 3);
+  assert.equal(f.props(copy.searchPeople).value, 'Avery');
+  assert.ok(f.props(rosterLabel(copy.available, 0)).accessibilityState.selected);
+  assert.ok(f.text().includes(copy.noPeopleMatch) && !f.has(copy.openMap));
+  await f.press(rosterLabel(copy.checkedIn, 1));
+  assert.ok(f.text().includes(copy.incomingHandoff));
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+});
+
+test('People discards filters on tab and account changes and never shows them to a driver', async t => {
+  const f = await mount(); t.after(f.close);
+  await f.press(copy.people);
+  for (const leave of [async () => { await f.press(copy.trucks); await f.press(copy.people); }, f.changeAccount]) {
+    await f.input(copy.searchPeople, 'Avery');
+    await f.press(rosterLabel(copy.available, 1));
+    await leave();
+    assert.equal(f.props(copy.searchPeople).value, '');
+    assert.ok(f.props(rosterLabel(copy.allDrivers, 4)).accessibilityState.selected);
+  }
+  await f.changeMode('driver');
+  assert.ok(!f.has(copy.people) && !f.has(copy.searchPeople) && !f.has(copy.openMap));
+  assert.deepEqual([f.writes, f.locationCalls, f.urls], [[], [], []]);
+});
+
 test('Activity searches the displayed truck number across movements, fuel and completed handoffs without a network call', async t => {
   const data = handoffBoard('manager');
   Object.assign(data.handoffs[0], { accepted_at: stamp(3), completed_at: stamp(1) });
