@@ -239,6 +239,51 @@ test('History reads pending outcomes without sending and retries only after deli
   assert.match(app.element('table').innerHTML,/Cloud summary confirmed/);
   assert.equal(JSON.parse(app.storage.get('occulert-cloud-outbox')).length,0);
 });
+test('history shows saved alert reviews and keeps unknown values unreviewed', () => {
+  const app = harness('session-history-page-2.js', { 'occulert-session-history': JSON.stringify([
+    { id: 'reviewed', name: 'Reviewed driver', savedAt: '2026-10-03T12:00:00Z', alertReview: 'missed', alertReviewNote: 'No alert after an eye closure.', alertReviewedAt: '2026-10-03T12:05:00Z' },
+    { id: 'unknown', name: 'Unknown review', savedAt: '2026-10-03T13:00:00Z', alertReview: 'accurate' },
+  ]) });
+  assert.match(app.element('table').innerHTML, /Missed an alert/);
+  assert.match(app.element('table').innerHTML, /No alert after an eye closure/);
+  assert.match(app.element('table').innerHTML, /Needs review/);
+  assert.doesNotMatch(app.element('table').innerHTML, /accurate/);
+  const csv = app.context.buildCSV();
+  assert.match(csv, /Alert Review/);
+  assert.match(csv, /Missed an alert/);
+  assert.doesNotMatch(csv, /accurate/);
+});
+
+test('history filters keep all-session totals and only export the shown reviews', () => {
+  const app = harness('session-history-page-2.js', { 'occulert-session-history': JSON.stringify([
+    { id: 'needs', name: 'Needs driver', alerts: 2, savedAt: '2026-10-03T12:00:00Z' },
+    { id: 'done', name: 'Reviewed driver', alerts: 4, savedAt: '2026-10-03T13:00:00Z', alertReview: 'useful' },
+  ]) });
+  app.element('historyReview').value = 'needs';
+  app.context.render();
+  assert.equal(String(app.element('sessions').textContent), '2');
+  assert.equal(String(app.element('alerts').textContent), '6');
+  assert.match(app.element('table').innerHTML, /Needs driver/);
+  assert.doesNotMatch(app.element('table').innerHTML, /Reviewed driver/);
+  assert.match(app.element('historyFilterStatus').textContent, /1 of 2/);
+  const csv = app.context.buildCSV();
+  assert.match(csv, /Needs driver/);
+  assert.doesNotMatch(csv, /Reviewed driver/);
+});
+
+test('saving a parked history review writes only the chosen local observation', () => {
+  const initial = [{ id: 'saved', localRecordId: 'saved', historyVersion: 1, name: 'Parked driver', savedAt: '2026-10-03T12:00:00Z', unknown: { keep: true } }];
+  const app = harness('session-history-page-2.js', { 'occulert-session-history': JSON.stringify(initial) });
+  assert.equal(app.context.saveHistoryReview('saved', 'late', 'Alert arrived after I noticed.'), true);
+  const saved = JSON.parse(app.storage.get('occulert-session-history'))[0];
+  assert.equal(saved.alertReview, 'late');
+  assert.equal(saved.alertReviewNote, 'Alert arrived after I noticed.');
+  assert.equal(saved.unknown.keep, true);
+  assert.match(app.element('table').innerHTML, /Too late/);
+  assert.equal(app.context.saveHistoryReview('saved', 'accurate', 'nope'), false);
+  assert.equal(JSON.parse(app.storage.get('occulert-session-history'))[0].alertReview, 'late');
+});
+
 test('History consent revocation blocks late acknowledgement and removes only this owner queue', async () => {
   const app=cloudHistory();let complete,ready;
   const started=new Promise(resolve=>{ready=resolve});

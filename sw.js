@@ -1,4 +1,4 @@
-const CACHE = 'occulert-v324';
+const CACHE = 'occulert-v326';
 // Keep integrity pins for both variants, but install only the supported one.
 const RUNTIME_ASSETS = [
   {

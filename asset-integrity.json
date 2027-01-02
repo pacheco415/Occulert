@@ -100,5 +100,7 @@
   "theme-startup.v2.css": "e26a08c798211545d7220197623a681e9a591cea218120fdaeb5e1db14892970",
   "account-page-2.v72.js": "a03a670657debb51b77001a810f9a8db33ef009af89e6ed507470dafa61cf42b",
   "fleet-pricing-page-1.v49.css": "4af56c08d1f2fe4a872349103d0ab152e08441c18efc80a529c0ad1b9823ba0c",
-  "pilot-signup-page-2.v70.js": "673bc2da94a0bdcf33570ef5deee05c3433cdebae80186293420d513d8956c42"
+  "pilot-signup-page-2.v70.js": "673bc2da94a0bdcf33570ef5deee05c3433cdebae80186293420d513d8956c42",
+  "session-history-page-2.v70.js": "ee466ce31c7d3047152b19e864cf1a20a7659294ceb1ef4cad291142e9edcaf8",
+  "session-history-page-1.v48.css": "cd6fdf5d9a60c4b091dd9446115f9befa86c3ae290df297a9f8ec703d9454989"
 }
