@@ -477,3 +477,25 @@ Enable [Vercel Deployment Protection](https://vercel.com/docs/deployment-protect
 ### Owner-approved fleet AI pilots
 
 Apply the fleet pilot grants migration before setting the server-only `OCCULERT_FLEET_PILOT_ENTITLEMENTS=1` flag. An administrator records the approved fleet, granting administrator UUID, expiration, monthly cap (1–50), and note in `public.fleet_pilot_grants` using SQL. Deleting the row revokes access. The service role can read grants, while writes remain restricted to database administrators. A valid pilot takes precedence over subscription access. The paid subscription path continues to apply when a grant expires or is revoked. The fleet's usual hourly limit and existing monthly usage both still apply.
+
+## Additional server environment variables reference
+
+The variables below are read directly by serverless handlers in `api/`. Keep all secrets server-only in Vercel environment settings; never commit values.
+
+| Variable | Where read | Expected format / default |
+| --- | --- | --- |
+| `OCCULERT_ALLOWED_ORIGINS` | `api/pilot-leads.js` | Optional comma-separated extra allowed origins appended to defaults. |
+| `OCCULERT_BILLING_SITE_ORIGIN` | `api/_lib/stripe-test.js` | Optional HTTPS `occulert.com` (or subdomain) origin with no path/query/port; defaults to `https://www.occulert.com`. |
+| `SESSION_START_RECOVERY_ENABLED` | `api/public-config.js` | Set to `"true"` to advertise session-start recovery capability when Supabase and server storage are configured. |
+| `VERCEL_ENV` | `api/_lib/preview-database.js`, `fleet-paid-access.js`, `supabase.js`, `dispatch-push.js` | Managed by Vercel (`preview` / `production`). Enforces preview-only isolation for test entitlements and prevents preview builds from contacting production APNs. |
+| `STRIPE_TEST_SECRET_KEY` | `api/_lib/stripe-test.js` | Test-mode secret key (`sk_test_...`). Live keys are refused. |
+| `STRIPE_TEST_WEBHOOK_SECRET` | `api/_lib/stripe-test.js` | Stripe test webhook signing secret (`whsec_...`). |
+| `STRIPE_TEST_PRICE_STARTER` | `api/_lib/stripe-test.js` | Stripe test price ID (`price_...`), must differ from `STRIPE_TEST_PRICE_GROWTH`. |
+| `STRIPE_TEST_PRICE_GROWTH` | `api/_lib/stripe-test.js` | Stripe test price ID (`price_...`), must differ from `STRIPE_TEST_PRICE_STARTER`. |
+| `STRIPE_TEST_PORTAL_CONFIGURATION_ID` | `api/_lib/stripe-test.js` | Stripe test Billing Portal configuration ID (`bpc_...`). |
+| `OCCULERT_FLEET_DISPATCH_PUSH_ENABLED` | `api/_lib/dispatch-push.js` | Set to `"1"` (alongside `OCCULERT_FLEET_OPERATIONS_ENABLED=1`) to allow dispatch push enrollment. |
+| `OCCULERT_DISPATCH_APNS_ENV` | `api/_lib/dispatch-push.js`, `dispatch-apns.js` | `"sandbox"` (non-production only) or `"production"` (`VERCEL_ENV=production` only). |
+| `OCCULERT_DISPATCH_TOKEN_KEY` | `api/_lib/dispatch-push.js` | 64 lowercase hex characters (32 bytes) used for AES-256-GCM sealing and keyed HMAC indexing of APNs tokens. |
+| `OCCULERT_DISPATCH_APNS_TEAM_ID` | `api/_lib/dispatch-apns.js` | 10-character Apple Team ID (`^[A-Z0-9]{10}$`). |
+| `OCCULERT_DISPATCH_APNS_KEY_ID` | `api/_lib/dispatch-apns.js` | 10-character APNs auth key ID (`^[A-Z0-9]{10}$`). |
+| `OCCULERT_DISPATCH_APNS_PRIVATE_KEY` | `api/_lib/dispatch-apns.js` | P-256 PEM private key (`-----BEGIN PRIVATE KEY-----...`, ≤4096 bytes; escaped `\n` supported). |
