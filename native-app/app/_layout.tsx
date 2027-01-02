@@ -10,7 +10,13 @@ import { SIMULATOR_TRACE } from '../lib/simulatorTrace';
 import { SimulatorTraceBanner } from '../components/SimulatorTraceBanner';
 import { nativeDirection, strings } from '../lib/strings';
 
+import { CameraLab, cameraLabBuild } from '../components/CameraLab';
+
 export default function RootLayout() {
+  return cameraLabBuild ? <CameraLab /> : <AppLayout />;
+}
+
+function AppLayout() {
   // Stop dispatch registration on logout or account switch, including when
   // the manager dashboard has already been closed.
   useEffect(() => dispatchDevice ? subscribeFleetAccount(stopLocalDispatch) : undefined, []);

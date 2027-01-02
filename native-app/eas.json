@@ -11,6 +11,17 @@
         "resourceClass": "m-medium"
       }
     },
+    "road-multicam-prototype": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "OCCULERT_ROAD_PROFILE": "road-multicam-prototype"
+      },
+      "ios": {
+        "buildConfiguration": "Debug",
+        "image": "sdk-58"
+      }
+    },
     "preview": {
       "distribution": "internal"
     },
