@@ -32,7 +32,7 @@ test('Expo 58, React Native and the React renderer use matching supported versio
   const { satisfies } = expoRequire('semver');
   const react = require('react/package.json').version;
   assert.match(expo.version, /^58\./);
-  for (const name of ['react-native', 'react-native-screens', 'expo-router', 'expo-secure-store', 'expo-status-bar']) {
+  for (const name of ['react-native', 'react-native-screens', 'expo-router', 'expo-secure-store', 'expo-speech', 'expo-status-bar']) {
     assert.ok(satisfies(require(`${name}/package.json`).version, supported[name]), `${name} must match Expo compatibility requirements`);
   }
   assert.ok(satisfies(react, supported.react), 'React must match Expo compatibility requirements');

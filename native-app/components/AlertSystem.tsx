@@ -1,4 +1,4 @@
-import { strings } from '../lib/strings.ts';
+import { strings, spokenAlertStrings } from '../lib/strings.ts';
 import React, { useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +13,7 @@ import {
 } from '../lib/inEarAlerts';
 import {
   currentAlertPreferences,
+  SPOKEN_ALERT_ENABLED,
   loadAlertPreferences,
 } from '../lib/alertPreferences';
 import { configureAlertSound } from '../lib/alertSound';
@@ -97,6 +98,13 @@ export function AlertSystem({
   const watchLiveSession = useRef(false);
   const pendingCueTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const cueSequenceVersion = useRef(0);
+  const episode = useRef({ spoken: false });
+  const cancelVoice = useRef<(() => void) | null>(null);
+  const stopVoice = useCallback(() => {
+    const cancel = cancelVoice.current;
+    cancelVoice.current = null;
+    cancel?.();
+  }, []);
   const criticalOutputOwner = useRef({ isRunning, sessionStartedAt });
   const lastWatchStatusAt = useRef(0);
   const watchStatusSnapshot = useRef({
@@ -109,9 +117,10 @@ export function AlertSystem({
 
   const cancelPendingCues = useCallback(() => {
     cueSequenceVersion.current += 1;
+    stopVoice();
     pendingCueTimers.current.forEach(timer => clearTimeout(timer));
     pendingCueTimers.current = [];
-  }, []);
+  }, [stopVoice]);
 
   const scheduleCue = useCallback((
     offsetMs: number,
@@ -247,6 +256,13 @@ export function AlertSystem({
     criticalClosedDurationMs: CRITICAL_CLOSED_ALERT_MS,
   });
 
+  // Invalidate speech immediately on recovery, even when cooldown suppresses
+  // another delivery. Leave all existing tones and haptic timers alone.
+  React.useLayoutEffect(() => {
+    episode.current = { spoken: false };
+    return stopVoice;
+  }, [level, isRunning, sessionStartedAt, stopVoice]);
+
   React.useEffect(() => {
     onLevelChange?.(level);
   }, [level, onLevelChange]);
@@ -261,6 +277,7 @@ export function AlertSystem({
     const sequenceVersion = cueSequenceVersion.current;
     const preferences = currentAlertPreferences();
     const outputOwner = criticalOutputOwner.current;
+    const voiceOwner = episode.current;
     const reportCriticalOutputAccepted = (
       channel: CriticalOutputAcceptedEvent['channel'],
       isCurrent: () => boolean,
@@ -337,7 +354,7 @@ export function AlertSystem({
         : channel === 'right'
           ? rightPlayer
           : balancedPlayer;
-      deliveryPlan.audioOffsetsMs.forEach(offsetMs => scheduleCue(offsetMs, sequenceVersion, async isCurrent => {
+      deliveryPlan.audioOffsetsMs.forEach((offsetMs, index) => scheduleCue(offsetMs, sequenceVersion, async isCurrent => {
         try {
           balancedPlayer.pause();
           leftPlayer.pause();
@@ -350,12 +367,38 @@ export function AlertSystem({
               configureAlertSound(player, preferences.alertSound);
               player.play();
               reportCriticalOutputAccepted('phone-audio', isCurrent);
+              if (!SPOKEN_ALERT_ENABLED || !preferences.voiceEnabled || lv !== 'critical'
+                || index !== deliveryPlan.audioOffsetsMs.length - 1 || !isCurrent()
+                || voiceOwner !== episode.current || voiceOwner.spoken) return;
+              // Only the final player's native completion can start speech.
+              // A timer cannot tell whether a slow seek or a tone has ended.
+              const listener = player.addListener('playbackStatusUpdate', status => {
+                if (!status.didJustFinish || status.playing || player.playing
+                  || !isCurrent() || voiceOwner !== episode.current || voiceOwner.spoken
+                  || criticalOutputOwner.current !== outputOwner || !outputOwner.isRunning) return;
+                stopVoice();
+                const latest = currentAlertPreferences();
+                if (!latest.voiceEnabled || !latest.audioEnabled) return;
+                try {
+                  const speech: typeof import('expo-speech') = require('expo-speech');
+                  voiceOwner.spoken = true;
+                  const cancel = () => { try { void speech.stop().catch(() => {}); } catch {} };
+                  const end = () => { if (cancelVoice.current === cancel) cancelVoice.current = null; };
+                  cancelVoice.current = cancel;
+                  speech.speak(spokenAlertStrings.line, {
+                    language: spokenAlertStrings.language,
+                    useApplicationAudioSession: false,
+                    onDone: end, onStopped: end, onError: end,
+                  });
+                } catch { stopVoice(); }
+              });
+              cancelVoice.current = () => { try { listener.remove(); } catch {} };
             },
           );
         } catch {}
       }));
     } catch {}
-  }, [balancedPlayer, cancelPendingCues, leftPlayer, metrics.perclos, onCriticalOutputAccepted, onTimingEvent, pulse, reduceMotion, rightPlayer, scheduleCue]);
+  }, [balancedPlayer, cancelPendingCues, leftPlayer, metrics.perclos, onCriticalOutputAccepted, onTimingEvent, pulse, reduceMotion, rightPlayer, scheduleCue, stopVoice]);
 
   React.useEffect(() => {
     if (!reduceMotion) return;

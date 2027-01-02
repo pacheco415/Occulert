@@ -5,6 +5,7 @@ import {
 } from './alertSound.ts';
 
 export const HAPTIC_ALERT_PREFERENCE_KEY = 'occulert-haptic';
+export const VOICE_ALERT_PREFERENCE_KEY = 'occulert-voice';
 export const AUDIO_ALERT_PREFERENCE_KEY = 'occulert-audio';
 export const IN_EAR_ALERT_PREFERENCE_KEY = 'occulert-in-ear-alert-pattern';
 export const ALERT_SOUND_PREFERENCE_KEY = 'occulert-alert-sound';
@@ -13,6 +14,7 @@ export type AlertInEarPattern = 'balanced' | 'alternating';
 
 export type AlertPreferenceKey =
   | typeof HAPTIC_ALERT_PREFERENCE_KEY
+  | typeof VOICE_ALERT_PREFERENCE_KEY
   | typeof AUDIO_ALERT_PREFERENCE_KEY
   | typeof IN_EAR_ALERT_PREFERENCE_KEY
   | typeof ALERT_SOUND_PREFERENCE_KEY;
@@ -20,6 +22,7 @@ export type AlertPreferenceKey =
 export interface AlertPreferenceSnapshot {
   hapticEnabled: boolean;
   audioEnabled: boolean;
+  voiceEnabled?: boolean;
   inEarPattern: AlertInEarPattern;
   alertSound: AlertSound;
 }
@@ -47,7 +50,8 @@ function parseInEarAlertPattern(value: string | null | undefined): AlertInEarPat
 }
 
 function isPreferenceKey(key: string): key is AlertPreferenceKey {
-  return key === HAPTIC_ALERT_PREFERENCE_KEY
+  return key === VOICE_ALERT_PREFERENCE_KEY
+    || key === HAPTIC_ALERT_PREFERENCE_KEY
     || key === AUDIO_ALERT_PREFERENCE_KEY
     || key === IN_EAR_ALERT_PREFERENCE_KEY
     || key === ALERT_SOUND_PREFERENCE_KEY;
@@ -71,6 +75,7 @@ function serializedPreference(
   snapshot: AlertPreferenceSnapshot,
   key: AlertPreferenceKey,
 ): string {
+  if (key === VOICE_ALERT_PREFERENCE_KEY) return String(snapshot.voiceEnabled === true);
   if (key === HAPTIC_ALERT_PREFERENCE_KEY) return String(snapshot.hapticEnabled);
   if (key === AUDIO_ALERT_PREFERENCE_KEY) return String(snapshot.audioEnabled);
   if (key === IN_EAR_ALERT_PREFERENCE_KEY) return snapshot.inEarPattern;
@@ -82,6 +87,9 @@ function withPreference(
   key: AlertPreferenceKey,
   value: string,
 ): AlertPreferenceSnapshot {
+  if (key === VOICE_ALERT_PREFERENCE_KEY) {
+    return { ...snapshot, voiceEnabled: value === 'true' };
+  }
   if (key === HAPTIC_ALERT_PREFERENCE_KEY) {
     return { ...snapshot, hapticEnabled: value === 'true' };
   }
@@ -101,6 +109,7 @@ function withPreference(
  */
 export function createAlertPreferenceStore(
   backingStorage: AlertPreferenceStorage,
+  voiceAvailable = false,
 ): AlertPreferenceStore {
   let cached: AlertPreferenceSnapshot | undefined;
   let pendingRead: Promise<AlertPreferenceSnapshot> | null = null;
@@ -118,10 +127,12 @@ export function createAlertPreferenceStore(
       backingStorage.getItem(AUDIO_ALERT_PREFERENCE_KEY),
       backingStorage.getItem(IN_EAR_ALERT_PREFERENCE_KEY),
       backingStorage.getItem(ALERT_SOUND_PREFERENCE_KEY),
+      voiceAvailable ? backingStorage.getItem(VOICE_ALERT_PREFERENCE_KEY).catch(() => null) : null,
     ])
-      .then(([haptic, audio, inEarPattern, alertSound]) => {
+      .then(([haptic, audio, inEarPattern, alertSound, voice]) => {
         if (readVersion !== mutationVersion) return current();
         cached = parseSnapshot(haptic, audio, inEarPattern, alertSound);
+        if (voiceAvailable) cached.voiceEnabled = voice === 'true';
         return cached;
       })
       .catch(() => current())
